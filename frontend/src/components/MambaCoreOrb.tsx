@@ -3,6 +3,7 @@ import { BookOpen, Cpu, Laptop, Timer, Inbox } from "lucide-react";
 import type { BrainStatus, TraceEvent } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
+import { MambaGlobe } from "@/components/MambaGlobe";
 
 export function MambaCoreOrb({ status, trace, thinking }: { status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean }) {
   const running = status?.running_jobs ?? [];
@@ -20,18 +21,10 @@ export function MambaCoreOrb({ status, trace, thinking }: { status: BrainStatus 
       </CardHeader>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <div className="flex shrink-0 flex-col items-center gap-2 pt-1">
-          <div className="relative flex h-40 w-40 items-center justify-center [@media(max-height:860px)]:h-24 [@media(max-height:860px)]:w-24">
-            <svg viewBox="0 0 200 200" className={cn("absolute inset-0", busy ? "orb-spin-fast" : "orb-spin")} aria-hidden>
-              <circle cx="100" cy="100" r="96" fill="none" stroke="var(--color-accent)" strokeOpacity=".25" strokeDasharray="2 6" />
-              <circle cx="100" cy="100" r="82" fill="none" stroke="var(--color-accent-2)" strokeOpacity=".35" strokeDasharray="40 14" />
-            </svg>
-            <div className={cn("orb-pulse h-[58%] w-[58%] rounded-full",
-              "bg-[radial-gradient(circle_at_35%_30%,#b8ffe6_0%,var(--color-accent)_25%,#0b6d55_60%,#03130f_100%)]",
-              busy ? "shadow-[0_0_70px_8px_rgba(46,230,166,.45)]" : "shadow-[0_0_44px_0_rgba(46,230,166,.22)]")} />
-          </div>
+        <div className="flex shrink-0 flex-col items-center gap-1">
+          <MambaGlobe busy={busy} className="h-60 w-60 [@media(max-height:960px)]:h-48 [@media(max-height:960px)]:w-48 [@media(max-height:820px)]:h-32 [@media(max-height:820px)]:w-32" />
           <p className={cn("rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]",
-            busy ? "border-accent-2/40 text-accent-2" : "border-accent/30 text-accent/90")}>
+            busy ? "border-accent/60 bg-accent/10 text-accent" : "border-accent/25 text-accent/85")}>
             {thinking ? "reasoning…" : running.length ? `running: ${running.join(", ")}` : "watching · read-only"}
           </p>
         </div>

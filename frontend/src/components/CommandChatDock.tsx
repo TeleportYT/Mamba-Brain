@@ -71,7 +71,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     ];
 
     return (
-      <div className="shrink-0 rounded-xl border border-edge bg-panel/95 shadow-[0_-12px_40px_-24px_rgba(46,230,166,.35)]">
+      <div className="shrink-0 rounded-xl border border-edge bg-panel/95 shadow-[0_-12px_40px_-24px_rgba(56,198,255,.35)]">
         {msgs.length > 0 && (
           <div className="flex items-center gap-2 border-b border-edge px-3.5 py-1.5">
             <span className="label">Conversation</span>
