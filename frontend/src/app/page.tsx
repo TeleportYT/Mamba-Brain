@@ -27,6 +27,8 @@ export default function MissionControl() {
   const [thinking, setThinking] = useState(false);
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [clock, setClock] = useState("");
+  const [beat, setBeat] = useState(0);            // bumps on every live event: drives the globe
+  const [lastEvent, setLastEvent] = useState<number | null>(null);
   const dock = useRef<ChatDockHandle>(null);
 
   const refresh = useCallback(async () => {
@@ -43,6 +45,7 @@ export default function MissionControl() {
     const poll = setInterval(refresh, 30_000);
     let pending: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeLive((ev) => {
+      setBeat((b) => b + 1); setLastEvent(Date.now());
       if (ev.kind === "brain.trace") setTrace((t) => [...t.slice(-30), ev.data as unknown as TraceEvent]);
       if (!pending) pending = setTimeout(() => { pending = null; void refresh(); }, 800);  // coalesce bursts
     });
@@ -63,7 +66,7 @@ export default function MissionControl() {
       <header className="flex h-12 shrink-0 items-center gap-3 rounded-xl border border-edge bg-panel/85 px-3.5">
         <div className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent shadow-[0_0_10px_var(--color-accent)]" />
         <h1 className="truncate text-[13px] font-semibold tracking-[0.28em] text-accent">
-          MAMBA<span className="text-muted"> · </span><span className="text-text/90">MISSION CONTROL</span>
+          THE WATCHER<span className="text-muted"> · </span><span className="text-text/80">MAMBA NOC</span>
         </h1>
         <div className="flex shrink-0 items-center gap-1.5">
           <Badge><ShieldCheck size={10} className="mr-1" />read-only</Badge>
@@ -73,7 +76,7 @@ export default function MissionControl() {
           <NavButton icon={ClipboardList} label="Tasks" onClick={() => setDrawer("tasks")} />
           <NavButton icon={BookOpen} label="Knowledge" onClick={() => setDrawer("kb")} />
           <NavButton icon={Inbox} label="Memory" count={brain?.pending_memory} onClick={() => setDrawer("memory")} />
-          <NavButton icon={CalendarClock} label="Watchers" onClick={() => setDrawer("watchers")} />
+          <NavButton icon={CalendarClock} label="Jobs" onClick={() => setDrawer("watchers")} />
           <NavButton icon={Laptop} label="Connect PC" onClick={() => setDrawer("connect")} />
         </nav>
         <div className="h-6 w-px shrink-0 bg-edge" />
@@ -88,12 +91,13 @@ export default function MissionControl() {
 
       <section className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(280px,1fr)_minmax(360px,1.2fr)_minmax(280px,1fr)] max-lg:[&>*]:h-[70vh]">
         <CriticalEnvPanel alerts={alerts} counts={counts} />
-        <MambaCoreOrb status={brain} trace={trace} thinking={thinking} />
+        <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent}
+                      critical={alerts.filter((a) => a.severity === "critical").length} />
         <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} />
       </section>
 
       {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
-      <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} />
+      <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} alerts={alerts} suggestions={sugs} />
 
       <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} />
       <MemoryReviewModal open={drawer === "memory"} onOpenChange={(b) => setDrawer(b ? "memory" : null)} isAdmin={isAdmin} />

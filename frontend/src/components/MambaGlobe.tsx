@@ -49,10 +49,14 @@ function buildMesh(): Mesh {
   return { pts, edges: Uint16Array.from(edges) };
 }
 
-export function MambaGlobe({ busy, className }: { busy: boolean; className?: string }) {
+export function MambaGlobe({ busy, beat = 0, alert = false, className }: { busy: boolean; beat?: number; alert?: boolean; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const alertRef = useRef(alert);
+  alertRef.current = alert;
+  const burst = useRef(0);   // pulses still to fire from live events
+  useEffect(() => { if (beat) burst.current = Math.min(40, burst.current + 10); }, [beat]);
 
   useEffect(() => {
     const cv = canvas.current;
@@ -62,7 +66,7 @@ export function MambaGlobe({ busy, className }: { busy: boolean; className?: str
     const { pts, edges } = buildMesh();
     const E = edges.length / 2;
     const proj = new Float32Array(N * 3);
-    const pulses: { e: number; t: number }[] = [];
+    const pulses: { e: number; t: number; hot: boolean }[] = [];
     const buckets: number[][] = Array.from({ length: BUCKETS }, () => []);
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -146,7 +150,11 @@ export function MambaGlobe({ busy, className }: { busy: boolean; className?: str
       }
 
       // pulses travel along links while Mamba is thinking
-      if (!still && Math.random() < dt * (1.5 + energy * 28)) pulses.push({ e: (Math.random() * E) | 0, t: 0 });
+      // ambient pulses always, many more while thinking, a burst on each live event;
+      // with a critical alert open some pulses run warm so the state is visible at a glance
+      const spawn = (n: number) => { for (let q = 0; q < n; q++) pulses.push({ e: (Math.random() * E) | 0, t: 0, hot: alertRef.current && Math.random() < 0.35 }); };
+      if (!still && Math.random() < dt * (1.5 + energy * 28)) spawn(1);
+      if (!still && burst.current > 0) { const n = Math.min(burst.current, 3); spawn(n); burst.current -= n; }
       for (let k = pulses.length - 1; k >= 0; k--) {
         const pl = pulses[k];
         pl.t += dt * 1.6;
@@ -156,8 +164,9 @@ export function MambaGlobe({ busy, className }: { busy: boolean; className?: str
         const y = proj[a * 3 + 1] + (proj[b * 3 + 1] - proj[a * 3 + 1]) * pl.t;
         const d = (proj[a * 3 + 2] + proj[b * 3 + 2]) / 2;
         const g = ctx.createRadialGradient(x, y, 0, x, y, 6 * dpr);
-        g.addColorStop(0, `rgba(220,245,255,${(0.3 + d * 0.7) * Math.sin(pl.t * Math.PI)})`);
-        g.addColorStop(1, "rgba(80,180,255,0)");
+        const a0 = (0.3 + d * 0.7) * Math.sin(pl.t * Math.PI);
+        g.addColorStop(0, pl.hot ? `rgba(255,170,150,${a0})` : `rgba(220,245,255,${a0})`);
+        g.addColorStop(1, pl.hot ? "rgba(255,80,90,0)" : "rgba(80,180,255,0)");
         ctx.fillStyle = g;
         ctx.fillRect(x - 6 * dpr, y - 6 * dpr, 12 * dpr, 12 * dpr);
       }

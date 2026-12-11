@@ -5,7 +5,9 @@ import { cn, timeAgo } from "@/lib/utils";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { MambaGlobe } from "@/components/MambaGlobe";
 
-export function MambaCoreOrb({ status, trace, thinking }: { status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean }) {
+export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critical }: {
+  status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean; beat: number; lastEvent: number | null; critical: number;
+}) {
   const running = status?.running_jobs ?? [];
   const busy = thinking || running.length > 0;
   return (
@@ -13,7 +15,7 @@ export function MambaCoreOrb({ status, trace, thinking }: { status: BrainStatus 
       <CardHeader>
         <CardTitle>
           <span className={cn("h-2 w-2 rounded-full", busy ? "bg-accent-2 animate-pulse" : "bg-accent")} />
-          Mamba Brain
+          The Watcher
         </CardTitle>
         <span className="truncate font-mono text-[10px] text-muted" title={status?.llm}>
           <Cpu size={10} className="me-1 inline -translate-y-px" />{status?.llm ?? "…"}
@@ -22,15 +24,18 @@ export function MambaCoreOrb({ status, trace, thinking }: { status: BrainStatus 
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         <div className="flex shrink-0 flex-col items-center gap-1">
-          <MambaGlobe busy={busy} className="h-60 w-60 [@media(max-height:960px)]:h-48 [@media(max-height:960px)]:w-48 [@media(max-height:820px)]:h-32 [@media(max-height:820px)]:w-32" />
+          <MambaGlobe busy={busy} beat={beat} alert={critical > 0} className="h-60 w-60 [@media(max-height:960px)]:h-48 [@media(max-height:960px)]:w-48 [@media(max-height:820px)]:h-32 [@media(max-height:820px)]:w-32" />
           <p className={cn("rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]",
-            busy ? "border-accent/60 bg-accent/10 text-accent" : "border-accent/25 text-accent/85")}>
-            {thinking ? "reasoning…" : running.length ? `running: ${running.join(", ")}` : "watching · read-only"}
+            busy ? "border-accent/60 bg-accent/10 text-accent" : critical ? "border-crit/40 text-crit/90" : "border-accent/25 text-accent/85")}>
+            {thinking ? "thinking…" : running.length ? `checking ${running.join(", ")}` : critical ? `watching · ${critical} critical open` : "all quiet · watching"}
+          </p>
+          <p className="font-mono text-[10px] text-muted" suppressHydrationWarning>
+            {lastEvent ? `last signal ${timeAgo(new Date(lastEvent).toISOString())}` : `last check ${timeAgo(lastJobRun(status))}`}
           </p>
         </div>
 
         <div className="grid shrink-0 grid-cols-2 gap-2 @md:grid-cols-4">
-          <Stat icon={Timer} label="Watcher jobs" value={`${(status?.jobs ?? []).filter((j) => j.enabled).length}`} sub={`${running.length} running`} />
+          <Stat icon={Timer} label="Jobs" value={`${(status?.jobs ?? []).filter((j) => j.enabled).length}`} sub={`${running.length} running`} />
           <Stat icon={Laptop} label="PC clients" value={`${status?.mcp_clients.length ?? 0}`}
                 sub={[...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "none connected"} />
           <Stat icon={BookOpen} label="Indexed docs" value={`${status?.indexed_docs ?? 0}`}
@@ -58,6 +63,11 @@ export function MambaCoreOrb({ status, trace, thinking }: { status: BrainStatus 
       </div>
     </Card>
   );
+}
+
+function lastJobRun(status: BrainStatus | null): string | null {
+  const runs = (status?.jobs ?? []).map((j) => j.last_run).filter(Boolean) as string[];
+  return runs.sort().at(-1) ?? null;
 }
 
 function Stat({ icon: Icon, label, value, sub, warn }: { icon: typeof Cpu; label: string; value: string; sub?: string; warn?: boolean }) {

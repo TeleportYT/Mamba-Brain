@@ -30,8 +30,8 @@ export default function LoginPage() {
       <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-edge bg-panel p-6">
         <div className="text-center">
           <MambaGlobe busy={busy} className="mx-auto mb-1 h-24 w-24" />
-          <h1 className="text-lg font-semibold tracking-[0.3em] text-accent">MAMBA BRAIN</h1>
-          <p className="text-xs text-muted">Active Directory sign-in</p>
+          <h1 className="text-lg font-semibold tracking-[0.3em] text-accent">THE WATCHER</h1>
+          <p className="text-xs text-muted">Mamba NOC · Active Directory sign-in</p>
         </div>
         <input value={u} onChange={(e) => setU(e.target.value)} placeholder="username (CORP\\user or UPN)" autoComplete="username"
                className="h-9 w-full rounded-md border border-edge bg-bg px-3 text-sm outline-none focus:border-accent" />

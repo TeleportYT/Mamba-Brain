@@ -54,8 +54,8 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
   useEffect(() => { if (open) void load(); }, [open]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent side title="Watcher Schedule Manager">
-        <p className="mb-4 text-xs text-muted">All watchers are read-only. {isAdmin ? "" : "Only Mamba-Admins can toggle or run jobs."}</p>
+      <DialogContent side title="Scheduled Jobs">
+        <p className="mb-4 text-xs text-muted">All jobs are read-only. {isAdmin ? "" : "Only Mamba-Admins can toggle or run jobs."}</p>
         <div className="space-y-2">
           {jobs.map((j) => (
             <div key={j.id} className="rounded-lg border border-edge bg-panel-2 p-3">

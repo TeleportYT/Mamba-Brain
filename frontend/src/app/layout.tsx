@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
-export const metadata: Metadata = { title: "Mamba Brain · Mission Control", description: "Read-only NOC AI teammate" };
+export const metadata: Metadata = { title: "The Watcher · Mamba NOC", description: "The Watcher: Mamba's read-only NOC AI teammate" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
