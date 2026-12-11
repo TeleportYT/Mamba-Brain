@@ -292,6 +292,21 @@ query is sent once, in pages, with at most 2 in flight per cluster in that test.
 the budget, and a second answer inside the cache window costs only the time-based audit-log reads.
 `SIM_APIC_SCALE=large` makes both simulator sites this size.
 
+## NDO (Nexus Dashboard Orchestrator), read-only
+
+NDO is used for part of the policy, so The Watcher answers "who owns this object?". It reads every NDO
+schema and template, and compares them live with each site's APIC. For EPGs and BDs, each object is one of:
+- **managed by NDO**, with its schema and template, and whether it is **stretched** across sites
+- **site-local**: on one APIC only, made by hand
+- **not deployed**: in a template for that site but missing on its APIC
+- **orphaned**: NDO's `orchestrator:msc` annotation is on the APIC, but no template has the object any more
+
+The Watcher tool is `ndo_orchestration` and the MCP tool is `get_ndo_orchestration`. Set `MAMBA_NDO_URL` and
+put the API key of a **local Nexus Dashboard user with a read-only role** in OpenBao `secret/mamba/ndo`
+(`username`, `api_key`). The key travels as the `X-Nd-Username` / `X-Nd-Apikey` headers on each GET, so there
+is no login POST. If NDO names the sites differently from `MAMBA_APIC_SITES`, map them with
+`MAMBA_NDO_SITE_MAP=NDO_NAME=DC1,...`. The self-check, contract test and preflight cover NDO when it is set.
+
 ## Alert correlation
 
 Open alerts are grouped into incidents so the shift sees one problem instead of five alerts. Two alerts join
@@ -356,7 +371,7 @@ head`; see `backend/alembic/README.md` for the rule every schema change follows)
    `claude-settings-hook.json` into `~/.claude/settings.json`. It extracts network insights from the session,
    drops anything secret-looking, and stages them as **pending** proposals for an admin to approve.
 
-MCP tools: `ask_the_watcher`, `get_aci_recent_changes`, `get_correlated_incidents`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
+MCP tools: `ask_the_watcher`, `get_aci_recent_changes`, `get_correlated_incidents`, `get_ndo_orchestration`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
 `find_aci_endpoint`, `get_avi_virtual_services`, `get_avi_pools`, `get_avi_certificates`, `get_suggestions`
 (all `readOnlyHint`), and `stage_insight` (writes a pending proposal only).
 

@@ -157,6 +157,28 @@ async def grafana_rows() -> list[Row]:
         await g.aclose()
 
 
+async def ndo_rows() -> list[Row]:
+    from app.connectors import ndo
+
+    if not get_settings().ndo_url:
+        return [Row("ndo", "configured", OK, note="MAMBA_NDO_URL not set: NDO not used, nothing to test")]
+    try:
+        n = ndo.NdoClient.from_settings()
+    except Exception as exc:
+        return [Row("ndo", "credentials", FAIL, note=_safe_error(exc))]
+    try:
+        return [await _run("ndo", "sites", lambda: _dict_items(n.sites()), None, True),
+                await _run("ndo", "tenants", lambda: _dict_items(n.tenants()), None, True),
+                await _run("ndo", "schemas (full)", n.schemas, ["id", "templates"], True),
+                await _run("ndo", "template objects", lambda: _objs(n), ["kind", "name", "tenant"], True)]
+    finally:
+        await n.aclose()
+
+
+async def _objs(n) -> list[dict]:
+    return [o.__dict__ for o in await n.objects()]
+
+
 async def llm_rows() -> list[Row]:
     llm = get_llm()
     rows = []
@@ -233,7 +255,7 @@ async def run() -> list[Row]:
     if get_settings().demo_mode:
         print("demo mode: nothing real to test (set MAMBA_DEMO_MODE=false)", file=sys.stderr)
     rows = []
-    for part in (apic_rows, avi_rows, grafana_rows, llm_rows):
+    for part in (apic_rows, avi_rows, grafana_rows, ndo_rows, llm_rows):
         rows += await part()
     return rows
 

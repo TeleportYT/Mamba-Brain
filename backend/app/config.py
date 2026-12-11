@@ -107,6 +107,10 @@ class Settings(BaseSettings):
     avi_api_version: str = "22.1.6"
     avi_tenant: str = "*"
     avi_verify_tls: bool = True
+    # Nexus Dashboard Orchestrator (read-only, ND API key in OpenBao secret/mamba/ndo). Empty = not used.
+    ndo_url: str = ""
+    ndo_verify_tls: bool = True
+    ndo_site_map: str = ""  # NDO_SITE_NAME=MAMBA_SITE,... when NDO names sites differently
     grafana_url: str = "https://grafana.dc.local"
     grafana_verify_tls: bool = True
     smb_server: str = "fileserver.dc.local"

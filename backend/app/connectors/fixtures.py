@@ -84,16 +84,16 @@ def _apic_base(request: httpx.Request) -> httpx.Response:
         return _apic_ok([_mo("fvTenant", name=n, dn=f"uni/tn-{n}") for n in ("PROD", "DMZ", "common")])
     if p.endswith("/class/fvAEPg.json"):
         return _apic_ok([
-            _mo("fvAEPg", name="EPG_WEB", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_WEB", pcEnfPref="unenforced"),
-            _mo("fvAEPg", name="EPG_APP", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP", pcEnfPref="unenforced"),
-            _mo("fvAEPg", name="EPG_DB", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_DB", pcEnfPref="enforced"),
+            _mo("fvAEPg", name="EPG_WEB", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_WEB", annotation="orchestrator:msc", pcEnfPref="unenforced"),
+            _mo("fvAEPg", name="EPG_APP", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP", annotation="orchestrator:msc", pcEnfPref="unenforced"),
+            _mo("fvAEPg", name="EPG_DB", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_DB", annotation="orchestrator:msc", pcEnfPref="enforced"),
             _mo("fvAEPg", name="EPG_LEGACY", dn="uni/tn-PROD/ap-AP_OLD/epg-EPG_LEGACY", pcEnfPref="unenforced"),
         ])
     if p.endswith("/class/fvBD.json"):
         return _apic_ok([
-            _mo("fvBD", name="BD_WEB", dn="uni/tn-PROD/BD-BD_WEB", unicastRoute="yes", arpFlood="no",
+            _mo("fvBD", name="BD_WEB", dn="uni/tn-PROD/BD-BD_WEB", annotation="orchestrator:msc", unicastRoute="yes", arpFlood="no",
                 unkMacUcastAct="proxy", limitIpLearnToSubnets="yes"),
-            _mo("fvBD", name="BD_APP", dn="uni/tn-PROD/BD-BD_APP", unicastRoute="yes", arpFlood="yes",
+            _mo("fvBD", name="BD_APP", dn="uni/tn-PROD/BD-BD_APP", annotation="orchestrator:msc", unicastRoute="yes", arpFlood="yes",
                 unkMacUcastAct="flood", limitIpLearnToSubnets="no"),
         ])
     if p.endswith("/class/vzBrCP.json"):
@@ -454,6 +454,41 @@ def mock(handler) -> httpx.AsyncBaseTransport:
     return httpx.MockTransport(handler)
 
 
-__all__ = ["APIC_DEMO_SITES", "apic_handler", "apic_handler_for", "apic_dc2_handler", "apic_large_handler",
+# ------------------------------------------------------------------- NDO --- #
+# NDO manages the shop application, stretched across DC1 and DC2. EPG_PAYMENTS is in the template but was
+# never deployed; EPG_LEGACY was made by hand on the APICs; BD_APP was dropped from the template but the
+# APIC still carries NDO's annotation (orphan). Shapes follow the NDO 4.x REST API.
+_NDO_SITES = [{"id": "s-dc1", "name": "DC1", "urls": ["https://apic-dc1.corp"]},
+              {"id": "s-dc2", "name": "DC2", "urls": ["https://apic-dc2.corp"]}]
+_NDO_TENANTS = [{"id": "t-prod", "name": "PROD", "displayName": "PROD"}]
+_NDO_SCHEMA = {
+    "id": "sch-shop", "displayName": "Shop", "templates": [{
+        "name": "Shop_Stretched", "displayName": "Shop-Stretched", "tenantId": "t-prod",
+        "anps": [{"name": "AP_SHOP", "epgs": [{"name": n, "bdRef": "/schemas/sch-shop/templates/Shop_Stretched/bds/BD_WEB"}
+                                             for n in ("EPG_WEB", "EPG_APP", "EPG_DB", "EPG_PAYMENTS")]}],
+        "bds": [{"name": "BD_WEB", "vrfRef": "/schemas/sch-shop/templates/Shop_Stretched/vrfs/VRF_PROD"}],
+        "vrfs": [{"name": "VRF_PROD"}],
+        "contracts": [{"name": "C_WEB_TO_APP"}],
+        "externalEpgs": [],
+    }],
+    "sites": [{"siteId": "s-dc1", "templateName": "Shop_Stretched"}, {"siteId": "s-dc2", "templateName": "Shop_Stretched"}],
+}
+
+
+def ndo_handler(request: httpx.Request) -> httpx.Response:
+    p = request.url.path.rstrip("/")
+    if p == "/mso/api/v1/sites":
+        return httpx.Response(200, json={"sites": _NDO_SITES})
+    if p == "/mso/api/v1/tenants":
+        return httpx.Response(200, json={"tenants": _NDO_TENANTS})
+    if p == "/mso/api/v1/schemas/list-identity":
+        return httpx.Response(200, json={"schemas": [{"id": _NDO_SCHEMA["id"], "displayName": "Shop",
+                                                      "templates": [{"name": "Shop_Stretched", "tenantId": "t-prod"}]}]})
+    if p == "/mso/api/v1/schemas/sch-shop":
+        return httpx.Response(200, json=_NDO_SCHEMA)
+    return httpx.Response(404, json={"code": 404, "message": "not found"})
+
+
+__all__ = ["APIC_DEMO_SITES", "ndo_handler", "apic_handler", "apic_handler_for", "apic_dc2_handler", "apic_large_handler",
            "apic_large_handler_for", "apic_filter",
            "large_fabric", "apic_paged", "avi_handler", "grafana_handler", "mock", "json"]

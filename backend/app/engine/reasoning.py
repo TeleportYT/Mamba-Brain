@@ -296,6 +296,11 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "object, virtual service or pool that started close together, plus APIC configuration changes made shortly "
      "before on those objects (possible triggers). Use for 'what is going on', root cause and 'is this related'.",
      _p("")),
+    ("ndo_orchestration", "Nexus Dashboard Orchestrator vs each site's APIC: which EPGs/BDs are managed by "
+     "NDO templates (and stretched across sites), which exist only on one site (site-local, made by hand), "
+     "which are in a template but missing on the APIC (not deployed) and which NDO made but no template has any "
+     "more (orphaned). Use for 'who owns this object', 'is it stretched', 'is the template deployed'.",
+     _p("", tenant=_S, name_contains=_S, site=_SITE)),
     ("audit_findings", "Open findings from the nightly deep audit: drift, expiring certs, single-member pools, "
      "unused or shadowed contracts, undocumented objects, fabric consistency.",
      _p("", category={**_S, "description": "optional category substring"})),
@@ -315,6 +320,7 @@ class Reasoner:
         self.mode = ""
         self._memo: dict[str, Any] = {}
         self._raised: set[str] = set()
+        self.ndo: Any = None  # NdoClient, opened on first use
         # where the time goes: one entry per model round, plus when the user saw the first words
         self.timing: dict[str, Any] = {"rounds": [], "first_words_s": None, "total_s": None}
         self.context_used = 0  # characters of tool results sent to the model in this answer
@@ -622,6 +628,57 @@ class Reasoner:
             lines.append(f"({alone} alert(s) have no related alert or change)")
         return [self._add("live", "Correlated incidents (open alerts)", "\n".join(lines), system="mamba")]
 
+    async def add_ndo(self, tenant: str = "", name_contains: str = "", site: str = "") -> list[Evidence]:
+        from app.connectors import ndo
+
+        if not ndo.configured():
+            return [self._add("live", "NDO", "Nexus Dashboard Orchestrator is not configured (MAMBA_NDO_URL): "
+                              "every object is managed per site on its APIC.", system="ndo")]
+        if getattr(self, "ndo", None) is None:
+            self.ndo = ndo.NdoClient.from_settings()
+        objs = await self._read("ndo", self.ndo.objects)
+        epgs = await self._read("epgs", self.apic.epgs)
+        bds = await self._read("bds", self.apic.bridge_domains)
+        by_site: dict[str, dict[str, list[dict]]] = {}
+        for kind, rows in (("epg", epgs), ("bd", bds)):
+            for x in rows:
+                by_site.setdefault(_site(x), {"epg": [], "bd": []})[kind].append(x)
+        own = ndo.compare(objs, by_site)
+
+        def keep(r: dict) -> bool:
+            named = _has(r["name"], name_contains) or _has(r.get("anp", ""), name_contains)
+            return (_has(r["tenant"], tenant) and named
+                    and (not site or not r["site"] or r["site"].lower() == site.lower()))
+
+        def line(r: dict, extra: str = "") -> str:
+            where = f"{r['site']}: " if r["site"] else ""
+            obj = f"{r['tenant']}/{r['anp'] + '/' if r.get('anp') else ''}{r['name']}"
+            return f"- {where}{ndo.KINDS[r['kind']]} {obj}{extra}"
+
+        managed = [r for r in own.managed if keep(r)]
+        missing = [r for r in own.not_deployed if keep(r)]
+        local = [r for r in own.site_local if keep(r)]
+        orphan = [r for r in own.orphaned if keep(r)]
+        templates = sorted({(o.schema, o.template, ", ".join(o.sites) or "no site") for o in objs})
+        lines = ["NDO templates: " + "; ".join(f"{s_}/{t} -> {on}" for s_, t, on in templates[:MAX_ROWS // 2]),
+                 f"Managed by NDO and present on the APIC: {len(managed)} "
+                 f"({sum(r['stretched'] for r in managed)} stretched across sites); site-local only: {len(local)}; "
+                 f"in a template but NOT on the APIC: {len(missing)}; NDO-made but in no template: {len(orphan)}."]
+        for title, rows, extra in (("Not deployed (in an NDO template for the site, missing on its APIC):", missing,
+                                    lambda r: f" [template {r['schema']}/{r['template']}]"),
+                                   ("Orphaned (APIC annotation orchestrator:msc, no template has it):", orphan,
+                                    lambda r: ""),
+                                   ("Site-local (configured on this APIC only, not in NDO):", local, lambda r: ""),
+                                   ("Managed by NDO:", managed,
+                                    lambda r: f" [{r['schema']}/{r['template']}"
+                                              f"{', stretched' if r['stretched'] else ''}]")):
+            if rows:
+                lines.append(title)
+                lines += [line(r, extra(r)) for r in rows[:MAX_ROWS // 2]]
+                if len(rows) > MAX_ROWS // 2:
+                    lines.append(f"  (+{len(rows) - MAX_ROWS // 2} more; filter by tenant, name or site)")
+        return [self._add("live", "NDO orchestration vs APIC (EPGs and BDs)", "\n".join(lines), system="ndo")]
+
     async def add_findings(self, category: str = "") -> list[Evidence]:
         from app.models import Suggestion, SuggestionStatus
 
@@ -816,13 +873,15 @@ class Reasoner:
                 return await self.add_incidents()
             case "audit_findings":
                 return await self.add_findings(str(a.get("category", "")))
+            case "ndo_orchestration":
+                return await self.add_ndo(str(a.get("tenant", "")), str(a.get("name_contains", "")), s)
         raise ValueError(f"unknown tool {name!r}")
 
     # live reads each tool needs: fetched concurrently before the tools format their results in order
     _READS: dict[str, tuple[str, ...]] = {
         "aci_fabric_inventory": ("nodes",), "aci_faults": ("faults", "nodes"), "aci_tenants_epgs_bds": ("epgs", "bds"),
         "aci_contracts": ("contracts",), "avi_virtual_services": ("avi_vs", "avi_pools"), "avi_pools": ("avi_pools",),
-        "avi_certificates": ("avi_certs",), "grafana_alerts": ("grafana",)}
+        "avi_certificates": ("avi_certs",), "grafana_alerts": ("grafana",), "ndo_orchestration": ("epgs", "bds")}
 
     async def _prefetch(self, calls: list[dict]) -> None:
         readers: dict[str, Callable[[], Awaitable[Any]]] = {
@@ -1126,7 +1185,9 @@ def _llm_error(exc: Exception) -> str:
 
 
 async def close_clients(r: Reasoner) -> None:
-    for c in (r.apic, r.avi, r.grafana):
+    for c in (r.apic, r.avi, r.grafana, getattr(r, "ndo", None)):
+        if c is None:
+            continue
         try:
             await c.aclose()
         except Exception:
