@@ -205,3 +205,27 @@ async def test_slow_model_gets_progress_heartbeat(monkeypatch):
     assert any(d.startswith("Model is reasoning") for d in details)
     assert any(d.startswith("Still thinking") for d in details)
     assert [e["text"] for e in events if e["type"] == "token"] == ["done"]
+
+
+async def test_epg_inventory_question_lists_epgs_per_site():
+    async with session_scope() as s:
+        r = Reasoner(s)
+        events = [ev async for ev in r.run("what sites we have? and what EPGs we have?")]
+        await close_clients(r)
+    cites = next(e for e in events if e["type"] == "citations")["citations"]
+    inv = {c["title"]: c["body"] for c in cites if c["title"].startswith("APIC tenants, EPGs and BDs")}
+    assert set(inv) == {"APIC tenants, EPGs and BDs - site DC1", "APIC tenants, EPGs and BDs - site DC2"}
+    body = inv["APIC tenants, EPGs and BDs - site DC1"]
+    assert "tenant PROD" in body and "EPG_WEB" in body and "EPG_DB (isolated)" in body and "BD_APP" in body
+    assert any(t.startswith("APIC fabric inventory - site DC2") for t in (c["title"] for c in cites))
+    # whole evidence stays prompt-sized
+    assert len(r._evidence_block()) < 20000
+
+
+async def test_mcp_epg_tool():
+    from app.mcp.server import get_aci_epgs_and_bds
+
+    fn = getattr(get_aci_epgs_and_bds, "fn", get_aci_epgs_and_bds)
+    rows = await fn(tenant="PROD", site="DC2")
+    assert rows and all(r["site"] == "DC2" and r["tenant"] == "PROD" for r in rows)
+    assert {r["type"] for r in rows} == {"epg", "bd"}

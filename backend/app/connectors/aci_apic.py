@@ -233,7 +233,7 @@ class ApicFabric:
             except Exception as exc:  # missing credentials for one site must not hide the others
                 log.warning("APIC site %s not usable: %s", name, exc)
                 fab.errors[name] = f"credentials: {exc}"[:200]
-        fab.multi = len(sites) > 1
+        fab.multi = len(configured_sites()) > 1  # keep site labels even when filtered to one site
         return fab
 
     @classmethod

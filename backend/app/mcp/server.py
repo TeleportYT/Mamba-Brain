@@ -139,6 +139,35 @@ async def get_aci_fabric_inventory(site: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def get_aci_epgs_and_bds(tenant: str = "", site: str = "") -> list[dict]:
+    """Live tenants, application profiles, EPGs and bridge domains on every ACI site (or one `site`),
+    optionally for one `tenant`. One row per EPG or BD, each with its site."""
+    apic = ApicFabric.from_settings(site or None)
+    try:
+        epgs, bds = await apic.epgs(), await apic.bridge_domains()
+    finally:
+        await apic.aclose()
+
+    def tn_ap(dn: str) -> tuple[str, str]:
+        parts = dn.split("/")
+        return (next((x[3:] for x in parts if x.startswith("tn-")), ""),
+                next((x[3:] for x in parts if x.startswith("ap-")), ""))
+
+    rows = []
+    for e in epgs:
+        tn, ap = tn_ap(e.get("dn", ""))
+        rows.append({"type": "epg", "site": e.get("site", ""), "tenant": tn, "app_profile": ap,
+                     "name": e.get("name", ""), "isolation": e.get("pcEnfPref", ""), "dn": e.get("dn", "")})
+    for b in bds:
+        rows.append({"type": "bd", "site": b.get("site", ""), "tenant": tn_ap(b.get("dn", ""))[0],
+                     "name": b.get("name", ""), "unicast_routing": b.get("unicastRoute", ""),
+                     "arp_flood": b.get("arpFlood", ""), "dn": b.get("dn", "")})
+    if tenant:
+        rows = [r for r in rows if r["tenant"].lower() == tenant.lower()]
+    return rows + _site_errors(apic)
+
+
+@mcp.tool(annotations=RO)
 async def find_aci_endpoint(ip_or_mac: str, site: str = "") -> list[dict]:
     """Where is this IP/MAC learned (site, EPG, encap)? Searches every ACI site unless `site` is given."""
     apic = ApicFabric.from_settings(site or None)
