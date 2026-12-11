@@ -185,3 +185,49 @@ async def test_latency_probe(capsys, monkeypatch):
     assert await llmprobe.main(["--model", "m", "--model", "qwen-x", "--runs", "2"]) == 0
     out = capsys.readouterr().out
     assert "qwen-x" in out and "called a tool 2/2" in out and out.count("with tools") == 2
+
+
+@respx.mock
+async def test_litellm_proxy_quirks():
+    """LiteLLM answers 400 UnsupportedParamsError for params a backend doesn't take; other 400s
+    (e.g. prompt too long) must not switch tool calling off for good."""
+    tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"avi_pools",' \
+           b'"arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n'
+    bodies = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        bodies.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(400, json={"error": {"message": "litellm.UnsupportedParamsError: hosted_vllm "
+                                                       "does not support parameters: ['reasoning_effort']",
+                                                       "type": "None", "param": None, "code": "400"}})
+        return httpx.Response(200, content=tool)
+
+    respx.post("http://litellm:4000/v1/chat/completions").mock(side_effect=handler)
+    c = LLMClient(provider="openai_compat", base_url="http://litellm:4000/v1", model="glm", api_key="sk-virtual",
+                  reasoning_effort="low")
+    tools = [{"type": "function", "function": {"name": "avi_pools", "parameters": {"type": "object"}}}]
+    out = [e async for e in c.stream_chat([ChatMessage("user", "q")], tools)]
+    assert out[-1][0] == "tool_calls" and c.tools_supported and "reasoning_effort" not in bodies[-1]
+
+    respx.post("http://litellm:4000/v1/chat/completions").mock(return_value=httpx.Response(
+        400, json={"error": {"message": "ContextWindowExceededError: prompt is too long"}}))
+    try:
+        _ = [e async for e in c.stream_chat([ChatMessage("user", "q")], tools)]
+        raise AssertionError("expected 400")
+    except httpx.HTTPStatusError:
+        pass
+    assert c.tools_supported  # still on
+
+
+def test_fast_model_role(monkeypatch):
+    from app.config import get_llm, get_settings
+
+    get_llm.cache_clear()
+    monkeypatch.setattr(get_settings(), "llm_model", "glm")
+    assert get_llm("fast").model == "glm"  # not set: same model
+    get_llm.cache_clear()
+    monkeypatch.setattr(get_settings(), "llm_fast_model", "qwen")
+    assert get_llm().model == "glm" and get_llm("fast").model == "qwen"
+    get_llm.cache_clear()

@@ -232,6 +232,14 @@ sometimes right. Every answer prints when its first words appeared and how long 
 tools took. Run it in demo mode or against the simulator only: it prints
 answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
 
+**On-prem AI API = LiteLLM.** Point `MAMBA_LLM_BASE_URL` at the LiteLLM proxy (`https://<host>/v1`), set
+`MAMBA_LLM_MODEL` to the alias of the model that should chat and call tools (GLM), and optionally
+`MAMBA_LLM_FAST_MODEL` to another alias (Qwen) for short background jobs. Put the LiteLLM virtual key in OpenBao
+`secret/mamba/llm:api_key`. Parameters a backend doesn't accept (LiteLLM answers `UnsupportedParamsError`) are
+dropped and remembered automatically. Tool calling needs the GLM deployment behind LiteLLM to have tool calling
+enabled (for vLLM: `--enable-auto-tool-choice` with the model's tool-call parser); the contract test's
+`ai-api / tool calling` row tells you before go-live, and the self-check fails if an alias isn't served.
+
 **Is it The Watcher or the endpoint?** Each eval answer prints every model call as `Ns (waited Ms)`, where
 "waited" is the time before the endpoint sent anything. Calls that time out or get 429/502/503/504 before any
 words arrive are retried (`MAMBA_LLM_RETRIES`, default 2, after 2 s then 8 s), and evals count an answer that

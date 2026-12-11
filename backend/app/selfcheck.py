@@ -145,6 +145,9 @@ async def check_llm():
     h = await llm.health()
     if not h["ok"]:
         return FAIL, f"server up but model '{llm.model}' not served; served: {h['models']}", h
+    fast = get_llm("fast")
+    if fast.model != llm.model and fast.model not in h["models"]:
+        return FAIL, f"MAMBA_LLM_FAST_MODEL '{fast.model}' not served; served: {h['models']}", h
     t = time.perf_counter()
     out = await llm.complete([ChatMessage("user", 'Reply with JSON {"ok": true} only.')], json_mode=True)
     json.loads(out)
