@@ -50,7 +50,9 @@ titles = [c["title"] for e in evs if e.get("type") == "citations" for c in e["ci
 need = ["APIC fabric inventory - site DC1", "APIC fabric inventory - site DC2",
         "APIC tenants, EPGs and BDs - site DC1", "ACI sites run different releases"]
 missing = [n for n in need if not any(t.startswith(n) for t in titles)]
-assert evs and evs[-1].get("type") == "done", "chat stream did not finish"
+types = [e.get("type") for e in evs]
+assert "done" in types, "chat stream did not finish"
+assert types[-1] == "saved" and evs[-1].get("turn_id"), "answer was not saved (no turn id to rate it by)"
 assert not missing, f"chat evidence missing: {missing}"
 assert any(e.get("type") == "token" for e in evs), "no answer tokens"
 print(f"chat OK: {len(titles)} citations, {sum(e.get('type') == 'token' for e in evs)} tokens")

@@ -22,6 +22,7 @@ export interface BrainStatus {
   running_jobs: string[]; jobs: WatcherJob[]; mcp_clients: { user: string; client: string }[];
   indexed_docs: number; docs_by_type: Record<string, number>; pending_memory: number;
   llm: string; embedder: string; demo_mode: boolean;
+  feedback_7d?: { rated: number; up: number; down: number; satisfaction: number | null };
 }
 export interface DocumentRow {
   id: number; path: string; doc_type: string; title: string; language: string; size_bytes: number;
@@ -88,6 +89,10 @@ export const api = {
   toggleWatcher: (id: string, enabled: boolean) =>
     req<WatcherJob>(`/api/watchers/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
   runWatcher: (id: string) => req(`/api/watchers/${id}/run`, { method: "POST" }),
+  rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
+    req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
+      method: "POST", body: JSON.stringify({ rating, reason, correction, comment }),
+    }),
   tasks: () => req<TaskRow[]>("/api/tasks"),
   createTask: (title: string, detail = "", assignee = "mamba") =>
     req(`/api/tasks`, { method: "POST", body: JSON.stringify({ title, detail, assignee }) }),
@@ -108,7 +113,10 @@ export type ChatEvent =
   | { type: "citations"; citations: Citation[] }
   | { type: "token"; text: string }
   | { type: "error"; message: string }
-  | { type: "done" };
+  | { type: "done" }
+  | { type: "saved"; turn_id: number };
+
+export type FeedbackReason = "wrong_fact" | "incomplete" | "outdated" | "not_useful" | "slow" | "other";
 
 /** POST /api/chat and parse the SSE stream incrementally. */
 export async function streamChat(message: string, conversationId: string | null, onEvent: (e: ChatEvent) => void,

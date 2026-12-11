@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.feedback import router as feedback_router
 from app.api.routes import router
 from app.config import get_settings
 from app.db import migrate
@@ -34,4 +35,5 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)
+app.include_router(feedback_router)
 app.mount("/mcp", McpAuth(mcp_app))

@@ -905,7 +905,7 @@ class Reasoner:
             await self._prefetch(calls)
             for c in calls:
                 detail, text = await self._tool_result(c)
-                yield await self._step("observe", detail)
+                yield await self._step("observe", detail, tool=c["name"])
                 msgs.append(ChatMessage("tool", text, tool_call_id=c["id"]))
             self.timing["rounds"].append({"model_s": model_s, "wait_s": wait_s, "tools": len(calls),
                                           "tools_s": round(time.monotonic() - t_tools, 1)})
