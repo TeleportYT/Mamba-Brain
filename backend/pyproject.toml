@@ -33,7 +33,7 @@ dependencies = [
 # Heavy local models. Installed in the image with INSTALL_ML=true.
 ml = [
   "sentence-transformers>=3.3",
-  "docling>=2.14",
+  "huggingface-hub>=0.26",  # only used by offline/build-bundle.sh on the connected PC
 ]
 dev = [
   "pytest>=8.3",
@@ -52,6 +52,7 @@ packages = ["app"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 
 [tool.ruff]

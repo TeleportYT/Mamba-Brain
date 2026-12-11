@@ -21,3 +21,6 @@ path "auth/token/renew-self"  { capabilities = ["update"] }
 # Explicit denies for clarity.
 path "secret/metadata/*" { capabilities = ["deny"] }
 path "sys/*"             { capabilities = ["deny"] }
+
+# Optional API key for the on-prem AI API (OpenAI-compatible).
+path "secret/data/mamba/llm"      { capabilities = ["read"] }

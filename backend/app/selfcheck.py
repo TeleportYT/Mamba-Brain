@@ -1,0 +1,321 @@
+"""On-prem self-check: run INSIDE the air-gapped environment after install.
+
+    docker compose run --rm backend python -m app.selfcheck [--ldap-user CORP\\me] [--json out.json]
+
+It proves three things without changing anything anywhere:
+  1. every dependency is reachable (OpenBao, Postgres+pgvector, Redis, LLM, embedder, APIC, Avi, Grafana, SMB, AD);
+  2. every service account is READ-ONLY, by reading its own role definition
+     (APIC aaaUserRole privType, Avi role privileges, Grafana permissions, OpenBao write denied);
+  3. nothing needs the internet (models load with HF offline mode on).
+Exit code is non-zero if any check FAILs. WARN means "works, but look at it".
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+from app.config import get_llm, get_secrets, get_settings  # noqa: E402
+
+PASS, WARN, FAIL, SKIP = "PASS", "WARN", "FAIL", "SKIP"
+WRITE_WORDS = (":write", ":create", ":delete", "admin", ":set", "provisioning")
+
+
+@dataclass
+class Result:
+    name: str
+    status: str
+    detail: str
+    ms: int = 0
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+async def _timed(name: str, coro) -> Result:
+    t = time.perf_counter()
+    try:
+        status, detail, data = await coro
+    except Exception as exc:  # every check must report, never crash the run
+        status, detail, data = FAIL, f"{type(exc).__name__}: {exc}"[:400], {}
+    return Result(name, status, detail, int((time.perf_counter() - t) * 1000), data)
+
+
+# ---------------------------------------------------------------- platform -- #
+async def check_tls_bundle():
+    s = get_settings()
+    if not os.path.isfile(s.ca_bundle):
+        return WARN, f"no CA bundle at {s.ca_bundle}; using system CAs (internal certs will likely fail)", {}
+    import ssl
+
+    ctx = ssl.create_default_context(cafile=s.ca_bundle)
+    return PASS, f"{len(ctx.get_ca_certs())} CA cert(s) loaded from {s.ca_bundle}", {}
+
+
+async def check_openbao():
+    import hvac
+
+    sec = get_secrets()
+    if not sec.available:
+        return FAIL, f"AppRole files missing in {sec.approle_dir}", {}
+    present = {}
+    for name in ("platform", "apic", "avi", "grafana", "smb", "ldap", "llm"):
+        try:
+            present[name] = sorted(k for k in sec.read(name) if k != "placeholder")
+        except Exception:
+            present[name] = None
+    try:
+        sec._client.secrets.kv.v2.create_or_update_secret(  # type: ignore[union-attr]
+            path="mamba/selfcheck-probe", secret={"x": "1"}, mount_point="secret")
+        return FAIL, "AppRole token could WRITE to OpenBao; policy is not read-only", present
+    except hvac.exceptions.Forbidden:
+        pass
+    missing = [n for n in ("apic", "avi", "grafana", "smb") if not present.get(n)]
+    if missing:
+        return WARN, f"read OK, write denied; no credentials loaded yet for: {', '.join(missing)}", present
+    return PASS, "AppRole login OK, secrets readable, write denied", present
+
+
+async def check_postgres():
+    from sqlalchemy import text
+
+    from app.db import get_engine
+
+    async with get_engine().connect() as c:
+        v = (await c.execute(text("SELECT extversion FROM pg_extension WHERE extname='vector'"))).scalar()
+        pg = (await c.execute(text("SHOW server_version"))).scalar()
+    if not v:
+        return FAIL, f"Postgres {pg} reachable but pgvector extension is not installed", {}
+    return PASS, f"Postgres {pg}, pgvector {v}", {}
+
+
+async def check_redis():
+    import redis.asyncio as aioredis
+
+    r = aioredis.from_url(get_settings().redis_url)
+    try:
+        await r.ping()
+        info = await r.info("server")
+    finally:
+        await r.aclose()
+    return PASS, f"Redis {info.get('redis_version')}", {}
+
+
+async def check_embedder():
+    s = get_settings()
+    if s.embedder == "hash":
+        return WARN, "MAMBA_EMBEDDER=hash (dev fallback). Set bge-m3 for real Hebrew/English retrieval", {}
+    from app.ingestion.embedder import BgeM3Embedder
+
+    t = time.perf_counter()
+    e = await asyncio.to_thread(BgeM3Embedder, s.embedder_path, s.embedder_device)
+    load_s = time.perf_counter() - t
+    he, en, other = await asyncio.to_thread(e.embed, [
+        "שינוי בחוזה דורש תוכנית חזרה", "A contract change requires a rollback plan", "The cafeteria opens at noon"])
+    sim = sum(a * b for a, b in zip(he, en, strict=True))
+    unrelated = sum(a * b for a, b in zip(he, other, strict=True))
+    data = {"load_s": round(load_s, 1), "he_en_similarity": round(sim, 3), "unrelated": round(unrelated, 3)}
+    if sim <= unrelated:
+        return FAIL, "bge-m3 loaded but cross-lingual retrieval looks broken", data
+    return PASS, f"bge-m3 loaded offline in {load_s:.1f}s; he↔en sim {sim:.2f} vs unrelated {unrelated:.2f}", data
+
+
+async def check_llm():
+    from app.config import ChatMessage
+
+    llm = get_llm()
+    if llm.provider == "stub":
+        return WARN, "MAMBA_LLM_PROVIDER=stub: answers are placeholders", {}
+    h = await llm.health()
+    if not h["ok"]:
+        return FAIL, f"server up but model '{llm.model}' not served; served: {h['models']}", h
+    t = time.perf_counter()
+    out = await llm.complete([ChatMessage("user", 'Reply with JSON {"ok": true} only.')], json_mode=True)
+    json.loads(out)
+    he = await llm.complete([ChatMessage("user", "ענה במילה אחת: מה צבע השמיים?")])
+    return PASS, f"{llm.model} answering ({time.perf_counter() - t:.1f}s), JSON mode OK, Hebrew reply: {he[:30]!r}", h
+
+
+# ------------------------------------------------------------ infrastructure #
+async def check_apic(apic=None, username: str | None = None):
+    from app.connectors.aci_apic import ApicClient
+
+    s = get_settings()
+    if s.demo_mode and apic is None:
+        return SKIP, "demo mode (fixtures)", {}
+    apic = apic or ApicClient.from_settings()
+    username = username or get_secrets().read("apic")["username"]
+    try:
+        health = await apic.fabric_health()
+        data = await apic._c.get_json(f"/api/node/mo/uni/userext/user-{username}.json",
+                                      {"rsp-subtree": "full", "rsp-subtree-class": "aaaUserDomain,aaaUserRole"})
+    finally:
+        await apic.aclose()
+    roles = []
+
+    def walk(node: dict):
+        for cls, body in node.items():
+            if cls == "aaaUserRole":
+                roles.append(body["attributes"])
+            for ch in body.get("children", []):
+                walk(ch)
+
+    for item in data.get("imdata", []):
+        walk(item)
+    writable = [f"{r['name']}={r['privType']}" for r in roles if r.get("privType") != "readPriv"]
+    d = {"fabric_health": health, "roles": roles}
+    if not roles:
+        return WARN, "signed GET works, but could not read own aaaUserRole to prove read-only", d
+    if writable:
+        return FAIL, f"APIC user has WRITE privileges: {', '.join(writable)}", d
+    return PASS, f"cert-signed GET OK; {len(roles)} role(s), all readPriv; fabric health {health}", d
+
+
+async def check_avi(avi=None, username: str | None = None):
+    from app.connectors.avi_lb import AviClient
+
+    s = get_settings()
+    if s.demo_mode and avi is None:
+        return SKIP, "demo mode (fixtures)", {}
+    avi = avi or AviClient.from_settings()
+    username = username or get_secrets().read("avi")["username"]
+    try:
+        vs = await avi.virtual_services()
+        users = await avi._c.get_json("/api/user", {"username": username})
+        privileges = []
+        for acc in (users.get("results") or [{}])[0].get("access", []):
+            ref = acc.get("role_ref", "")
+            path = "/api/role/" + ref.rstrip("/").rsplit("/role/", 1)[-1].split("#")[0]
+            role = await avi._c.get_json(path)
+            privileges += [(role.get("name"), p.get("resource"), p.get("type")) for p in role.get("privileges", [])]
+    finally:
+        await avi.aclose()
+    writable = [f"{r}:{res}" for r, res, t in privileges if t == "WRITE_ACCESS"]
+    d = {"virtual_services": len(vs), "roles": sorted({p[0] for p in privileges})}
+    if not privileges:
+        return WARN, f"{len(vs)} VS read OK; could not read own role to prove read-only", d
+    if writable:
+        return FAIL, f"Avi user has WRITE_ACCESS on {len(writable)} resource(s), e.g. {writable[:3]}", d
+    return PASS, f"{len(vs)} VS read (paged); role(s) {d['roles']} have no WRITE_ACCESS", d
+
+
+async def check_grafana(g=None):
+    from app.connectors.grafana import GrafanaClient
+
+    s = get_settings()
+    if s.demo_mode and g is None:
+        return SKIP, "demo mode (fixtures)", {}
+    g = g or GrafanaClient.from_settings()
+    try:
+        alerts = await g.active_alerts()
+        perms = await g._c.get_json("/api/access-control/user/permissions")
+    finally:
+        await g.aclose()
+    risky = sorted(a for a in perms if any(w in a for w in WRITE_WORDS))
+    d = {"active_alerts": len(alerts), "permissions": sorted(perms)}
+    if risky:
+        return FAIL, f"Grafana token has write-capable permissions: {risky[:5]}", d
+    return PASS, f"{len(alerts)} active alert(s) read; token has {len(perms)} read-only permission(s)", d
+
+
+async def check_smb():
+    from app.ingestion.smb_watcher import default_source
+
+    if get_settings().demo_mode:
+        return SKIP, "demo mode (bundled sample docs)", {}
+    src = await asyncio.to_thread(default_source)
+    files = []
+    for fi in src.walk():
+        files.append(fi)
+        if len(files) >= 200:
+            break
+    if not files:
+        return WARN, "share reachable but no .docx/.pptx/.vsdx/.txt found under configured paths", {}
+    sample = await asyncio.to_thread(src.read, files[0].path)
+    return PASS, f"listed {len(files)}{'+' if len(files) == 200 else ''} files; read {len(sample)} bytes (rb)", {}
+
+
+async def check_ldap(user: str | None):
+    import ssl
+
+    from ldap3 import Server, Tls
+
+    s = get_settings()
+    if s.effective_auth_mode == "demo":
+        return WARN, "MAMBA_AUTH_MODE=demo: anyone can log in with the demo password", {}
+    ca = s.tls_verify()
+    srv = Server(s.ldap_url, use_ssl=s.ldap_url.startswith("ldaps"), connect_timeout=5,
+                 tls=Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=ca if isinstance(ca, str) else None))
+    if not user:
+        from ldap3 import Connection
+
+        c = Connection(srv)
+        await asyncio.to_thread(c.open)
+        c.unbind()
+        return PASS, f"TLS connection to {s.ldap_url} OK (pass --ldap-user to test a login + group mapping)", {}
+    import getpass
+
+    from app.auth.ad_ldap import _ldap_authenticate_sync
+
+    p = await asyncio.to_thread(_ldap_authenticate_sync, user, getpass.getpass(f"AD password for {user}: "))
+    return PASS, f"login OK as {p.username}, role={p.role}", {}
+
+
+async def check_egress():
+    """Opt-in: confirm the host really is air-gapped (expects failure)."""
+    import socket
+
+    def probe():
+        try:
+            socket.create_connection(("huggingface.co", 443), timeout=3).close()
+            return True
+        except OSError:
+            return False
+
+    if await asyncio.to_thread(probe):
+        return WARN, "internet IS reachable from this container (not air-gapped)", {}
+    return PASS, "no internet egress (as expected)", {}
+
+
+async def run(args) -> list[Result]:
+    checks = [("tls-ca-bundle", check_tls_bundle()), ("openbao", check_openbao()), ("postgres", check_postgres()),
+              ("redis", check_redis()), ("embedder", check_embedder()), ("llm", check_llm()),
+              ("apic", check_apic()), ("avi", check_avi()), ("grafana", check_grafana()), ("smb", check_smb()),
+              ("ldap", check_ldap(args.ldap_user))]
+    if args.check_egress:
+        checks.append(("egress", check_egress()))
+    return [await _timed(n, c) for n, c in checks]
+
+
+COLORS = {PASS: "\033[32m", WARN: "\033[33m", FAIL: "\033[31m", SKIP: "\033[90m"}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ldap-user", help="also test an AD login + group mapping (prompts for password)")
+    ap.add_argument("--check-egress", action="store_true", help="confirm there is no internet egress")
+    ap.add_argument("--json", help="write a JSON report here (attach it when asking for help)")
+    args = ap.parse_args()
+    results = asyncio.run(run(args))
+    tty = sys.stdout.isatty()
+    print(f"\nMamba Brain self-check  (demo_mode={get_settings().demo_mode})\n")
+    for r in results:
+        st = f"{COLORS[r.status]}{r.status}\033[0m" if tty else r.status
+        print(f"  {st:<{13 if tty else 4}} {r.name:<14} {r.detail}  ({r.ms} ms)")
+    fails = [r for r in results if r.status == FAIL]
+    print(f"\n{len(results) - len(fails)}/{len(results)} OK, {len(fails)} failed\n")
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump([asdict(r) for r in results], f, indent=2, default=str)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

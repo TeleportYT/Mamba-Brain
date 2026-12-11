@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import ssl
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -33,6 +34,13 @@ class ReadOnlyTransport(httpx.AsyncBaseTransport):
         await self._inner.aclose()
 
 
+def ssl_context(verify: bool | str) -> bool | ssl.SSLContext:
+    """A CA-bundle path becomes an SSLContext trusting that (internal) CA."""
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return verify
+
+
 class ReadOnlyClient:
     """A deliberately tiny HTTP surface. There is no method here that can
     express anything but GET, and the underlying httpx client is private."""
@@ -50,7 +58,7 @@ class ReadOnlyClient:
         timeout: float = 20.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
-        inner = transport or httpx.AsyncHTTPTransport(verify=verify, retries=2)
+        inner = transport or httpx.AsyncHTTPTransport(verify=ssl_context(verify), retries=2)
         self.name = name
         self._http = httpx.AsyncClient(
             base_url=base_url,
@@ -61,24 +69,32 @@ class ReadOnlyClient:
             follow_redirects=False,
         )
 
-    async def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
+    async def get_json(self, path: str | httpx.URL, params: dict[str, Any] | None = None) -> Any:
         r = await self._http.get(path, params=params)
         r.raise_for_status()
         return r.json()
 
-    async def get_paged(self, path: str, params: dict[str, Any] | None = None) -> AsyncIterator[dict]:
-        """Avi-style pagination: {"results": [...], "next": "<url>"}."""
-        url: str | None = path
+    async def get_paged(self, path: str, params: dict[str, Any] | None = None,
+                        max_pages: int = 500) -> AsyncIterator[dict]:
+        """Avi-style pagination: {"results": [...], "next": "<absolute url>"}.
+
+        `next` is only followed when it points at the same host as base_url, so a
+        malicious/misconfigured controller cannot redirect our credentials."""
+        base = self._http.base_url
+        url: str | httpx.URL = path
         p = params
-        while url:
-            data = await self.get_json(url, p)
+        for _ in range(max_pages):
+            data = await self.get_json(url, p)  # type: ignore[arg-type]
             for item in data.get("results", []):
                 yield item
             nxt = data.get("next")
             if not nxt:
                 break
-            u = httpx.URL(nxt)
-            url, p = u.path, dict(u.params)
+            u = base.join(nxt) if nxt.startswith("/") else httpx.URL(nxt)
+            if (u.scheme, u.host, u.port) != (base.scheme, base.host, base.port):
+                log.warning("%s: ignoring off-host pagination link %s", self.name, nxt)
+                break
+            url, p = u, None
 
     async def aclose(self) -> None:
         await self._http.aclose()

@@ -1,0 +1,44 @@
+# OPTIONAL. The default deployment uses your existing on-prem AI API. Use this only to
+# self-host a model with vLLM. Weights come from ./models/llm (offline bundle --llm).
+# Reachable only on the compose network, so it runs without an API key.
+#   docker compose -f docker-compose.yml -f docker-compose.llm.yml up -d
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.13.0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        exec vllm serve /models/llm
+        --served-model-name "$${MAMBA_LLM_MODEL}"
+        --max-model-len "$${VLLM_MAX_MODEL_LEN}"
+        --tensor-parallel-size "$${VLLM_TP}"
+        --gpu-memory-utilization 0.90
+        --host 0.0.0.0 --port 8000
+    environment:
+      MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-Qwen/Qwen3-Next-80B-A3B-Instruct}
+      VLLM_MAX_MODEL_LEN: ${VLLM_MAX_MODEL_LEN:-32768}
+      VLLM_TP: ${VLLM_TP:-1}
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+    volumes:
+      - ./models/llm:/models/llm:ro
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      retries: 80   # large models take minutes to load
+
+  backend:
+    environment:
+      MAMBA_LLM_PROVIDER: openai_compat
+      MAMBA_LLM_BASE_URL: http://vllm:8000/v1
+  worker:
+    environment:
+      MAMBA_LLM_PROVIDER: openai_compat
+      MAMBA_LLM_BASE_URL: http://vllm:8000/v1

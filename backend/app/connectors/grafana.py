@@ -46,7 +46,7 @@ class GrafanaClient:
                                       transport=fixtures.mock(fixtures.grafana_handler)))
         tok = get_secrets().read("grafana")["token"]
         return cls(ReadOnlyClient("grafana", s.grafana_url, headers={"Authorization": f"Bearer {tok}"},
-                                  verify=s.grafana_verify_tls))
+                                  verify=s.tls_verify(s.grafana_verify_tls)))
 
     async def active_alerts(self) -> list[GrafanaAlert]:
         data = await self._c.get_json("/api/alertmanager/grafana/api/v2/alerts",

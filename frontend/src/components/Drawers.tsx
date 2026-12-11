@@ -87,7 +87,8 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
 
 export function ConnectPcDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (b: boolean) => void }) {
   const [token, setToken] = useState<string | null>(null);
-  const cfg = JSON.stringify({ mcpServers: { "mamba-brain": { type: "http", url: `${API_URL}/mcp/`, headers: { Authorization: "Bearer ${MAMBA_MCP_TOKEN}" } } } }, null, 2);
+  const origin = API_URL || (typeof window !== "undefined" ? window.location.origin : "");
+  const cfg = JSON.stringify({ mcpServers: { "mamba-brain": { type: "http", url: `${origin}/mcp/`, headers: { Authorization: "Bearer ${MAMBA_MCP_TOKEN}" } } } }, null, 2);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title="Connect your PC (Claude Code / Claude Desktop)">

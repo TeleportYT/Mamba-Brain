@@ -48,7 +48,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     async function assign(q: string) {
       await api.createTask(q.split("\n")[0].slice(0, 120), q, "mamba");
       setMsgs((m) => [...m, { role: "user", content: `📋 Task assigned to Mamba: ${q}` },
-        { role: "assistant", content: "Queued as a **read-only investigation**. The report will appear in Tasks when done." }]);
+        { role: "assistant", content: "Queued as a **read-only investigation**. The report will appear under **Tasks** (top bar) when done." }]);
     }
 
     useImperativeHandle(ref, () => ({ ask: (q: string) => { setMode("ask"); void ask(q); } }));

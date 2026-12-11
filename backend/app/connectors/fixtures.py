@@ -93,6 +93,12 @@ def apic_handler(request: httpx.Request) -> httpx.Response:
             _mo("fvRsCons", tnVzBrCPName="C_APP_TO_DB", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP/rscons-C_APP_TO_DB"),
             _mo("fvRsCons", tnVzBrCPName="C_WEB_HTTP_DUP", dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_WEB/rscons-C_WEB_HTTP_DUP"),
         ])
+    if p.startswith("/api/node/mo/uni/userext/user-") and p.endswith(".json"):
+        user = p.split("/user-", 1)[1][:-5]
+        return _apic_ok([{"aaaUser": {"attributes": {"name": user, "dn": f"uni/userext/user-{user}", "accountStatus": "active"},
+                          "children": [{"aaaUserDomain": {"attributes": {"name": "all"}, "children": [
+                              {"aaaUserRole": {"attributes": {"name": "read-all", "privType": "readPriv"}}}]}},
+                                       {"aaaUserCert": {"attributes": {"name": "mamba"}}}]}}])
     if p.endswith("/class/fvCEp.json"):
         return _apic_ok([_mo("fvCEp", mac="00:50:56:AA:BB:01", ip="10.10.20.15",
                              dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP/cep-00:50:56:AA:BB:01", encap="vlan-120")])
@@ -142,6 +148,18 @@ def avi_handler(request: httpx.Request) -> httpx.Response:
             {"uuid": "cert-3", "name": "intranet-wildcard", "certificate": {
                 "subject": {"common_name": "*.intra.corp.local"}, "not_after": (now + timedelta(days=27)).strftime(fmt)}},
         ]})
+    if p == "/api/user":
+        base = f"{request.url.scheme}://{request.url.netloc.decode()}"
+        name = request.url.params.get("username", "mamba-ro")
+        return httpx.Response(200, json={"count": 1, "results": [
+            {"uuid": "user-1", "username": name, "name": name,
+             "access": [{"role_ref": f"{base}/api/role/role-readonly", "all_tenants": True}]}]})
+    if p == "/api/role/role-readonly":
+        return httpx.Response(200, json={"uuid": "role-readonly", "name": "Read-Only", "privileges": [
+            {"resource": r, "type": "READ_ACCESS"} for r in
+            ("PERMISSION_VIRTUALSERVICE", "PERMISSION_POOL", "PERMISSION_SSLKEYANDCERTIFICATE", "PERMISSION_SYSTEMCONFIGURATION")]})
+    if p == "/api/initial-data":
+        return httpx.Response(200, json={"version": {"Version": "22.1.6", "build": 9191}})
     if p.startswith("/api/analytics/metrics/virtualservice/"):
         return httpx.Response(200, json={"series": [{"header": {"name": "l4_client.avg_bandwidth"},
                                                      "data": [{"timestamp": _iso(now), "value": 1.2e7}]}]})
@@ -163,6 +181,11 @@ def grafana_handler(request: httpx.Request) -> httpx.Response:
              "labels": {"alertname": "Interface errors", "severity": "warning", "device": "leaf-103"},
              "annotations": {"summary": "CRC errors rising on eth1/7"}, "startsAt": _iso(now - timedelta(minutes=2))},
         ])
+    if p == "/api/access-control/user/permissions":
+        return httpx.Response(200, json={"alert.rules:read": ["folders:*"], "alert.instances:read": [""],
+                                         "dashboards:read": ["dashboards:*"], "folders:read": ["folders:*"]})
+    if p == "/api/health":
+        return httpx.Response(200, json={"database": "ok", "version": "11.4.0"})
     if p == "/api/v1/provisioning/alert-rules":
         return httpx.Response(200, json=[{"uid": "r1", "title": "BGP session down"},
                                          {"uid": "r2", "title": "Interface errors"}])

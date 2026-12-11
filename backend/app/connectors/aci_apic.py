@@ -89,7 +89,7 @@ class ApicClient:
             return cls(ReadOnlyClient("apic", "https://apic.demo", transport=fixtures.mock(fixtures.apic_handler)))
         sec = get_secrets().read("apic")
         auth = ApicSignatureAuth(sec["username"], sec["cert_name"], sec["private_key_pem"])
-        return cls(ReadOnlyClient("apic", s.apic_url, auth=auth, verify=s.apic_verify_tls))
+        return cls(ReadOnlyClient("apic", s.apic_url, auth=auth, verify=s.tls_verify(s.apic_verify_tls)))
 
     async def _class(self, cls: str, **params: Any) -> list[dict]:
         data = await self._c.get_json(f"/api/node/class/{cls}.json", params or None)

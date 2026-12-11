@@ -12,45 +12,117 @@ documents and live state, and pushes back like a senior engineer instead of agre
 ├───────────────────────────────────────┴──── Chat, Ask, and Assign Tasks (he/en) ─────────────────────────────┤
 ```
 
-## Quick start (demo mode, no infrastructure needed)
+## Two environments
+
+Development happens on an **internet-connected PC** with no access to the data center. Production is
+**air-gapped**. The repo is built around that:
+
+| | Connected dev PC | Air-gapped on-prem |
+|---|---|---|
+| Controllers | in-process fixtures (`MAMBA_DEMO_MODE=true`) or the **HTTP simulator** | real APIC / Avi / Grafana |
+| LLM | NVIDIA hosted trial of the same model (`.env.dev`) | your existing on-prem AI API |
+| Images | built here (`offline/build-bundle.sh`) | `docker load` from the bundle, `--no-build --pull never` |
+| Models | downloaded once into the bundle | read from `./models`, `HF_HUB_OFFLINE=1` |
+| Validation | `pytest`, simulator stack | `python -m app.selfcheck` |
+
+### Quick start on the dev PC
 
 ```bash
-cp .env.example .env          # MAMBA_DEMO_MODE=true by default
-docker compose up --build
+offline/make-lab-certs.sh mamba.lab          # throwaway CA + cert for the TLS proxy
+INSTALL_ML=false docker compose up --build    # demo mode, fixtures, no GPU, no model download
+# https://mamba.lab  (add "127.0.0.1 mamba.lab" to /etc/hosts, trust tls/ca.pem)
 ```
 
-* UI: http://localhost:3000 (demo login: any username, password `mamba`; `admin*` usernames get the admin role)
-* API docs: http://localhost:8000/docs
-* MCP endpoint: http://localhost:8000/mcp/
+Demo login: any username, password `mamba`; usernames starting with `admin` get the admin role.
 
-Demo mode serves realistic APIC/Avi/Grafana fixtures **through the same read-only transport** as production
-and indexes `backend/sample_docs/` (a .docx standard, .pptx HLD, .vsdx topology, an English runbook and a
-Hebrew Windows-1255 notepad). The first worker boot runs one audit so the Suggestions panel isn't empty.
+**Simulator** (real connectors, real auth, TLS, pagination, write tripwire):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.sim.yml exec backend python -m app.selfcheck
+curl --cacert tls/ca.pem https://localhost:8443/sim/stats     # "writes" must never appear
+```
+
+The simulator (`backend/app/sim`) serves APIC (`:8443`), Avi (`:8444`) and Grafana (`:8445`) using the
+documented response shapes (APIC `imdata`/`totalCount` MOs, Avi inventory with absolute `next` paging,
+Grafana Alertmanager v2). It verifies APIC X.509 request signatures, Avi Basic auth + `X-Avi-Version`, and
+the Grafana bearer token, and refuses and counts any non-GET.
+
+**Real LLM from the dev PC:** copy `.env.dev.example` to `.env.dev` (git-ignored), put your
+build.nvidia.com key in it, then `set -a; . ./.env.dev; set +a` before starting the backend. It calls
+`z-ai/glm-5.3-flash`, the same model your on-prem AI API serves, so prompts and Hebrew behaviour carry over.
+
+## Installing on the air-gapped site
+
+1. **On the connected PC:** `offline/build-bundle.sh` creates `dist/mamba-brain-<ver>-offline/` with every
+   image (`docker save`), `models/bge-m3`, the `mcp-remote` package for Claude Desktop, the source, and
+   `SHA256SUMS`. Add `--llm <hf-repo>` only if you want Mamba to self-host a model with
+   `docker-compose.llm.yml`. By default it uses your existing AI API.
+2. Carry the folder over (it is several GB because of torch and bge-m3).
+3. **On-prem:** `./install.sh --dir /opt/mamba-brain`. It verifies checksums, loads images, copies models,
+   creates `.env` from the example, starts with `--no-build --pull never`, and runs the self-check.
+4. Edit `.env` (`MAMBA_DEMO_MODE=false`, hostnames, `MAMBA_LLM_BASE_URL` / `MAMBA_LLM_MODEL` for your AI
+   API), put your internal CA in `tls/ca.pem` and the proxy cert in `tls/server.crt|key`, load the
+   credentials (below), then re-run:
+
+```bash
+docker compose exec backend python -m app.selfcheck --ldap-user 'CORP\you' --json /tmp/report.json
+```
+
+### What the self-check proves (without changing anything)
+
+| Check | How |
+|---|---|
+| OpenBao | AppRole login works, every secret is readable, **a write attempt is denied** |
+| Postgres / Redis | reachable, pgvector extension present |
+| Embedder | bge-m3 loads **offline**; a Hebrew and an English sentence that mean the same thing score closer than an unrelated one |
+| LLM | the configured model is listed by `/models`, answers, returns valid JSON, replies in Hebrew |
+| APIC | cert-signed GET works; reads its own `aaaUserRole`s and **fails if any is not `readPriv`** |
+| Avi | paged VS read works; reads its own role and **fails on any `WRITE_ACCESS`** |
+| Grafana | alerts readable; **fails if the token has write/create/delete/admin permissions** |
+| SMB | lists the share and reads one file (`rb`) |
+| AD | LDAPS handshake with the internal CA; optional real login + group mapping |
+| `--check-egress` | optional: confirms the host has no internet |
+
+## Internet-dependency audit (v0.1 → v0.2)
+
+| Found in v0.1 | Fix |
+|---|---|
+| `SentenceTransformer("BAAI/bge-m3")` downloaded from Hugging Face on first use | loads only from `MAMBA_EMBEDDER_PATH` with `local_files_only`, and `HF_HUB_OFFLINE=1` is forced |
+| `docker compose up --build` on-prem would hit PyPI, npm, PyTorch and Docker Hub | images are prebuilt and shipped; install uses `--no-build --pull never` |
+| Claude Desktop config used `npx -y mcp-remote`, which fetches from npm | `mcp-remote` tarball ships in the bundle (`client-hooks/README.md`) |
+| TLS to internal controllers relied on public CAs | `MAMBA_CA_BUNDLE` (`tls/ca.pem`) is used for APIC, Avi, Grafana, LDAPS and the LLM |
+| Library telemetry and update checks | `FASTMCP_CHECK_FOR_UPDATES=off`, `HF_HUB_DISABLE_TELEMETRY`, `DO_NOT_TRACK`, `OTEL_SDK_DISABLED`, Next.js telemetry off |
+
+`tests/test_offline.py` blocks every non-loopback socket and DNS lookup, then runs indexing, the audit,
+the reasoning engine, chat and MCP, and fails on any outbound attempt. The UI loads nothing external: there
+are no web fonts or CDNs, and the proxy sends a `default-src 'self'` CSP.
+
+## TLS
+
+`proxy` (nginx) terminates TLS for the UI, API, SSE and MCP on 443 and redirects 80. Only the proxy publishes
+ports; OpenBao listens on host loopback for admin use. See `tls/README.md`. Teammates' PCs must trust the CA
+that signed `server.crt`.
 
 ## Stack
 
 | Layer | Choice |
 |---|---|
 | Frontend | Next.js 15 (App Router, TS), Tailwind v4, shadcn/ui-style components (Radix) |
-| API | Python 3.12, FastAPI, SSE live feed, FastMCP (Streamable HTTP) mounted at `/mcp/` |
+| API | Python 3.12, FastAPI, SSE live feed, FastMCP (Streamable HTTP) at `/mcp/` |
 | Data | PostgreSQL 16 + pgvector (HNSW cosine), Redis (pub/sub + job commands) |
-| Scheduler | APScheduler in a separate `worker` container (so scaling the API never duplicates jobs) |
-| Embeddings | `BAAI/bge-m3` via sentence-transformers, local, 1024-d (`INSTALL_ML=true`) |
+| Scheduler | APScheduler in a separate `worker` container |
+| Embeddings | `BAAI/bge-m3`, local, 1024-d |
+| LLM | your on-prem OpenAI-compatible AI API, default model `z-ai/glm-5.3-flash` |
 | Parsers | python-docx, python-pptx, lxml Visio parser (shapes + connector graph), charset-normalizer (UTF-8/cp1255) |
 | Auth | AD via ldap3 (LDAPS bind, nested-group check for `Mamba-Admins` / `Mamba-Engineers`), JWT sessions |
 | Secrets | OpenBao, AppRole, read-only policy. No credentials in `.env` |
+| Edge | nginx TLS proxy |
 
-### Defaults I picked (all pluggable)
-
-* **LLM:** any OpenAI-compatible on-prem endpoint (vLLM, Ollama `/v1`, llama.cpp server, TGI). Default model
-  `Qwen/Qwen2.5-32B-Instruct` on vLLM, chosen for solid Hebrew + English and tool-style JSON output on a single
-  80 GB GPU (or 2×48 GB). Set `MAMBA_LLM_PROVIDER=openai_compat`, `MAMBA_LLM_BASE_URL`, `MAMBA_LLM_MODEL`.
-  `stub` (default in compose) runs the whole pipeline with no GPU and still prints the deterministic pushback.
-* **Embedder:** compose defaults to `MAMBA_EMBEDDER=hash` so the demo starts fast. For real use build with
-  `INSTALL_ML=true` and set `MAMBA_EMBEDDER=bge-m3` (≈2.3 GB model, cached in the `hf-cache` volume; for an
-  air-gapped site pre-seed that volume).
-* **Scheduler:** APScheduler instead of Celery: fewer moving parts, Redis is already there for "Run now".
-* **Timezone:** `Asia/Jerusalem` for the 02:00 audit (`MAMBA_TZ`).
+**LLM notes.** Any OpenAI-compatible server works. Set `MAMBA_LLM_BASE_URL` and `MAMBA_LLM_MODEL` to the
+name your AI API serves (the self-check prints the served model list). An API key, if the endpoint needs
+one, goes in OpenBao at `secret/mamba/llm` (key `api_key`). The client strips `<think>` reasoning blocks
+from GLM and Qwen3 output and falls back automatically when an endpoint rejects `response_format`.
 
 ## How "read-only" is enforced
 
@@ -82,6 +154,8 @@ bao kv put secret/mamba/grafana token=glsa_...
 bao kv put secret/mamba/smb     username='CORP\svc-mamba-ro' password=...
 ```
 
+Optional: `bao kv put secret/mamba/llm api_key=...` if your AI API needs a key.
+
 Then set `MAMBA_DEMO_MODE=false` and the real endpoints in `.env`. The bootstrap stores the unseal key in a
 private volume for a lab; for production use Shamir shares or auto-unseal (see `openbao/bootstrap.sh`).
 
@@ -95,7 +169,7 @@ secret to `secret/mamba/platform:grafana_webhook_secret` (timestamp header enabl
 
 1. In the UI: **Connect PC** → *Generate token* (90-day JWT tied to the AD user).
 2. Claude Code: put `client-hooks/claude-mcp-config.json` in the project's `.mcp.json` (or `~/.claude.json`),
-   export `MAMBA_URL` and `MAMBA_MCP_TOKEN`. Claude Desktop: see `client-hooks/claude-desktop-config.json`.
+   export `MAMBA_URL` and `MAMBA_MCP_TOKEN`. Claude Desktop: see `client-hooks/README.md` (offline `mcp-remote`).
 3. Optional Stop hook: copy `session_distiller_hook.py` to `~/.claude/hooks/` and merge
    `claude-settings-hook.json` into `~/.claude/settings.json`. It extracts network insights from the session,
    drops anything secret-looking, and stages them as **pending** proposals for an admin to approve.
@@ -123,7 +197,7 @@ MCP tools: `ask_mamba`, `search_knowledge`, `get_critical_alerts`, `get_aci_faul
 
 ```bash
 cd backend && uv venv -p 3.12 && uv pip install -e '.[dev]'
-.venv/bin/pytest -q            # 36 tests, sqlite + in-memory bus, no services needed
+.venv/bin/pytest -q            # 48 tests: sqlite, in-memory bus, simulator over HTTP, offline guard
 .venv/bin/ruff check app tests
 python scripts/make_sample_docs.py   # regenerate demo docs
 
@@ -135,7 +209,8 @@ Production schema changes: `alembic revision --autogenerate -m "..." && alembic 
 
 ## Not done yet / next steps
 
-* TLS everywhere (OpenBao listener, Next.js behind your reverse proxy, `secure` cookies are on outside demo).
-* Docling as an optional higher-fidelity parser is in the `ml` extra but not yet wired in.
-* Task results view in the UI (API exists: `GET /api/tasks`).
+* OpenBao listener TLS (today it is only reachable on the compose network and host loopback).
+* Docling as an optional higher-fidelity parser (it needs its own offline model bundle).
+* An Avi/APIC response recorder: run it once on-prem (read-only) and feed the sanitised captures back
+  into the simulator, so off-site tests use your real object shapes.
 * Per-tenant scoping of what each AD group may query.

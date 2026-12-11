@@ -65,7 +65,7 @@ class AviClient:
                                       transport=fixtures.mock(fixtures.avi_handler)))
         sec = get_secrets().read("avi")
         return cls(ReadOnlyClient("avi", s.avi_url, headers=headers,
-                                  auth=(sec["username"], sec["password"]), verify=s.avi_verify_tls))
+                                  auth=(sec["username"], sec["password"]), verify=s.tls_verify(s.avi_verify_tls)))
 
     async def virtual_services(self) -> list[VirtualService]:
         out = []

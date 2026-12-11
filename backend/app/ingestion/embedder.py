@@ -35,12 +35,26 @@ class Embedder(Protocol):
 
 
 class BgeM3Embedder:
+    """Loads bge-m3 from a local directory only. HF_HUB_OFFLINE is forced so a
+    missing model fails loudly instead of silently trying the internet."""
+
     dim = 1024
 
-    def __init__(self, model_name: str = "BAAI/bge-m3", device: str | None = None):
+    def __init__(self, model_path: str, device: str | None = None):
+        import os
+
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+        os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+        from pathlib import Path
+
+        if not (Path(model_path) / "config.json").is_file():
+            raise FileNotFoundError(
+                f"bge-m3 not found at {model_path}. Copy the model directory from the offline bundle "
+                "(offline/build-bundle.sh) or set MAMBA_EMBEDDER_PATH.")
         from sentence_transformers import SentenceTransformer
 
-        self.model = SentenceTransformer(model_name, device=device)
+        self.model = SentenceTransformer(model_path, device=device or None, local_files_only=True)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         vecs = self.model.encode(texts, batch_size=16, normalize_embeddings=True, show_progress_bar=False)
@@ -70,13 +84,14 @@ class HashEmbedder:
 
 @lru_cache
 def get_embedder() -> Embedder:
-    name = get_settings().embedder
-    if name == "hash":
+    s = get_settings()
+    if s.embedder == "hash":
         return HashEmbedder()
     try:
-        return BgeM3Embedder()
-    except ImportError:
-        log.warning("sentence-transformers not installed (build with INSTALL_ML=true); using hash embedder")
+        return BgeM3Embedder(s.embedder_path, s.embedder_device)
+    except (ImportError, FileNotFoundError) as exc:
+        # Degrade loudly rather than crash the indexer; `python -m app.selfcheck` reports this as FAIL.
+        log.error("bge-m3 unavailable (%s); falling back to the hash embedder", exc)
         return HashEmbedder()
 
 

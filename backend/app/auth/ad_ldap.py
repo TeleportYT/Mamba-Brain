@@ -66,7 +66,9 @@ def _ldap_authenticate_sync(username: str, password: str) -> Principal:
     if not password:
         raise AuthError("empty password")  # prevents anonymous/unauthenticated bind
     sam = username.split("\\")[-1].split("@")[0]
-    tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT)
+    ca = s.tls_verify()
+    tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT,
+              ca_certs_file=ca if isinstance(ca, str) else None)
     server = Server(s.ldap_url, use_ssl=s.ldap_url.startswith("ldaps"), tls=tls, connect_timeout=5)
     if "@" in username:
         conn = Connection(server, user=username, password=password, authentication=SIMPLE, read_only=True)
@@ -104,7 +106,7 @@ def _ldap_authenticate_sync(username: str, password: str) -> Principal:
 
 async def authenticate(username: str, password: str) -> Principal:
     s = get_settings()
-    if s.demo_mode:
+    if s.effective_auth_mode == "demo":
         # Demo login: password "mamba"; usernames starting with "admin" get the admin role.
         if password != "mamba":
             raise AuthError("demo mode: password is 'mamba'")
