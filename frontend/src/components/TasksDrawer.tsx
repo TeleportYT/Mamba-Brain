@@ -30,10 +30,10 @@ export function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChang
           {(["all", "mamba", "people"] as const).map((f) => (
             <button key={f} onClick={() => setFilter(f)}
                     className={`rounded-md border px-2 py-1 ${filter === f ? "border-accent text-accent" : "border-edge text-muted"}`}>
-              {f === "mamba" ? "Mamba investigations" : f === "people" ? "Assigned to people" : "All"}
+              {f === "mamba" ? "The Watcher's investigations" : f === "people" ? "Assigned to people" : "All"}
             </button>
           ))}
-          <span className="ml-auto text-muted">Mamba tasks are read-only investigations; the result is its report.</span>
+          <span className="ml-auto text-muted">The Watcher's tasks are read-only investigations; the result is its report.</span>
         </div>
         {shown.length === 0 && <p className="py-10 text-center text-xs text-muted">No tasks yet. Use “Assign” in the dock or on a suggestion.</p>}
         <div className="space-y-2">

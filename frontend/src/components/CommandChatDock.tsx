@@ -2,15 +2,35 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
-import { api, streamChat, type Citation, type TraceEvent } from "@/lib/api";
+import { api, streamChat, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface Msg { role: "user" | "assistant"; content: string; citations?: Citation[]; trace?: TraceEvent[]; pending?: boolean; error?: string }
 export interface ChatDockHandle { ask: (q: string) => void }
 
-export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEvent) => void; onThinking: (b: boolean) => void }>(
-  function CommandChatDock({ onTrace, onThinking }, ref) {
+// Open questions that work any time; one is picked per visit so the dock doesn't feel scripted.
+const GENERAL = [
+  "What changed in the environment in the last hour?",
+  "Which ACI sites have open faults right now?",
+  "Summarize the current state of the fabric and load balancers",
+  "Is anything close to breaking that isn't alerting yet?",
+  "מה המצב הנוכחי של הסביבה?",
+];
+
+/** Example prompts built from what is happening now, not a fixed list. */
+function livePrompts(alerts: Alert[], sugs: Suggestion[]): string[] {
+  const out: string[] = [];
+  const crit = alerts.find((a) => a.severity === "critical") ?? alerts[0];
+  if (crit) out.push(`What's the impact of "${crit.title}" and what should I check first?`);
+  const sug = sugs.find((s) => s.status === "open");
+  if (sug) out.push(`Explain this finding and the safest fix: ${sug.title}`);
+  out.push(GENERAL[Math.floor(Date.now() / 600_000) % GENERAL.length]);  // rotates every 10 min
+  return out;
+}
+
+export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEvent) => void; onThinking: (b: boolean) => void; alerts?: Alert[]; suggestions?: Suggestion[] }>(
+  function CommandChatDock({ onTrace, onThinking, alerts = [], suggestions = [] }, ref) {
     const [msgs, setMsgs] = useState<Msg[]>([]);
     const [input, setInput] = useState("");
     const [mode, setMode] = useState<"ask" | "task">("ask");
@@ -42,7 +62,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
       } catch (e) {
         const msg = (e as Error).message;
         const friendly = /load failed|failed to fetch|networkerror/i.test(msg)
-          ? "Lost the connection to Mamba mid-answer. Check `docker compose logs backend`."
+          ? "Lost the connection to The Watcher mid-answer. Check `docker compose logs backend`."
           : msg;
         patchLast((m) => ({ ...m, pending: false, error: friendly }));
       } finally {
@@ -52,7 +72,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
 
     async function assign(q: string) {
       await api.createTask(q.split("\n")[0].slice(0, 120), q, "mamba");
-      setMsgs((m) => [...m, { role: "user", content: `📋 Task assigned to Mamba: ${q}` },
+      setMsgs((m) => [...m, { role: "user", content: `📋 Task assigned to The Watcher: ${q}` },
         { role: "assistant", content: "Queued as a **read-only investigation**. The report will appear under **Tasks** (top bar) when done." }]);
     }
 
@@ -64,11 +84,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
       if (mode === "ask") void ask(q); else void assign(q);
     }
 
-    const examples = [
-      "Can I remove a member from pool-payments tonight?",
-      "What EPGs do we have per site?",
-      "האם EPG_WEB יכול להגיע ל-EPG_DB?",
-    ];
+    const examples = livePrompts(alerts, suggestions);
 
     return (
       <div className="shrink-0 rounded-xl border border-edge bg-panel/95 shadow-[0_-12px_40px_-24px_rgba(56,198,255,.35)]">
@@ -118,14 +134,14 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
         )}
         {msgs.length === 0 && (
           <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5">
-            <span className="label me-1">Try</span>
+            <span className="label me-1">Ask about</span>
             {examples.map((q) => (
               <button key={q} type="button" dir="auto" onClick={() => setInput(q)}
-                      className="rounded-full border border-edge px-2.5 py-0.5 text-[11.5px] text-muted transition-colors hover:border-accent/50 hover:text-text">
+                      title={q} className="max-w-[28rem] truncate rounded-full border border-edge px-2.5 py-0.5 text-[11.5px] text-muted transition-colors hover:border-accent/50 hover:text-text">
                 {q}
               </button>
             ))}
-            <span className="ms-auto font-mono text-[10px] text-muted">עברית / English · read-only</span>
+            <span className="ms-auto hidden font-mono text-[10px] text-muted 2xl:inline">עברית / English · read-only</span>
           </div>
         )}
         <form onSubmit={submit} className="flex items-end gap-2 p-2.5">
@@ -140,7 +156,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           <textarea
             value={input} onChange={(e) => setInput(e.target.value)} dir="auto" rows={1}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
-            placeholder={mode === "ask" ? "Ask Mamba… it will verify your premise before answering" : "Describe a read-only investigation for Mamba…"}
+            placeholder={mode === "ask" ? "Ask The Watcher… it checks live data and your premise before answering" : "Describe a read-only investigation for The Watcher…"}
             className="max-h-32 min-h-9 flex-1 resize-none rounded-md border border-edge bg-bg px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-muted/60 focus:border-accent/70"
           />
           {busy ? (
