@@ -34,6 +34,7 @@ x-backend-env: &backend-env
   MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-stub}
   MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-https://ai.dc.local/v1}
   MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-z-ai/glm-5.3-flash}
+  MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}

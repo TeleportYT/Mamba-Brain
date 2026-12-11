@@ -38,26 +38,17 @@ ALL="mamba-brain/backend:$VERSION mamba-brain/frontend:$VERSION $THIRD_PARTY"
 echo "$ALL" | tr ' ' '\n' > "$OUT/images/IMAGES.txt"
 echo "$PLATFORM" > "$OUT/images/PLATFORM.txt"
 
-# An Apple Silicon Mac builds arm64 by default; the on-prem host is almost always amd64.
-# Refuse to ship an image whose architecture doesn't match the target.
-WANT_ARCH="${PLATFORM#*/}"
-echo "==> verifying image architectures (want $PLATFORM)"
-BAD=0
-for img in $ALL; do
-  got=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$img")
-  printf '   %-50s %s\n' "$img" "$got"
-  [[ "$got" == "linux/$WANT_ARCH" ]] || BAD=1
-done
-if [[ $BAD -ne 0 ]]; then
-  echo "ERROR: some images are not $PLATFORM. Remove them (docker image rm ...) and re-run." >&2
-  exit 1
-fi
-
 echo "==> saving images (this takes a while)"
 SAVE_ARGS=()
 docker save --help 2>/dev/null | grep -q -- '--platform' && SAVE_ARGS=(--platform "$PLATFORM")
 # shellcheck disable=SC2086
 docker save "${SAVE_ARGS[@]}" $ALL | gzip -1 > "$OUT/images/mamba-images.tar.gz"
+
+# An Apple Silicon Mac defaults to arm64, and with Docker Desktop's containerd store
+# `docker image inspect` shows the host's variant even when amd64 was pulled. So check
+# what is actually INSIDE the saved archive, and refuse to ship anything else.
+echo "==> verifying architectures inside the archive (want $PLATFORM)"
+python3 "$ROOT/offline/check-archive-arch.py" "$OUT/images/mamba-images.tar.gz" "$PLATFORM"
 
 echo "==> 3/5 downloading models"
 python3 -m venv "$OUT/.dl-venv" && "$OUT/.dl-venv/bin/pip" -q install "huggingface_hub>=0.26"
