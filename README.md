@@ -268,6 +268,29 @@ a login, put `username` and `password` in OpenBao `secret/mamba/smtp`. Admins ca
 it at `GET /api/handover/preview` and send one now with `POST /api/handover/send`. It also appears as the
 `shift_handover` job in the Jobs drawer. The preflight probes the relay's port.
 
+## Large fabrics: what reaches the model and the APICs
+
+**Indexed, not pasted.** Documents and approved team knowledge are chunked and embedded once (bge-m3 in
+pgvector); each question retrieves only the few best chunks. Live data is never preloaded: the model asks for
+it through read-only tools with filters, so the prompt depends on the question, not on the size of the fabric.
+
+**Hard limits per answer.** Each tool result is cut at 40 rows / 6,000 characters with a "narrow the
+filter" note; all tool results together are capped at `MAMBA_LLM_CONTEXT_CHARS` (60,000, about 15k tokens),
+after which the model gets no more tools and must answer and say what it could not check. Chat history is
+the newest turns that fit `MAMBA_LLM_HISTORY_CHARS` (6,000), each shortened.
+
+**Gentle on the APICs.** Class queries are paged (1,000 objects a page, `MAMBA_APIC_PAGE_SIZE`) and filtered
+on the APIC (fault severity, endpoint IP/MAC, audit-log time). At most `MAMBA_APIC_MAX_CONCURRENT` (3)
+requests are in flight per APIC cluster, across every chat, watcher job and MCP client, and identical reads
+within `MAMBA_APIC_CACHE_S` (20 s) share one response, including reads already in flight. Every site is one
+entry in `MAMBA_APIC_SITES=NAME=url,...` and shares the `secret/mamba/apic` credentials unless it has its own.
+
+`tests/test_scale.py` proves this on 8 simulated sites, each with 10k EPGs, 3k BDs, 2k contracts, 5k faults,
+20k endpoints and 400 leaves. A model that asks for every tool, every round, gets one answer: each APIC
+query is sent once, in pages, with at most 2 in flight per cluster in that test. The tool text stays inside
+the budget, and a second answer inside the cache window costs only the time-based audit-log reads.
+`SIM_APIC_SCALE=large` makes both simulator sites this size.
+
 ## Alert correlation
 
 Open alerts are grouped into incidents so the shift sees one problem instead of five alerts. Two alerts join

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -235,23 +236,25 @@ def apic_handler_for(site: str):
 
 
 # ------------------------------------------------- large synthetic fabric --- #
-_LARGE: dict[str, list] = {}
+_LARGE: dict[str, dict[str, list]] = {}
 
 
-def large_fabric(tenants: int = 25, epgs: int = 10_000, bds: int = 3_000, contracts: int = 2_000,
-                 faults: int = 5_000, leaves: int = 400) -> dict[str, list]:
-    """A production-sized fabric for scale tests: deterministic, so results are repeatable."""
-    if _LARGE:
-        return _LARGE
-    rnd = random.Random(42)
+def large_fabric(site: str = "BIG", tenants: int = 25, epgs: int = 10_000, bds: int = 3_000, contracts: int = 2_000,
+                 faults: int = 5_000, leaves: int = 400, endpoints: int = 20_000) -> dict[str, list]:
+    """A production-sized fabric for scale tests, one per site name: deterministic, so results are repeatable,
+    and different per site (names carry the site, sizes vary a little)."""
+    if site in _LARGE:
+        return _LARGE[site]
+    rnd = random.Random(f"mamba-{site}")
+    pfx = site.lower()
     tn = [f"TN-{i:02d}" for i in range(tenants)]
-    nodes = [_node(1, i + 1, f"apic{i + 1}", "controller", "APIC-SERVER-M4", "6.0(7e)") for i in range(3)]
-    nodes += [_node(1 + i % 2, 1000 + i, f"spine-{1000 + i}", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)")
+    nodes = [_node(1, i + 1, f"{pfx}-apic{i + 1}", "controller", "APIC-SERVER-M4", "6.0(7e)") for i in range(3)]
+    nodes += [_node(1 + i % 2, 1000 + i, f"{pfx}-spine-{1000 + i}", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)")
               for i in range(8)]
-    nodes += [_node(1 + i % 2, 100 + i, f"leaf-{100 + i}", "leaf", "N9K-C93180YC-FX3",
+    nodes += [_node(1 + i % 2, 100 + i, f"{pfx}-leaf-{100 + i}", "leaf", "N9K-C93180YC-FX3",
                     "n9000-16.0(3e)" if i % 50 == 0 else "n9000-16.0(7e)", "inactive" if i % 97 == 0 else "active")
               for i in range(leaves)]
-    epg_mos, bd_mos, c_mos, prov, cons, f_mos = [], [], [], [], [], []
+    epg_mos, bd_mos, c_mos, prov, cons, f_mos, ep_mos = [], [], [], [], [], [], []
     for i in range(epgs):
         t = tn[i % tenants]
         epg_mos.append(_mo("fvAEPg", name=f"EPG_{i:05d}", dn=f"uni/tn-{t}/ap-AP_{i % 40:02d}/epg-EPG_{i:05d}",
@@ -274,25 +277,85 @@ def large_fabric(tenants: int = 25, epgs: int = 10_000, bds: int = 3_000, contra
                             dn=epg_mos[b]["fvAEPg"]["attributes"]["dn"] + f"/rscons-{name}"))
     for i in range(faults):
         n = nodes[3 + 8 + rnd.randrange(leaves)]
-        f_mos.append(_mo("faultInst", code=f"F{1000 + i % 300}", severity="critical" if i % 25 == 0 else "major",
+        sev = "critical" if i % 25 == 0 else "major" if i % 3 else "minor"
+        f_mos.append(_mo("faultInst", code=f"F{1000 + i % 300}", severity=sev,
                          lc="raised", dn=f"{n['dn']}/sys/phys-[eth1/{i % 48 + 1}]/phys/fault-F{1000 + i % 300}",
                          descr="Port is down, reason:linkDown", created=_iso(_ago(minutes=i)),
                          cause="interface-physical-down"))
-    _LARGE.update(fabricNode=[_mo("fabricNode", **n) for n in nodes], fvAEPg=epg_mos, fvBD=bd_mos, vzBrCP=c_mos,
-                  fvRsProv=prov, fvRsCons=cons, faultInst=f_mos,
-                  fvTenant=[_mo("fvTenant", name=t, dn=f"uni/tn-{t}") for t in tn])
-    return _LARGE
+    for i in range(endpoints):
+        epg = epg_mos[i % epgs]["fvAEPg"]["attributes"]["dn"]
+        ep_mos.append(_mo("fvCEp", mac=f"00:50:56:{i >> 16 & 255:02X}:{i >> 8 & 255:02X}:{i & 255:02X}",
+                          ip=f"10.{100 + i // 65536}.{i // 256 % 256}.{i % 256}", encap=f"vlan-{100 + i % 3000}",
+                          dn=f"{epg}/cep-00:50:56:{i >> 16 & 255:02X}:{i >> 8 & 255:02X}:{i & 255:02X}"))
+    _LARGE[site] = dict(fabricNode=[_mo("fabricNode", **n) for n in nodes], fvAEPg=epg_mos, fvBD=bd_mos,
+                        vzBrCP=c_mos, fvRsProv=prov, fvRsCons=cons, faultInst=f_mos, fvCEp=ep_mos,
+                        fvTenant=[_mo("fvTenant", name=t, dn=f"uni/tn-{t}") for t in tn])
+    return _LARGE[site]
 
 
-def _apic_large_base(request: httpx.Request) -> httpx.Response:
-    cls = request.url.path.rsplit("/", 1)[-1].removesuffix(".json")
-    data = large_fabric()
-    if request.url.path.startswith("/api/node/class/") and cls in data:
-        return _apic_ok(data[cls])
-    return _apic_base(request)
+# A small evaluator for the APIC query-target-filter syntax the connectors use (eq, ne, wcard, gt, lt, and,
+# or), so the simulator filters on the server side like a real APIC: a filtered query returns little data.
+_CALL = re.compile(r"\s*(\w+)\(")
 
 
-apic_large_handler = apic_paged(_apic_large_base)
+def _parse_filter(expr: str, i: int = 0):
+    m = _CALL.match(expr, i)
+    if not m:
+        raise ValueError(f"bad filter at {i}: {expr!r}")
+    op, i = m.group(1), m.end()
+    args: list = []
+    while True:
+        while expr[i] in " ,":
+            i += 1
+        if expr[i] == ")":
+            return (op, args), i + 1
+        if expr[i] == '"':
+            j = expr.index('"', i + 1)
+            args.append(expr[i + 1:j])
+            i = j + 1
+        elif _CALL.match(expr, i):
+            sub, i = _parse_filter(expr, i)
+            args.append(sub)
+        else:
+            j = i
+            while expr[j] not in ",)":
+                j += 1
+            args.append(expr[i:j].strip())
+            i = j
+
+
+def _match(node, attrs: dict) -> bool:
+    op, args = node
+    if op == "and":
+        return all(_match(a, attrs) for a in args)
+    if op == "or":
+        return any(_match(a, attrs) for a in args)
+    if op == "not":
+        return not _match(args[0], attrs)
+    value = str(attrs.get(args[0].split(".", 1)[-1], ""))
+    want = args[1] if len(args) > 1 else ""
+    return {"eq": value == want, "ne": value != want, "wcard": want.lower() in value.lower(),
+            "gt": value > want, "lt": value < want}.get(op, True)
+
+
+def apic_filter(items: list, expr: str | None) -> list:
+    if not expr:
+        return items
+    tree, _ = _parse_filter(expr)
+    return [it for it in items if _match(tree, next(iter(it.values())).get("attributes", {}))]
+
+
+def apic_large_handler_for(site: str = "BIG"):
+    def base(request: httpx.Request) -> httpx.Response:
+        cls = request.url.path.rsplit("/", 1)[-1].removesuffix(".json")
+        data = large_fabric(site)
+        if request.url.path.startswith("/api/node/class/") and cls in data:
+            return _apic_ok(apic_filter(data[cls], request.url.params.get("query-target-filter")))
+        return _apic_base(request)
+    return apic_paged(base)
+
+
+apic_large_handler = apic_large_handler_for("BIG")
 
 
 def _apic_ok(items: list) -> httpx.Response:
@@ -390,4 +453,5 @@ def mock(handler) -> httpx.AsyncBaseTransport:
 
 
 __all__ = ["APIC_DEMO_SITES", "apic_handler", "apic_handler_for", "apic_dc2_handler", "apic_large_handler",
+           "apic_large_handler_for", "apic_filter",
            "large_fabric", "apic_paged", "avi_handler", "grafana_handler", "mock", "json"]

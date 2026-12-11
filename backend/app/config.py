@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     # "off": always use the guided pipeline (for endpoints served without a tool-call parser).
     llm_tools: str = "auto"
     llm_tool_rounds: int = 6  # most tool-calling rounds per question before it must answer
+    # Context budget per answer (characters; ~4 per token). Tool results past it are cut and the model is
+    # told to answer; chat history is trimmed to the newest turns within its own budget.
+    llm_context_chars: int = 60_000
+    llm_history_chars: int = 6_000
     # Retries when the endpoint times out or answers 429/502/503/504 before sending anything
     # (busy shared endpoints). Each waits up to llm_timeout_s, so keep this small.
     llm_retries: int = 2
@@ -88,6 +92,10 @@ class Settings(BaseSettings):
     apic_site_name: str = "main"
     apic_page_size: int = 1000  # objects per APIC class-query page
     apic_max_objects: int = 100_000  # safety cap per class query
+    # Load on the APICs: at most this many requests in flight per APIC cluster, and identical class queries
+    # within this many seconds share one result (chats, the watcher jobs and MCP clients together).
+    apic_max_concurrent: int = 3
+    apic_cache_s: float = 20.0
     apic_verify_tls: bool = True
     avi_url: str = "https://avi-controller.dc.local"
     avi_api_version: str = "22.1.6"
