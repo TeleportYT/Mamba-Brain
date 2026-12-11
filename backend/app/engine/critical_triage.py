@@ -172,6 +172,7 @@ async def resolve_fingerprints(session: AsyncSession, fingerprints: list[str]) -
         if a and a.state != AlertState.resolved:
             a.state = AlertState.resolved
             a.consecutive_seen = 0
+            a.transitions = [*(a.transitions or []), {"at": _now().isoformat(), "to": "down"}][-20:]
             session.add(a)
             n += 1
             await _emit("alert.resolved", a)

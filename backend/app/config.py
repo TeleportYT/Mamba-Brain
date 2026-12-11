@@ -111,6 +111,15 @@ class Settings(BaseSettings):
 
     # Scheduler
     tz: str = "Asia/Jerusalem"
+
+    # Shift handover email via the on-prem Exchange SMTP relay. Off until handover_times is set.
+    handover_times: str = ""  # local shift changes, e.g. "07:00,15:00,23:00"
+    handover_to: str = ""  # internal recipients, comma-separated (a distribution list is best)
+    handover_from: str = ""  # e.g. the-watcher@corp.local (the relay must accept it)
+    handover_cert_days: int = 14  # list Avi certificates expiring within this many days
+    smtp_host: str = ""  # the Exchange relay / receive connector
+    smtp_port: int = 25
+    smtp_starttls: str = "auto"  # auto (if offered) | always | never; login, if any: OpenBao secret/mamba/smtp
     critical_poll_seconds: int = 120
     smb_index_minutes: int = 15
     nightly_audit_cron: str = "0 2 * * *"

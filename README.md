@@ -253,6 +253,21 @@ Use it to pick a faster dev model, and run it on-prem to see the real AI API's l
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
 in the trace while it waits.
 
+## Shift handover email
+
+At each shift change (`MAMBA_HANDOVER_TIMES`, local time) The Watcher emails the incoming shift a short Hebrew
+handover (RTL HTML plus plain text) through the on-prem Exchange relay. It covers the alerts still open (new ones
+marked), the alerts that cleared during the shift, the APIC configuration changes on every site during the shift,
+the audit findings opened, and the Avi certificates expiring within `MAMBA_HANDOVER_CERT_DAYS` (14). The facts are
+collected without the model. The model (`MAMBA_LLM_FAST_MODEL` if set) only writes the few summary lines, and if it
+is unavailable a fixed Hebrew layout is used, so a handover is never skipped. Sources that couldn't be read are
+named in the email.
+
+Set `MAMBA_SMTP_HOST`, `MAMBA_HANDOVER_FROM` and `MAMBA_HANDOVER_TO` (internal addresses only). If the relay needs
+a login, put `username` and `password` in OpenBao `secret/mamba/smtp`. Admins can see the email without sending
+it at `GET /api/handover/preview` and send one now with `POST /api/handover/send`. It also appears as the
+`shift_handover` job in the Jobs drawer. The preflight probes the relay's port.
+
 ## Backup, restore and upgrades
 
 ```bash
