@@ -34,6 +34,8 @@ x-backend-env: &backend-env
   MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-stub}
   MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-https://ai.dc.local/v1}
   MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-z-ai/glm-5.3-flash}
+  MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
+  MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
@@ -51,6 +53,7 @@ x-backend-env: &backend-env
 
 x-backend-volumes: &backend-volumes
   - approle:/run/mamba-approle:ro
+  - ${MAMBA_DOCS_DIR:-./backend/sample_docs}:/docs:ro
   - ./models:/models:ro
   - ./tls/ca.pem:/certs/ca.pem:ro
 
@@ -130,6 +133,7 @@ services:
   # Scheduler: 2-min critical pollers, 15-min SMB indexer, 02:00 nightly audit.
   worker:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    pull_policy: never   # same image the backend service builds/loads; never from a registry
     command: ["python", "-m", "app.worker"]
     environment: *backend-env
     volumes: *backend-volumes

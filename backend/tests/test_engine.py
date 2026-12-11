@@ -57,7 +57,7 @@ async def test_nightly_audit_findings():
         assert run.status == "ok"
         cats = {x.category for x in (await s.exec(select(Suggestion))).all()}
         titles = " ".join(x.title for x in (await s.exec(select(Suggestion))).all())
-    assert {"cert_expiry", "single_member_pool", "shadowed_contract", "drift", "missing_docs"} <= cats
+    assert {"cert_expiry", "single_member_pool", "shadowed_contract", "drift", "missing_docs", "fabric"} <= cats
     assert "pool-payments" in titles and "C_ANY_ANY_OLD" in titles and "EPG_LEGACY" in titles
     assert "vs-shop-web" not in titles.split("No documentation mentions")[-1]  # it has a runbook
 
@@ -87,3 +87,28 @@ async def test_reasoner_hebrew():
         plan = await r.plan("האם מותר לשנות את החוזה C_WEB_TO_APP?")
         await close_clients(r)
     assert plan.language == "Hebrew" and plan.is_change
+
+
+async def test_fabric_question_gets_inventory_and_pushback():
+    async with session_scope() as s:
+        r = Reasoner(s)
+        events = [ev async for ev in r.run("How many sites/pods does our ACI fabric have, and are all leaves healthy?")]
+        await close_clients(r)
+    cites = next(e for e in events if e["type"] == "citations")["citations"]
+    titles = [c["title"] for c in cites]
+    assert "APIC fabric inventory (pods, nodes, versions)" in titles
+    inv = next(c for c in cites if c["title"].startswith("APIC fabric inventory"))
+    assert "pod-1" in inv["body"] and "pod-2" in inv["body"]
+    assert "Inactive fabric node(s)" in titles and "Mixed switch software" in titles
+
+
+def test_fabric_audit_checks():
+    snap = {"nodes": {
+        "a": {"dn": "a", "name": "leaf-1", "pod": "1", "role": "leaf", "model": "m", "id": "1", "version": "v2",
+              "fabricSt": "active"},
+        "b": {"dn": "b", "name": "leaf-2", "pod": "1", "role": "leaf", "model": "m", "id": "2", "version": "v2",
+              "fabricSt": "inactive"},
+        "c": {"dn": "c", "name": "leaf-3", "pod": "2", "role": "leaf", "model": "m", "id": "3", "version": "v1",
+              "fabricSt": "active"}}}
+    titles = [f.title for f in na.check_fabric(snap)]
+    assert "leaf-2 (pod-1) is inactive" in titles and "leaf-3 runs v1, fabric standard is v2" in titles

@@ -116,6 +116,16 @@ async def get_aci_contracts(epg_or_contract: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def get_aci_fabric_inventory() -> list[dict]:
+    """Live APIC fabric inventory: every controller, spine and leaf with pod, model, software version and state."""
+    apic = ApicClient.from_settings()
+    try:
+        return await apic.fabric_nodes()
+    finally:
+        await apic.aclose()
+
+
+@mcp.tool(annotations=RO)
 async def find_aci_endpoint(ip_or_mac: str) -> list[dict]:
     """Where is this IP/MAC learned in the ACI fabric (EPG, encap)?"""
     apic = ApicClient.from_settings()

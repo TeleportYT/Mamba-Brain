@@ -107,6 +107,7 @@ export type ChatEvent =
   | TraceEvent
   | { type: "citations"; citations: Citation[] }
   | { type: "token"; text: string }
+  | { type: "error"; message: string }
   | { type: "done" };
 
 /** POST /api/chat and parse the SSE stream incrementally. */

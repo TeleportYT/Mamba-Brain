@@ -36,9 +36,19 @@ THIRD_PARTY=$(docker compose -f "$ROOT/docker-compose.yml" config --images | gre
 for img in $THIRD_PARTY; do docker pull --platform "$PLATFORM" "$img"; done
 ALL="mamba-brain/backend:$VERSION mamba-brain/frontend:$VERSION $THIRD_PARTY"
 echo "$ALL" | tr ' ' '\n' > "$OUT/images/IMAGES.txt"
+echo "$PLATFORM" > "$OUT/images/PLATFORM.txt"
+
 echo "==> saving images (this takes a while)"
+SAVE_ARGS=()
+docker save --help 2>/dev/null | grep -q -- '--platform' && SAVE_ARGS=(--platform "$PLATFORM")
 # shellcheck disable=SC2086
-docker save $ALL | gzip -1 > "$OUT/images/mamba-images.tar.gz"
+docker save "${SAVE_ARGS[@]}" $ALL | gzip -1 > "$OUT/images/mamba-images.tar.gz"
+
+# An Apple Silicon Mac defaults to arm64, and with Docker Desktop's containerd store
+# `docker image inspect` shows the host's variant even when amd64 was pulled. So check
+# what is actually INSIDE the saved archive, and refuse to ship anything else.
+echo "==> verifying architectures inside the archive (want $PLATFORM)"
+python3 "$ROOT/offline/check-archive-arch.py" "$OUT/images/mamba-images.tar.gz" "$PLATFORM"
 
 echo "==> 3/5 downloading models"
 python3 -m venv "$OUT/.dl-venv" && "$OUT/.dl-venv/bin/pip" -q install "huggingface_hub>=0.26"

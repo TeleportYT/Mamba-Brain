@@ -19,8 +19,20 @@ done
 echo "==> verifying bundle checksums"
 (cd "$BUNDLE" && sha256sum --quiet -c SHA256SUMS)
 
+echo "==> checking architecture"
+WANT="$(cat "$BUNDLE/images/PLATFORM.txt" 2>/dev/null || echo linux/amd64)"
+case "$(uname -m)" in x86_64|amd64) HOST=linux/amd64 ;; aarch64|arm64) HOST=linux/arm64 ;; *) HOST="linux/$(uname -m)" ;; esac
+if [[ "$HOST" != "$WANT" ]]; then
+  echo "ERROR: bundle is for $WANT but this host is $HOST. Rebuild with: offline/build-bundle.sh --platform $HOST" >&2
+  exit 1
+fi
+
 echo "==> loading images"
 gunzip -c "$BUNDLE/images/mamba-images.tar.gz" | docker load
+while read -r img; do
+  got=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$img" 2>/dev/null || echo missing)
+  [[ "$got" == "$WANT" ]] || { echo "ERROR: $img is $got after load (expected $WANT)" >&2; exit 1; }
+done < "$BUNDLE/images/IMAGES.txt"
 
 echo "==> installing to $DEST"
 mkdir -p "$DEST"

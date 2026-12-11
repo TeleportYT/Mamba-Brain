@@ -7,11 +7,12 @@ x-sim-env: &sim-env
   MAMBA_APIC_URL: https://sim:8443
   MAMBA_AVI_URL: https://sim:8444
   MAMBA_GRAFANA_URL: https://sim:8445
-  MAMBA_LOCAL_DOCS_DIR: /app/sample_docs
+  MAMBA_LOCAL_DOCS_DIR: /docs
 
 services:
   sim-seed:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    pull_policy: never
     command: ["python", "-m", "app.sim", "seed"]
     user: "0"   # must read the OpenBao bootstrap token (root-only file); chowns sim-data back
     environment:
@@ -23,6 +24,7 @@ services:
 
   sim:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    pull_policy: never
     command: ["python", "-m", "app.sim", "serve"]
     volumes:
       - sim-data:/sim-data

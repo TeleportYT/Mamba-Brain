@@ -6,7 +6,7 @@ import { api, streamChat, type Citation, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-interface Msg { role: "user" | "assistant"; content: string; citations?: Citation[]; trace?: TraceEvent[]; pending?: boolean }
+interface Msg { role: "user" | "assistant"; content: string; citations?: Citation[]; trace?: TraceEvent[]; pending?: boolean; error?: string }
 export interface ChatDockHandle { ask: (q: string) => void }
 
 export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEvent) => void; onThinking: (b: boolean) => void }>(
@@ -35,11 +35,16 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           else if (ev.type === "trace") { onTrace(ev); patchLast((m) => ({ ...m, trace: [...(m.trace ?? []), ev] })); }
           else if (ev.type === "citations") patchLast((m) => ({ ...m, citations: ev.citations }));
           else if (ev.type === "token") patchLast((m) => ({ ...m, content: m.content + ev.text }));
+          else if (ev.type === "error") patchLast((m) => ({ ...m, error: ev.message }));
           else if (ev.type === "done") patchLast((m) => ({ ...m, pending: false }));
           scroller.current?.scrollTo({ top: 1e9 });
         }, abort.current.signal);
       } catch (e) {
-        patchLast((m) => ({ ...m, pending: false, content: m.content || `⚠️ ${(e as Error).message}` }));
+        const msg = (e as Error).message;
+        const friendly = /load failed|failed to fetch|networkerror/i.test(msg)
+          ? "Lost the connection to Mamba mid-answer. Check `docker compose logs backend`."
+          : msg;
+        patchLast((m) => ({ ...m, pending: false, error: friendly }));
       } finally {
         setBusy(false); onThinking(false);
       }
@@ -85,6 +90,9 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
                     </p>
                   )}
                   <div className="prose-mamba"><ReactMarkdown>{m.content || (m.pending ? "…" : "")}</ReactMarkdown></div>
+                  {m.error && (
+                    <p className="mt-2 rounded border border-crit/40 bg-crit/10 px-2 py-1 font-mono text-[11px] text-crit">{m.error}</p>
+                  )}
                   {m.citations && m.citations.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1 border-t border-edge pt-2">
                       {m.citations.map((c) => (

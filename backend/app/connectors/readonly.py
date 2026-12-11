@@ -35,9 +35,15 @@ class ReadOnlyTransport(httpx.AsyncBaseTransport):
 
 
 def ssl_context(verify: bool | str) -> bool | ssl.SSLContext:
-    """A CA-bundle path becomes an SSLContext trusting that (internal) CA."""
+    """A CA-bundle path becomes an SSLContext trusting the standard public roots PLUS that
+    (internal) CA. `create_default_context(cafile=...)` alone would trust ONLY the internal
+    CA and break any public endpoint, e.g. the NVIDIA dev API."""
     if isinstance(verify, str):
-        return ssl.create_default_context(cafile=verify)
+        import certifi
+
+        ctx = ssl.create_default_context(cafile=certifi.where())
+        ctx.load_verify_locations(cafile=verify)
+        return ctx
     return verify
 
 
