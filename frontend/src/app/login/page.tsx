@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
 import { api, setToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { MambaGlobe } from "@/components/MambaGlobe";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -28,7 +29,7 @@ export default function LoginPage() {
     <main className="grid-bg flex min-h-screen items-center justify-center p-6">
       <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-edge bg-panel p-6">
         <div className="text-center">
-          <div className="orb-pulse mx-auto mb-3 h-14 w-14 rounded-full bg-[radial-gradient(circle_at_35%_30%,#b8ffe6_0%,var(--color-accent)_30%,#0b6d55_70%)]" />
+          <MambaGlobe busy={busy} className="mx-auto mb-1 h-24 w-24" />
           <h1 className="text-lg font-semibold tracking-[0.3em] text-accent">MAMBA BRAIN</h1>
           <p className="text-xs text-muted">Active Directory sign-in</p>
         </div>
