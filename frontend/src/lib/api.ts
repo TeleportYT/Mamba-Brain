@@ -44,6 +44,15 @@ export interface Incident {
   alerts: { id: number; severity: Severity; source: string; title: string; object: string; started: string }[];
   anchors: string[]; started: string; triggers: IncidentTrigger[]; correlated: boolean;
 }
+export interface BrainMap {
+  documents: { id: number; title: string; doc_type: string; language: string; chunks: number; indexed_at: string; error: string }[];
+  total_chunks: number;
+  points: { doc: number; x: number; y: number; z: number }[];
+  embedder: string; dims: number; retrieval_k: number; llm: string;
+  tools: { name: string; description: string }[];
+  connectors: { kind: string; name: string; host: string; job: string; last_run: string | null; status: string; enabled: boolean }[];
+  memory_approved: number; demo_mode: boolean;
+}
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
 export interface TraceEvent { type: "trace"; step: string; detail: string; t: number }
 export interface LiveEvent { kind: string; at: string; data: Record<string, unknown> }
@@ -84,6 +93,7 @@ export const api = {
   mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
   alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
   incidents: () => req<Incident[]>("/api/incidents"),
+  brainMap: () => req<BrainMap>("/api/brain/map"),
   suggestions: () => req<{ suggestions: Suggestion[]; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
   suggestionAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) =>
     req<{ suggestion: Suggestion; prompt?: string }>(`/api/suggestions/${id}/${action}`, {

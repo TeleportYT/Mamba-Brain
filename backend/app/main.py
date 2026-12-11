@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.brain_map import router as brain_map_router
 from app.api.feedback import router as feedback_router
 from app.api.routes import router
 from app.config import get_settings
@@ -36,4 +37,5 @@ app.add_middleware(
 )
 app.include_router(router)
 app.include_router(feedback_router)
+app.include_router(brain_map_router)
 app.mount("/mcp", McpAuth(mcp_app))

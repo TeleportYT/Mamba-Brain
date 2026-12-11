@@ -1,0 +1,243 @@
+"use client";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  Activity, ArrowLeft, BookOpen, Database, FileText, Network, Radar, Scale, Search, ShieldCheck, Sparkles, ThumbsUp, Wrench,
+} from "lucide-react";
+import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent } from "@/lib/api";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { KnowledgeMap, docColor } from "@/components/KnowledgeMap";
+import { MambaGlobe } from "@/components/MambaGlobe";
+import { cn, timeAgo } from "@/lib/utils";
+
+const PIPELINE = [
+  { step: "plan", label: "Plan", hint: "reads the question, checks its premise, picks what to look at" },
+  { step: "retrieve", label: "Search index", hint: "pulls only the most relevant chunks from the vector index" },
+  { step: "observe", label: "Live tools", hint: "reads controllers live (read-only) for just what is needed" },
+  { step: "challenge", label: "Challenge", hint: "looks for risks and contradictions in the evidence" },
+  { step: "answer", label: "Answer", hint: "writes the answer with citations to the evidence" },
+] as const;
+
+const CONN_ICON: Record<string, typeof Network> = { aci: Network, avi: Scale, grafana: Activity, smb: Database };
+
+export default function BrainPage() {
+  const router = useRouter();
+  const [map, setMap] = useState<BrainMap | null>(null);
+  const [status, setStatus] = useState<BrainStatus | null>(null);
+  const [trace, setTrace] = useState<TraceEvent[]>([]);
+  const [hover, setHover] = useState<number | null>(null);
+  const [pulse, setPulse] = useState(0);
+  const [err, setErr] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const [m, s] = await Promise.allSettled([api.brainMap(), api.brain()]);
+    if (m.status === "fulfilled") { setMap(m.value); setErr(null); }
+    else setErr("The brain map isn't available on this backend yet.");
+    if (s.status === "fulfilled") setStatus(s.value);
+  }, []);
+
+  useEffect(() => {
+    if (!getToken()) { router.replace("/login"); return; }
+    void refresh();
+    const poll = setInterval(refresh, 60_000);
+    const unsub = subscribeLive((ev) => {
+      if (ev.kind !== "brain.trace") return;
+      const t = ev.data as unknown as TraceEvent;
+      setTrace((x) => [...x.slice(-40), t]);
+      if (t.step === "retrieve") setPulse((p) => p + 1);
+    });
+    return () => { clearInterval(poll); unsub(); };
+  }, [refresh, router]);
+
+  const docOrder = useMemo(() => (map?.documents ?? []).map((d) => d.id), [map]);
+  const maxChunks = Math.max(1, ...(map?.documents ?? []).map((d) => d.chunks));
+  const last = trace.at(-1);
+  const recent = Date.now() / 1000 - (last?.t ?? 0) < 60;
+  const activeStep = recent ? last?.step : undefined;
+  const busy = recent && last?.step !== "answer";
+  const usedTools = useMemo(() => {
+    const names = new Set<string>();
+    for (const t of trace.slice(-20)) for (const tool of map?.tools ?? []) if (t.detail.includes(tool.name)) names.add(tool.name);
+    return names;
+  }, [trace, map]);
+  const memoryDocs = (map?.documents ?? []).filter((d) => d.doc_type === "memory").length;
+
+  return (
+    <main className="grid-bg flex h-dvh flex-col gap-2.5 overflow-hidden p-2.5 max-lg:h-auto max-lg:overflow-visible">
+      <header className="flex h-12 shrink-0 items-center gap-3 rounded-xl border border-edge bg-panel/85 px-3.5">
+        <Link href="/" className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted transition-colors hover:bg-panel-2 hover:text-text">
+          <ArrowLeft size={14} />Mission Control
+        </Link>
+        <div className="h-6 w-px bg-edge" />
+        <h1 className="truncate text-[13px] font-semibold tracking-[0.28em] text-accent">
+          THE WATCHER<span className="text-muted"> · </span><span className="text-text/80">BRAIN</span>
+        </h1>
+        <Badge><ShieldCheck size={10} className="mr-1" />read-only</Badge>
+        {map?.demo_mode && <Badge severity="warning">demo</Badge>}
+        <span className="ms-auto truncate font-mono text-[11px] text-muted">{map?.llm ?? status?.llm ?? ""}</span>
+      </header>
+
+      {err && <p className="rounded-lg border border-major/40 bg-major/10 px-3 py-2 text-xs text-major">{err}</p>}
+
+      <section className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(260px,330px)_minmax(0,1fr)_minmax(280px,350px)]">
+        {/* ---------------------------------------------------------- memory */}
+        <Card className="flex min-h-0 flex-col">
+          <CardHeader><CardTitle><BookOpen size={12} className="text-accent" />Knowledge index</CardTitle></CardHeader>
+          <CardContent className="flex min-h-0 flex-1 flex-col gap-3">
+            <div className="grid grid-cols-3 gap-2">
+              <Kpi label="Docs" value={map?.documents.length ?? "…"} />
+              <Kpi label="Chunks" value={map?.total_chunks ?? "…"} />
+              <Kpi label="Memory" value={map?.memory_approved ?? "…"} />
+            </div>
+            <p className="rounded-lg border border-edge bg-bg/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted">
+              Documents are split into chunks and stored as <span className="text-text">{map?.dims ?? 1024}-dimension vectors</span>{" "}
+              ({map?.embedder ?? "…"}). For each question The Watcher pulls only the{" "}
+              <span className="text-accent">top {map?.retrieval_k ?? 6} chunks</span>, so the context stays small however big the index grows.
+            </p>
+            <div className="label">Sources</div>
+            <ul className="-mx-1 min-h-0 flex-1 space-y-1 overflow-y-auto px-1">
+              {(map?.documents ?? []).map((d, i) => (
+                <li key={d.id} onMouseEnter={() => setHover(d.id)} onMouseLeave={() => setHover(null)}
+                    className={cn("cursor-default rounded-md border px-2.5 py-1.5 transition-colors",
+                      hover === d.id ? "border-accent/50 bg-accent/5" : "border-transparent hover:border-edge")}>
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: docColor(i), boxShadow: `0 0 8px ${docColor(i)}` }} />
+                    {d.doc_type === "memory" ? <Sparkles size={12} className="shrink-0 text-accent" /> : <FileText size={12} className="shrink-0 text-muted" />}
+                    <span className="min-w-0 flex-1 truncate text-[12.5px]" dir="auto" title={d.title}>{d.title}</span>
+                    <span className="font-mono text-[10px] uppercase text-muted">{d.doc_type}</span>
+                  </div>
+                  <div className="mt-1 flex items-center gap-2 ps-4">
+                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-edge">
+                      <div className="h-full rounded-full" style={{ width: `${(d.chunks / maxChunks) * 100}%`, background: docColor(i) }} />
+                    </div>
+                    <span className="w-16 text-end font-mono text-[10px] text-muted">{d.chunks} chunk{d.chunks === 1 ? "" : "s"}</span>
+                  </div>
+                  {d.error && <p className="mt-1 ps-4 font-mono text-[10px] text-crit">{d.error}</p>}
+                </li>
+              ))}
+              {map && map.documents.length === 0 && <li className="py-8 text-center text-xs text-muted">Nothing indexed yet.</li>}
+            </ul>
+            {memoryDocs === 0 && map && (
+              <p className="text-[11px] text-muted">Approved team insights appear here as <Sparkles size={10} className="inline text-accent" /> memory.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* ------------------------------------------------------------- map */}
+        <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
+          <Card className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+            <CardHeader>
+              <CardTitle><Radar size={12} className="text-accent" />Knowledge map</CardTitle>
+              <span className="font-mono text-[10px] text-muted">
+                {map ? `${map.points.length} of ${map.total_chunks} chunks · placed by meaning` : "…"}
+              </span>
+            </CardHeader>
+            <div className="relative min-h-0 flex-1">
+              <KnowledgeMap points={map?.points ?? []} docOrder={docOrder} highlight={hover} pulse={pulse} className="absolute inset-0 h-full w-full" />
+              <div className="pointer-events-none absolute bottom-3 start-3 rounded-md border border-edge bg-panel/70 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-muted backdrop-blur">
+                Each star is one indexed chunk, coloured by its document.<br />Stars close together mean similar things.
+              </div>
+              <div className="pointer-events-none absolute end-3 top-3 flex flex-col items-center">
+                <MambaGlobe busy={busy} beat={pulse} className="h-20 w-20" />
+                <span className="font-mono text-[10px] text-accent/80">{busy ? "thinking…" : "listening"}</span>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="shrink-0">
+            <div className="flex items-stretch gap-1.5 p-2.5">
+              {PIPELINE.map((p, i) => {
+                const on = activeStep === p.step;
+                const done = activeStep && PIPELINE.findIndex((x) => x.step === activeStep) > i;
+                return (
+                  <div key={p.step} className="flex min-w-0 flex-1 items-center gap-1.5" title={p.hint}>
+                    <div className={cn("min-w-0 flex-1 rounded-lg border px-2.5 py-2 transition-all duration-300",
+                      on ? "border-accent bg-accent/10 shadow-[0_0_24px_-6px_var(--color-accent)]"
+                        : done ? "border-accent/30 bg-accent/[.04]" : "border-edge bg-panel-2/50")}>
+                      <div className={cn("truncate text-[11px] font-semibold uppercase tracking-wider", on ? "text-accent" : done ? "text-accent/70" : "text-muted")}>
+                        {i + 1}. {p.label}
+                      </div>
+                      <div className="truncate text-[10.5px] text-muted">{on && last ? last.detail : p.hint}</div>
+                    </div>
+                    {i < PIPELINE.length - 1 && <span className={cn("text-xs", done || on ? "text-accent" : "text-edge-2")}>›</span>}
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        </div>
+
+        {/* ----------------------------------------------- senses + abilities */}
+        <div className="flex min-h-0 flex-col gap-2.5">
+          <Card className="shrink-0">
+            <CardHeader><CardTitle><Radar size={12} className="text-accent" />Senses</CardTitle><span className="font-mono text-[10px] text-muted">read-only</span></CardHeader>
+            <CardContent className="space-y-1.5">
+              {(map?.connectors ?? []).map((c) => {
+                const Icon = CONN_ICON[c.kind] ?? Network;
+                const ok = c.status.startsWith("ok");
+                const unknown = !c.status;
+                return (
+                  <div key={c.name} className="flex items-center gap-2.5 rounded-md border border-edge bg-panel-2/60 px-2.5 py-1.5" title={c.status || "no scheduled job; read on demand"}>
+                    <span className={cn("h-2 w-2 shrink-0 rounded-full", unknown ? "bg-muted/50" : ok ? "bg-accent shadow-[0_0_8px_var(--color-accent)]" : "bg-crit animate-pulse")} />
+                    <Icon size={13} className="shrink-0 text-accent-2" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[12.5px]">{c.name}</div>
+                      <div className="truncate font-mono text-[10px] text-muted">{c.host}</div>
+                    </div>
+                    <span className="shrink-0 font-mono text-[10px] text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
+                  </div>
+                );
+              })}
+            </CardContent>
+          </Card>
+
+          <Card className="flex min-h-0 flex-1 flex-col">
+            <CardHeader><CardTitle><Wrench size={12} className="text-accent" />Abilities</CardTitle><span className="font-mono text-[10px] text-muted">{map?.tools.length ?? 0} tools</span></CardHeader>
+            <CardContent className="min-h-0 flex-1 overflow-y-auto">
+              <div className="flex flex-wrap gap-1.5">
+                {(map?.tools ?? []).map((t) => (
+                  <span key={t.name} title={t.description}
+                        className={cn("cursor-help rounded-md border px-2 py-1 font-mono text-[10.5px] transition-all",
+                          usedTools.has(t.name) ? "border-accent bg-accent/10 text-accent shadow-[0_0_14px_-4px_var(--color-accent)]" : "border-edge text-muted hover:text-text")}>
+                    {t.name === "search_team_docs" && <Search size={10} className="me-1 inline" />}{t.name}
+                  </span>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="flex h-[30%] min-h-32 flex-col">
+            <CardHeader>
+              <CardTitle><Activity size={12} className="text-accent" />Live activity</CardTitle>
+              {status?.feedback_7d && status.feedback_7d.rated > 0 && (
+                <span className="flex items-center gap-1 font-mono text-[10px] text-muted" title="answers rated in the last 7 days">
+                  <ThumbsUp size={10} />{Math.round((status.feedback_7d.satisfaction ?? 0) * 100)}% of {status.feedback_7d.rated}
+                </span>
+              )}
+            </CardHeader>
+            <ol className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2 font-mono text-[10.5px] leading-5">
+              {trace.length === 0 && <li className="px-1 text-muted">Waiting for a question… ask from Mission Control and watch it think.</li>}
+              {trace.slice(-20).reverse().map((t, i) => (
+                <li key={i} className={cn("flex gap-2 rounded px-1", i === 0 && "bg-accent/5")}>
+                  <span className={cn("w-16 shrink-0", i === 0 ? "text-accent" : "text-accent-2/80")}>{t.step}</span>
+                  <span className="min-w-0 flex-1 truncate text-text/80" dir="auto" title={t.detail}>{t.detail}</span>
+                </li>
+              ))}
+            </ol>
+          </Card>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Kpi({ label, value }: { label: string; value: number | string }) {
+  return (
+    <div className="rounded-lg border border-edge bg-panel-2/70 px-2.5 py-2">
+      <div className="truncate text-[10px] uppercase tracking-wider text-muted">{label}</div>
+      <div className="text-lg font-semibold tabular-nums text-text">{value}</div>
+    </div>
+  );
+}

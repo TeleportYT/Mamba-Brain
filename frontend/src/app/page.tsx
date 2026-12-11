@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, CalendarClock, ClipboardList, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
+import { Brain as BrainIcon, BookOpen, CalendarClock, ClipboardList, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
 import { api, getToken, setToken, subscribeLive, type Alert, type BrainStatus, type Incident, type Suggestion, type TraceEvent, type User } from "@/lib/api";
 import { CriticalEnvPanel } from "@/components/CriticalEnvPanel";
 import { MambaCoreOrb } from "@/components/MambaCoreOrb";
@@ -76,6 +76,7 @@ export default function MissionControl() {
           {brain?.demo_mode && <Badge severity="warning">demo</Badge>}
         </div>
         <nav className="ml-auto flex shrink-0 items-center gap-0.5">
+          <NavButton icon={BrainIcon} label="Brain" onClick={() => router.push("/brain")} />
           <NavButton icon={ClipboardList} label="Tasks" onClick={() => setDrawer("tasks")} />
           <NavButton icon={BookOpen} label="Knowledge" onClick={() => setDrawer("kb")} />
           <NavButton icon={Inbox} label="Memory" count={brain?.pending_memory} onClick={() => setDrawer("memory")} />

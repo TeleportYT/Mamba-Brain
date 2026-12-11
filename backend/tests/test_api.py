@@ -94,3 +94,16 @@ def test_mcp_requires_token_and_lists_tools():
         c.post("/mcp/", headers=hdr, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
         r = c.post("/mcp/", headers=hdr, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         assert "ask_the_watcher" in r.text and "get_aci_contracts" in r.text and "stage_insight" in r.text
+
+
+def test_brain_map():
+    with _client() as c:
+        h = _login(c)
+        r = c.get("/api/brain/map", headers=h)
+        assert r.status_code == 200
+        m = r.json()
+        assert {"documents", "points", "tools", "connectors", "total_chunks", "memory_approved"} <= m.keys()
+        assert any(t["name"] == "search_team_docs" for t in m["tools"])
+        assert all("://" not in x["host"] for x in m["connectors"])  # hosts only, never full URLs
+    with _client() as anon:  # fresh client: no session cookie
+        assert anon.get("/api/brain/map").status_code == 401
