@@ -229,3 +229,22 @@ async def test_eval_flags_wrong_facts(tmp_path):
                              "--repeat", "2"]) == 1
     res = json.loads(out.read_text())
     assert len(res) == 2 and res[0]["wrong"] == ["stub LLM"] and not res[0]["pass"]
+
+
+@respx.mock
+async def test_eval_counts_endpoint_failures_apart(tmp_path, monkeypatch):
+    from app import evals
+
+    monkeypatch.setattr(evals.Reasoner, "_use_agent", lambda self: True)
+    real_init = evals.Reasoner.__init__
+
+    def init(self, *a, **k):
+        real_init(self, *a, **k)
+        self.llm = LLMClient(provider="openai_compat", base_url="http://llm:8000/v1", model="m", retries=0)
+    monkeypatch.setattr(evals.Reasoner, "__init__", init)
+    respx.post(URL).mock(side_effect=httpx.ReadTimeout("queue"))
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps({"questions": [{"q": "status?", "facts": []}]}))
+    out = tmp_path / "r.json"
+    assert await evals.main(["--set", str(q), "--json", str(out), "--quiet"]) == 1  # nothing answered
+    assert json.loads(out.read_text())[0]["status"] == "ENDPOINT"

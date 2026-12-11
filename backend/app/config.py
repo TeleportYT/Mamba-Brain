@@ -7,6 +7,7 @@ openbao-init) and reads read-only service-account secrets at runtime.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -61,6 +62,9 @@ class Settings(BaseSettings):
     # "off": always use the guided pipeline (for endpoints served without a tool-call parser).
     llm_tools: str = "auto"
     llm_tool_rounds: int = 6  # most tool-calling rounds per question before it must answer
+    # Retries when the endpoint times out or answers 429/502/503/504 before sending anything
+    # (busy shared endpoints). Each waits up to llm_timeout_s, so keep this small.
+    llm_retries: int = 2
     # DEV ONLY (e.g. NVIDIA build.nvidia.com trial API from the connected PC). On-prem the
     # key, if any, comes from OpenBao secret/mamba/llm:api_key. Never commit it.
     llm_api_key: str = ""
@@ -226,6 +230,9 @@ class ChatMessage:
         return d
 
 
+RETRY_STATUS = {429, 502, 503, 504}
+
+
 class ToolsUnsupported(RuntimeError):
     """The endpoint rejected a request carrying `tools` (served without a tool-call parser)."""
 
@@ -252,6 +259,8 @@ class LLMClient:
     _json_mode_supported: bool = field(default=True, repr=False)
     _effort_supported: bool = field(default=True, repr=False)
     tools_supported: bool = field(default=True)
+    retries: int = 2  # extra attempts when the endpoint times out or is overloaded before answering
+    retry_backoff_s: float = 2.0  # 2 s, then 8 s
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
@@ -323,10 +332,36 @@ class LLMClient:
             if kind == "content":
                 yield text
 
+    async def _retrying(self, attempt) -> AsyncIterator[tuple[str, Any]]:
+        """Run a streamed call; if the endpoint times out, drops the connection or says it is overloaded
+        (429/502/503/504) BEFORE anything arrived, wait and try again. Once words have arrived a retry
+        would repeat them, so the error is raised instead. Yields ("retry", reason) before each retry."""
+        for n in range(self.retries + 1):
+            got = False
+            try:
+                async for item in attempt():
+                    got = True
+                    yield item
+                return
+            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError,
+                    httpx.HTTPStatusError) as exc:
+                code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                if got or n == self.retries or (code is not None and code not in RETRY_STATUS):
+                    raise
+                reason = f"HTTP {code}" if code else type(exc).__name__
+                log.warning("LLM endpoint %s; retry %d/%d", reason, n + 1, self.retries)
+                yield "retry", reason
+                await asyncio.sleep(self.retry_backoff_s * (4 ** n))
+
     async def stream_events(self, messages: list[ChatMessage],
                             max_tokens: int | None = None) -> AsyncIterator[tuple[str, str]]:
         """Yields ("content", text) for the answer and ("thinking", "") while a reasoning model is
         still thinking (its reasoning itself is never shown or stored)."""
+        async for item in self._retrying(lambda: self._stream_events_once(messages, max_tokens)):
+            yield item
+
+    async def _stream_events_once(self, messages: list[ChatMessage],
+                                  max_tokens: int | None = None) -> AsyncIterator[tuple[str, str]]:
         if self.provider == "stub":
             for word in _stub_completion(messages, False).split(" "):
                 yield "content", word + " "
@@ -370,6 +405,11 @@ class LLMClient:
         """One streamed turn that may call tools. Yields ("content", text), ("thinking", "") and,
         at the end, ("tool_calls", [{"id", "name", "arguments"}]) if the model asked for tools.
         Raises ToolsUnsupported if the endpoint rejects `tools`."""
+        async for item in self._retrying(lambda: self._stream_chat_once(messages, tools, max_tokens)):
+            yield item
+
+    async def _stream_chat_once(self, messages: list[ChatMessage], tools: list[dict],
+                                max_tokens: int | None = None) -> AsyncIterator[tuple[str, Any]]:
         body = self._body(messages, max_tokens, stream=True)
         body["tools"], body["tool_choice"] = tools, "auto"
         for _attempt in range(3):
@@ -464,4 +504,5 @@ def get_llm() -> LLMClient:
         api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", "")) if s.llm_provider != "stub" else "",
         verify=s.tls_verify(),
         tools_supported=s.llm_tools.lower() != "off",
+        retries=s.llm_retries,
     )

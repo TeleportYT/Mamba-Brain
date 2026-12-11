@@ -117,3 +117,71 @@ async def test_stream_reports_thinking_without_leaking_it():
     assert evs[0] == ("thinking", "")
     assert "".join(t for k, t in evs if k == "content") == "Hi there"
     assert "secret" not in json.dumps(evs)
+
+
+@respx.mock
+async def test_busy_endpoint_is_retried_before_any_words():
+    ok = b'data: {"choices":[{"delta":{"content":"fine"}}]}\n\ndata: [DONE]\n\n'
+    seq = [httpx.ReadTimeout("slow"), httpx.Response(503), httpx.Response(200, content=ok)]
+
+    def handler(req):
+        r = seq.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    respx.post("http://vllm:8000/v1/chat/completions").mock(side_effect=handler)
+    c = client()
+    c.retry_backoff_s = 0
+    events = [e async for e in c.stream_events([ChatMessage("user", "q")])]
+    assert events == [("retry", "ReadTimeout"), ("retry", "HTTP 503"), ("content", "fine")]
+    # never past the budget, and never for a real error such as a bad key
+    seq[:] = [httpx.ReadTimeout("slow")] * 3
+    try:
+        _ = [e async for e in c.stream_events([ChatMessage("user", "q")])]
+        raise AssertionError("expected timeout")
+    except httpx.ReadTimeout:
+        pass
+    seq[:] = [httpx.Response(401)]
+    try:
+        _ = [e async for e in c.stream_events([ChatMessage("user", "q")])]
+        raise AssertionError("expected 401")
+    except httpx.HTTPStatusError as exc:
+        assert exc.response.status_code == 401 and not seq
+
+
+@respx.mock
+async def test_no_retry_once_words_arrived():
+    class Cut(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"content":"half"}}]}\n\n'
+            raise httpx.RemoteProtocolError("connection dropped")
+
+    route = respx.post("http://vllm:8000/v1/chat/completions").mock(
+        return_value=httpx.Response(200, stream=Cut()))
+    c = client()
+    c.retry_backoff_s = 0
+    got = []
+    try:
+        async for e in c.stream_events([ChatMessage("user", "q")]):
+            got.append(e)
+        raise AssertionError("expected error")
+    except httpx.RemoteProtocolError:
+        pass
+    assert got == [("content", "half")] and route.call_count == 1
+
+
+@respx.mock
+async def test_latency_probe(capsys, monkeypatch):
+    from app import llmprobe
+
+    tool = b'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"avi_pools",' \
+           b'"arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n'
+    plain = b'data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}\n\n' \
+            b'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n'
+    respx.post("http://vllm:8000/v1/chat/completions").mock(
+        side_effect=lambda req: httpx.Response(200, content=tool if b'"tools"' in req.content else plain))
+    monkeypatch.setattr(llmprobe, "get_llm", client)
+    assert await llmprobe.main(["--model", "m", "--model", "qwen-x", "--runs", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "qwen-x" in out and "called a tool 2/2" in out and out.count("with tools") == 2
