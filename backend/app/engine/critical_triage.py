@@ -116,6 +116,8 @@ async def ingest(session: AsyncSession, source: AlertSource, observations: list[
     existing = {a.fingerprint: a for a in (await session.exec(select(Alert).where(Alert.source == source))).all()}
     seen = set()
     for ob in observations:
+        if ob.fingerprint in seen:  # the same object reported twice in one poll counts once
+            continue
         seen.add(ob.fingerprint)
         a = existing.get(ob.fingerprint)
         if a is None:

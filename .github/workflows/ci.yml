@@ -51,6 +51,8 @@ jobs:
         run: docker compose -f docker-compose.yml build backend frontend
       - name: end-to-end
         run: ci/e2e.sh
+      - name: end-to-end, production-sized fabric (10k EPGs, 5k faults, 400 leaves)
+        run: E2E_OUT=ci/out/large SIM_APIC_SCALE=large ci/e2e.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: e2e-logs, path: ci/out/, retention-days: 7 }

@@ -42,6 +42,8 @@ x-backend-env: &backend-env
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
   MAMBA_APIC_SITES: ${MAMBA_APIC_SITES:-}
+  MAMBA_APIC_PAGE_SIZE: ${MAMBA_APIC_PAGE_SIZE:-1000}
+  MAMBA_APIC_MAX_OBJECTS: ${MAMBA_APIC_MAX_OBJECTS:-100000}
   MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
   MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
   MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}

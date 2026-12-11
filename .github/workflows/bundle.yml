@@ -33,6 +33,7 @@ jobs:
         run: |
           docker compose -f docker-compose.yml build backend frontend
           ci/e2e.sh
+          E2E_OUT=ci/out/large SIM_APIC_SCALE=large ci/e2e.sh
           docker image rm mamba-brain/backend:ci mamba-brain/frontend:ci
       - uses: actions/setup-node@v4
         with: { node-version: "22" }

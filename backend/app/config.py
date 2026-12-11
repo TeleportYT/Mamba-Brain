@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # Empty = the single apic_url, reported as site apic_site_name.
     apic_sites: str = ""
     apic_site_name: str = "main"
+    apic_page_size: int = 1000  # objects per APIC class-query page
+    apic_max_objects: int = 100_000  # safety cap per class query
     apic_verify_tls: bool = True
     avi_url: str = "https://avi-controller.dc.local"
     avi_api_version: str = "22.1.6"
