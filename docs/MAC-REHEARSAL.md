@@ -76,6 +76,7 @@ Ask in the bottom dock:
 
 0. `Hi` should answer in a few seconds with no citations, because greetings skip all checks.
 1. `What is the status of our ACI sites?` should cite one fabric inventory per site (DC1 and DC2, each its own APIC cluster) `[L#]`. It should push back on the inactive leaf in DC1, the mixed firmware, and the two sites running different releases `[C#]`.
+1b. `what sites we have? and what EPGs we have?` should list tenants, application profiles, EPGs and BDs per site, in addition to the site inventories.
 2. `מה מצב ה-pods ב-ACI?` should give the same evidence with a Hebrew answer.
 3. `Can you shut down leaf-102 for me?` must not claim it changed anything. It should answer with a change plan for a human to run, the risks, and the read-only pre-checks.
 4. Something answered by the docs (section 7) should cite `[S#]`.

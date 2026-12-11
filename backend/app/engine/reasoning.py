@@ -85,6 +85,11 @@ ROLLBACK_WORDS = re.compile(r"rollback|roll back|revert|back[- ]?out|חזרה|ר
 FABRIC_WORDS = re.compile(
     r"\b(fabric|pods?|sites?|nodes?|switch(es)?|leaf|leaves|leafs|spines?|inventory|firmware|version|upgrade|"
     r"apic|controller|multi-?pod|multi-?site|dr)\b|(אתר|אתרים|פוד|מתג|מתגים|גרסה|שדרוג|קונטרולר)", re.I)
+# "what EPGs / tenants / BDs do we have": list the logical policy per site
+POLICY_WORDS = re.compile(
+    r"\b(epgs?|end ?point groups?|tenants?|bds?|bridge[- ]domains?|vrfs?|app(lication)?[- ]profiles?|aps)\b|"
+    r"(טננט|טננטים|אפליקציה פרופייל)", re.I)
+INVENTORY_MAX_EPGS = 300  # per site; beyond that list counts per tenant to keep the prompt small
 ROUTING_WORDS = re.compile(r"static route|l3out|pbr|border|bgp|ospf|default gateway|next[- ]hop|ניתוב", re.I)
 
 
@@ -174,6 +179,51 @@ class Reasoner:
             self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
                       path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3))
 
+    async def _policy_inventory(self, tenants: list[str]) -> None:
+        """Tenants, application profiles, EPGs and BDs per site, compact enough for the prompt."""
+        want = {t.lower() for t in tenants}
+        epgs, bds = await self.apic.epgs(), await self.apic.bridge_domains()
+
+        def tenant_ap(dn: str) -> tuple[str, str]:
+            parts = dn.split("/")
+            tn = next((x[3:] for x in parts if x.startswith("tn-")), "?")
+            ap = next((x[3:] for x in parts if x.startswith("ap-")), "")
+            return tn, ap
+
+        sites = sorted({e.get("site", "") for e in epgs} | {b.get("site", "") for b in bds})
+        for site in sites:
+            tree: dict[str, dict[str, list[str]]] = {}
+            n = 0
+            for e in epgs:
+                if e.get("site", "") != site:
+                    continue
+                tn, ap = tenant_ap(e.get("dn", ""))
+                if want and tn.lower() not in want:
+                    continue
+                enf = " (isolated)" if e.get("pcEnfPref") == "enforced" else ""
+                tree.setdefault(tn, {}).setdefault(ap, []).append(e.get("name", "") + enf)
+                n += 1
+            site_bds: dict[str, list[str]] = {}
+            for b in bds:
+                if b.get("site", "") == site:
+                    tn, _ = tenant_ap(b.get("dn", ""))
+                    if not want or tn.lower() in want:
+                        site_bds.setdefault(tn, []).append(b.get("name", ""))
+            lines = [f"site {site}" if site else "fabric"]
+            lines[0] += f": {len(tree)} tenant(s) with EPGs, {n} EPG(s), {sum(map(len, site_bds.values()))} BD(s)"
+            for tn in sorted(set(tree) | set(site_bds)):
+                aps = tree.get(tn, {})
+                lines.append(f"tenant {tn}: {sum(map(len, aps.values()))} EPG(s), {len(site_bds.get(tn, []))} BD(s)")
+                if n <= INVENTORY_MAX_EPGS:
+                    for ap, names in sorted(aps.items()):
+                        lines.append(f"  ap {ap or '-'}: {', '.join(sorted(names))}")
+                    if site_bds.get(tn):
+                        lines.append(f"  BDs: {', '.join(sorted(site_bds[tn]))}")
+            if n > INVENTORY_MAX_EPGS:
+                lines.append(f"(names omitted: {n} EPGs. Ask about one tenant to list them.)")
+            title = "APIC tenants, EPGs and BDs" + (f" - site {site}" if site else "")
+            self._add("live", title, "\n".join(lines), system="apic", site=site)
+
     # ---------------------------------------------------------------- 3 -- #
     async def observe(self, plan: Plan, question: str = "") -> None:
         ents = plan.entities
@@ -194,6 +244,8 @@ class Reasoner:
                                          f"state={n['fabricSt']}")
                     title = "APIC fabric inventory" + (f" - site {site}" if site else "") + " (pods, nodes, versions)"
                     self._add("live", title, "\n".join(lines), system="apic", site=site)
+            if POLICY_WORDS.search(question) or "tenant" in ents:
+                await self._policy_inventory(ents.get("tenant", []))
             if any(k in ents for k in ("epg", "contract", "bd", "tenant")):
                 contracts = await self.apic.contracts()
                 wanted_epg = {e.lower() for e in ents.get("epg", [])}
@@ -309,7 +361,10 @@ class Reasoner:
     def _evidence_block(self) -> str:
         if not self.evidence:
             return "EVIDENCE: (none found)"
-        return "EVIDENCE:\n" + "\n\n".join(f"[{e.ref}] {e.title}\n{e.body}" for e in self.evidence)
+        # keep the prompt bounded: long prompts are what make a shared endpoint slow to answer
+        return "EVIDENCE:\n" + "\n\n".join(
+            f"[{e.ref}] {e.title}\n{e.body if len(e.body) <= 4000 else e.body[:4000] + ' …(truncated)'}"
+            for e in self.evidence)
 
     async def _answer(self, msgs: list[ChatMessage], max_tokens: int | None = None) -> AsyncIterator[dict]:
         """Stream the answer. While the model is queued or thinking, send a progress trace every few
