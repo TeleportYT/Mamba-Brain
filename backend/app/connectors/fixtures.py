@@ -17,6 +17,15 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# Faults and alerts started at fixed times before the simulator started, so every read (and the
+# alert panel, which records when it first saw them) tells the same story however long it runs.
+_EPOCH = _now()
+
+
+def _ago(**delta: float) -> datetime:
+    return _EPOCH - timedelta(**delta)
+
+
 def _iso(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S.000+00:00")
 
@@ -50,11 +59,11 @@ def _apic_base(request: httpx.Request) -> httpx.Response:
             _mo("faultInst", code="F0532", severity="critical", lc="raised",
                 dn="topology/pod-1/node-101/sys/phys-[eth1/49]/phys/fault-F0532",
                 descr="Port is down, reason:linkDown(connected), used by:Fabric",
-                created=_iso(now - timedelta(minutes=42)), cause="interface-physical-down"),
+                created=_iso(_ago(minutes=42)), cause="interface-physical-down"),
             _mo("faultInst", code="F1394", severity="major", lc="raised",
                 dn="uni/tn-PROD/BD-BD_APP/fault-F1394",
                 descr="BD BD_APP has no subnet but unicast routing is enabled",
-                created=_iso(now - timedelta(hours=6)), cause="config-error"),
+                created=_iso(_ago(hours=6)), cause="config-error"),
         ]
         if flap:
             faults.append(_mo("faultInst", code="F0546", severity="major", lc="raised",
@@ -172,7 +181,7 @@ def _apic_dc2_base(request: httpx.Request) -> httpx.Response:
         return _apic_ok([_mo("faultInst", code="F1451", severity="major", lc="raised",
                              dn="topology/pod-1/node-1202/sys/ch/psuslot-2/psu/fault-F1451",
                              descr="Power supply shutdown. (serial number DTM2133012X)",
-                             created=_iso(_now() - timedelta(hours=3)), cause="equipment-offline")])
+                             created=_iso(_ago(hours=3)), cause="equipment-offline")])
     if p.endswith("/class/fabricNode.json"):
         return _apic_ok([_mo("fabricNode", **n) for n in _DC2_NODES])
     if p.endswith("/class/fabricPod.json"):
@@ -230,12 +239,11 @@ def large_fabric(tenants: int = 25, epgs: int = 10_000, bds: int = 3_000, contra
         if i % 13:
             cons.append(_mo("fvRsCons", tnVzBrCPName=name,
                             dn=epg_mos[b]["fvAEPg"]["attributes"]["dn"] + f"/rscons-{name}"))
-    now = _now()
     for i in range(faults):
         n = nodes[3 + 8 + rnd.randrange(leaves)]
         f_mos.append(_mo("faultInst", code=f"F{1000 + i % 300}", severity="critical" if i % 25 == 0 else "major",
                          lc="raised", dn=f"{n['dn']}/sys/phys-[eth1/{i % 48 + 1}]/phys/fault-F{1000 + i % 300}",
-                         descr="Port is down, reason:linkDown", created=_iso(now - timedelta(minutes=i)),
+                         descr="Port is down, reason:linkDown", created=_iso(_ago(minutes=i)),
                          cause="interface-physical-down"))
     _LARGE.update(fabricNode=[_mo("fabricNode", **n) for n in nodes], fvAEPg=epg_mos, fvBD=bd_mos, vzBrCP=c_mos,
                   fvRsProv=prov, fvRsCons=cons, faultInst=f_mos,
@@ -318,17 +326,16 @@ def avi_handler(request: httpx.Request) -> httpx.Response:
 # --------------------------------------------------------------- Grafana --- #
 def grafana_handler(request: httpx.Request) -> httpx.Response:
     p = request.url.path
-    now = _now()
     if p == "/api/alertmanager/grafana/api/v2/alerts":
         return httpx.Response(200, json=[
             {"fingerprint": "g-1a2b", "status": {"state": "active"},
              "labels": {"alertname": "BGP session down", "severity": "critical", "device": "border-leaf-201",
                         "peer": "172.16.0.1"},
-             "annotations": {"summary": "BGP peer 172.16.0.1 down on border-leaf-201 for 6m"},
-             "startsAt": _iso(now - timedelta(minutes=6))},
+             "annotations": {"summary": "BGP peer 172.16.0.1 down on border-leaf-201"},
+             "startsAt": _iso(_ago(minutes=6))},
             {"fingerprint": "g-3c4d", "status": {"state": "active"},
              "labels": {"alertname": "Interface errors", "severity": "warning", "device": "leaf-103"},
-             "annotations": {"summary": "CRC errors rising on eth1/7"}, "startsAt": _iso(now - timedelta(minutes=2))},
+             "annotations": {"summary": "CRC errors rising on eth1/7"}, "startsAt": _iso(_ago(minutes=2))},
         ])
     if p == "/api/access-control/user/permissions":
         return httpx.Response(200, json={"alert.rules:read": ["folders:*"], "alert.instances:read": [""],

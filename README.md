@@ -208,6 +208,11 @@ with a down pool) for up to `MAMBA_LLM_TOOL_ROUNDS` rounds, and then answers. Fi
 phrasing, either language and any object naming convention work. Each answer reads live state again, and the
 prompt carries the current local time, the configured sites and how many alerts and findings are open.
 
+The model asks for all the tools it needs in one turn, and they run in parallel, so most answers take two
+model calls: one to choose the tools and one to answer. Results already carry what the model tends to get
+wrong when left to work it out: each fault names its node (name, role, pod), each switch line has its pod,
+and every time is local with its age, such as "since 14:05 (2h 10m ago)".
+
 Every tool result becomes numbered evidence ([L#] live, [S#] documents), and the deterministic pre-flight
 checks ([C#]: inactive nodes, mixed or different releases, contracts with no provider or consumer, permit-any
 filters, single-member pools, unreachable sites) run on it as it arrives. The model must cite them, and the
@@ -220,7 +225,11 @@ the guided pipeline.
 
 **Evals with held-out questions:** `python -m app.evals` asks the dev set (`backend/evals/dev.json`) and
 checks each answer for the facts the simulator holds. `--set heldout` asks questions that must never be used
-for tuning, to show whether answers generalise. Run it in demo mode or against the simulator only: it prints
+for tuning, to show whether answers generalise. Each question can also list `wrong` patterns: facts the
+simulator contradicts (a spine called a leaf, the wrong pod, a two-member pool called single-member). An
+answer that matches one fails. `--repeat 3` asks each question three times to show answers that are only
+sometimes right. Every answer prints when its first words appeared and how long each model round and the
+tools took. Run it in demo mode or against the simulator only: it prints
 answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
 
 **LLM latency:** GLM-5.x reasons at `max` effort by default, which is slow. The Watcher sends

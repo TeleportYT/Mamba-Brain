@@ -185,3 +185,47 @@ async def test_eval_runner_plumbing(tmp_path):
     assert [r["mode"] for r in res] == ["guided", "guided"] and res[1]["missing"] == [["nope-not-there"]]
     for name in ("dev", "heldout"):
         assert json.loads((evals.SETS / f"{name}.json").read_text())["questions"]
+
+
+@respx.mock
+async def test_results_state_facts_the_model_would_otherwise_guess():
+    # the eval run on real GLM showed slips: node-1202 called a leaf, leaf-302 put in pod-1,
+    # pool-intranet called single-member, and an alert age recomputed wrongly
+    script = Script(
+        sse(calls(("aci_faults", {"site": "DC2"}), ("aci_fabric_inventory", {"name_contains": "leaf-302"}),
+                  ("avi_pools", {"name_contains": "intranet"}), ("grafana_alerts", {}))),
+        sse(text("ok")),
+    )
+    r, _ = await ask(script, "status?")
+    tool = {m["tool_call_id"]: m["content"] for m in script.bodies[1]["messages"] if m["role"] == "tool"}
+    assert "[node-1202 = dc2-spine-2, spine, pod-1]" in tool["c0"] and "ago)" in tool["c0"]
+    assert "leaf-302 leaf pod-2" in tool["c1"]
+    assert "Reduced redundancy: Avi pool pool-intranet" in tool["c2"] and "Only 1 of 2" in tool["c2"]
+    assert "No redundancy: Avi pool pool-intranet" not in tool["c2"]
+    assert "since " in tool["c3"] and "ago)" in tool["c3"] and "for 6m" not in tool["c3"]
+    # one round of tools, timed; the nodes list was read once although two tools needed it
+    assert [x["tools"] for x in r.timing["rounds"]] == [4, 0] and r.timing["first_words_s"] is not None
+    assert list(r._memo).count("nodes") == 1
+
+
+def test_when_is_local_with_age():
+    from datetime import UTC, datetime, timedelta
+
+    from app.engine.reasoning import _when
+
+    out = _when((datetime.now(UTC) - timedelta(hours=2, minutes=5)).isoformat())
+    assert out.startswith("since ") and out.endswith("(2h 5m ago)")
+    assert _when("") == "" and _when("garbage").startswith("since garbage")
+
+
+async def test_eval_flags_wrong_facts(tmp_path):
+    from app import evals
+
+    q = tmp_path / "q.json"
+    q.write_text(json.dumps({"questions": [
+        {"q": "Which virtual service is down?", "facts": [], "wrong": ["stub LLM"]}]}))
+    out = tmp_path / "r.json"
+    assert await evals.main(["--set", str(q), "--json", str(out), "--min-pass", "1", "--quiet",
+                             "--repeat", "2"]) == 1
+    res = json.loads(out.read_text())
+    assert len(res) == 2 and res[0]["wrong"] == ["stub LLM"] and not res[0]["pass"]
