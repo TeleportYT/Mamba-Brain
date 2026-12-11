@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# End-to-end check of the whole stack, exactly as it runs on-prem, against the simulator:
+# OpenBao bootstrap, Postgres/pgvector, Redis, backend, worker, frontend, nginx TLS proxy,
+# and the APIC (2 sites) / Avi / Grafana simulator with real request signing and auth.
+#
+#   ci/e2e.sh            # images mamba-brain/{backend,frontend}:$MAMBA_VERSION must exist (default: ci)
+#
+# Fails if: the self-check has any FAIL, the simulator saw a single write attempt, login or chat
+# through the proxy fails, or the chat evidence does not cover both ACI sites.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+export MAMBA_VERSION="${MAMBA_VERSION:-ci}"
+ENV_FILE="$(mktemp)"
+cat > "$ENV_FILE" <<ENV
+MAMBA_VERSION=$MAMBA_VERSION
+MAMBA_HOSTNAME=localhost
+MAMBA_LLM_PROVIDER=stub
+MAMBA_EMBEDDER=hash
+INSTALL_ML=false
+ENV
+DC=(docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.sim.yml -p mamba-e2e)
+OUT="${E2E_OUT:-$ROOT/ci/out}"
+mkdir -p "$OUT"
+cleanup() {
+  "${DC[@]}" logs --no-color > "$OUT/compose.log" 2>&1 || true
+  [[ "${E2E_KEEP:-}" == 1 ]] || "${DC[@]}" down -v > /dev/null 2>&1 || true
+  rm -f "$ENV_FILE"
+}
+trap cleanup EXIT
+
+[[ -f tls/server.crt ]] || offline/make-lab-certs.sh localhost
+"${DC[@]}" up -d --no-build --pull never --wait --wait-timeout 240
+
+echo "==> self-check (against the simulator)"
+"${DC[@]}" exec -T backend python -m app.selfcheck --json /tmp/selfcheck.json | tee "$OUT/selfcheck.txt"
+grep -q "apic:DC1" "$OUT/selfcheck.txt" && grep -q "apic:DC2" "$OUT/selfcheck.txt"
+
+echo "==> login + chat through the TLS proxy"
+C=(curl -sS --fail --cacert tls/ca.pem --resolve localhost:443:127.0.0.1 --noproxy '*')
+TOKEN=$("${C[@]}" -H 'content-type: application/json' -d '{"username":"admin","password":"mamba"}' \
+  https://localhost/api/auth/login | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+"${C[@]}" -N -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"message":"What is the status of our ACI sites and which EPGs do we have?"}' \
+  https://localhost/api/chat > "$OUT/chat.sse"
+python3 - "$OUT/chat.sse" <<'PY'
+import json, sys
+evs = [json.loads(l[5:]) for l in open(sys.argv[1]) if l.startswith("data:")]
+titles = [c["title"] for e in evs if e.get("type") == "citations" for c in e["citations"]]
+need = ["APIC fabric inventory - site DC1", "APIC fabric inventory - site DC2",
+        "APIC tenants, EPGs and BDs - site DC1", "ACI sites run different releases"]
+missing = [n for n in need if not any(t.startswith(n) for t in titles)]
+assert evs and evs[-1].get("type") == "done", "chat stream did not finish"
+assert not missing, f"chat evidence missing: {missing}"
+assert any(e.get("type") == "token" for e in evs), "no answer tokens"
+print(f"chat OK: {len(titles)} citations, {sum(e.get('type') == 'token' for e in evs)} tokens")
+PY
+
+echo "==> UI and MCP reachable"
+"${C[@]}" -o /dev/null https://localhost/
+"${C[@]}" -o /dev/null -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' \
+  https://localhost/mcp/
+
+echo "==> read-only proof: the simulator must have seen zero write attempts"
+STATS=$(curl -sS -k --noproxy '*' https://127.0.0.1:8443/sim/stats)
+echo "$STATS" | tee "$OUT/sim-stats.json"
+python3 -c 'import json,sys; s=json.loads(sys.argv[1]); w={k:v for k,v in s.items() if k.endswith(".writes")}; assert not w, f"WRITES: {w}"; assert s.get("apic-dc2.requests"), "DC2 never queried"' "$STATS"
+echo "E2E PASSED"

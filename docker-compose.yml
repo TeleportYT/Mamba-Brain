@@ -151,6 +151,11 @@ services:
         NEXT_PUBLIC_API_URL: ""   # same origin, via the TLS proxy
     depends_on:
       backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
 
   # TLS termination for UI, API, SSE and MCP. Certs: ./tls (see tls/README.md).
   proxy:
@@ -162,7 +167,7 @@ services:
       - ./tls/server.key:/etc/nginx/tls/server.key:ro
     depends_on:
       backend: { condition: service_healthy }
-      frontend: { condition: service_started }
+      frontend: { condition: service_healthy }
 
 volumes:
   bao-data:
