@@ -24,6 +24,7 @@ dependencies = [
   "python-pptx>=1.0",
   "charset-normalizer>=3.4",
   "lxml>=5.3",
+  "pypdfium2>=4.30",
   "smbprotocol>=1.14",
   "cryptography>=43",
   "sse-starlette>=2.1",
@@ -33,6 +34,7 @@ dependencies = [
 # Heavy local models. Installed in the image with INSTALL_ML=true.
 ml = [
   "sentence-transformers>=3.3",
+  "docling>=2.150,<3",  # layout-aware PDF/Office parsing; its models ship in the bundle (models/docling)
   "huggingface-hub>=0.26",  # only used by offline/build-bundle.sh on the connected PC
 ]
 dev = [

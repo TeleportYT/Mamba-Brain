@@ -8,6 +8,7 @@ OpenBao secret `secret/mamba/smb` keys: username, password  (DOMAIN\\user or UPN
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -135,7 +136,7 @@ async def index_once(session: AsyncSession, source: Source | None = None) -> Ind
                 await session.commit()
                 stats.unchanged += 1
                 continue
-            parsed = parse(fi.path, data)
+            parsed = await asyncio.to_thread(parse, fi.path, data)  # Docling on a big PDF takes a while
             row = existing or Document(path=fi.path, sha256=digest, doc_type=parsed.doc_type)
             row.sha256, row.doc_type, row.title, row.language = digest, parsed.doc_type, parsed.title, parsed.language
             row.size_bytes, row.mtime = fi.size, fi.mtime

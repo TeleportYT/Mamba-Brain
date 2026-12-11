@@ -136,6 +136,26 @@ async def check_embedder():
     return PASS, f"bge-m3 loaded offline in {load_s:.1f}s; he↔en sim {sim:.2f} vs unrelated {unrelated:.2f}", data
 
 
+async def check_docling():
+    from app.ingestion import docling_parser
+    from app.ingestion.pdfgen import sample_pdf
+
+    ok, why = docling_parser.status()
+    if not ok:
+        bad = get_settings().docling == "on"
+        return (FAIL if bad else WARN), f"{why}; PDFs use the built-in text-layer parser", {}
+    t = time.perf_counter()
+    doc = await asyncio.to_thread(docling_parser.parse, sample_pdf(), "selfcheck.pdf")
+    took = time.perf_counter() - t
+    tables = sum(bool(s.meta.get("table")) for s in doc.sections)
+    data = {"seconds": round(took, 1), "sections": len(doc.sections), "tables": tables}
+    if "10.10.1.102" not in doc.full_text:
+        return FAIL, "Docling ran but lost the sample's text", data
+    if not tables:
+        return WARN, f"Docling parsed the sample in {took:.1f}s but found no table (TableFormer model?)", data
+    return PASS, f"{why}; sample PDF in {took:.1f}s, {tables} table(s) kept", data
+
+
 async def check_llm():
     from app.config import ChatMessage
 
@@ -310,7 +330,8 @@ def _apic_checks() -> list[tuple[str, Any]]:
 
 async def run(args) -> list[Result]:
     checks = [("tls-ca-bundle", check_tls_bundle()), ("openbao", check_openbao()), ("postgres", check_postgres()),
-              ("redis", check_redis()), ("embedder", check_embedder()), ("llm", check_llm()),
+              ("redis", check_redis()), ("embedder", check_embedder()),
+              ("docling", check_docling()), ("llm", check_llm()),
               *_apic_checks(), ("avi", check_avi()), ("grafana", check_grafana()), ("smb", check_smb()),
               ("ldap", check_ldap(args.ldap_user))]
     if args.check_egress:

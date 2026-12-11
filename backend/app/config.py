@@ -78,6 +78,12 @@ class Settings(BaseSettings):
     # Local directory holding the bge-m3 snapshot. Nothing is ever downloaded at runtime.
     embedder_path: str = "/models/bge-m3"
     embedder_device: str = ""  # "" = auto, or cpu / cuda
+    # Docling: layout-aware parsing (tables, headings, reading order) for PDFs and, optionally, Office files.
+    # auto = use it when installed and its models are in docling_models; otherwise the built-in parsers.
+    docling: str = "auto"  # auto | on | off
+    docling_models: str = "/models/docling"
+    docling_formats: str = "pdf"  # comma-separated: pdf, docx, pptx
+    docling_ocr: bool = False  # OCR for scanned PDFs (RapidOCR, slow on CPU; text-layer PDFs don't need it)
     embedding_dim: int = 1024
 
     # Infrastructure endpoints

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run on the INTERNET-CONNECTED PC. Produces a self-contained bundle for the
-# air-gapped site: every container image, the bge-m3 embedding model, optional
+# air-gapped site: every container image, the bge-m3 embedding model, the Docling
+# document-layout models, optional
 # self-hosted LLM weights, the mcp-remote client for Claude Desktop, and this
 # repo. Nothing in the bundle needs the internet at install or run time.
 #
@@ -64,6 +65,13 @@ if llm:
     snapshot_download(llm, local_dir=f"{out}/llm", ignore_patterns=["*.pth", "original/*"])
 PY
 rm -rf "$OUT/.dl-venv"
+# Docling's layout/table/OCR models, fetched by the backend image itself so they match its Docling version.
+mkdir -p "$OUT/models/docling"
+docker run --rm --platform "$PLATFORM" -u "$(id -u):$(id -g)" -e HF_HUB_OFFLINE=0 -e TRANSFORMERS_OFFLINE=0 \
+  -e HOME=/tmp -e HF_HOME=/tmp/hf -v "$OUT/models/docling:/out" "mamba-brain/backend:$VERSION" \
+  python -m app.ingestion.docling_parser --download /out
+[[ -n "$(ls -A "$OUT/models/docling")" ]] || { echo "Docling model download produced nothing"; exit 1; }
+du -sh "$OUT/models/docling"
 
 echo "==> 4/5 client tools for teammates' PCs"
 (cd "$OUT/clients" && npm pack mcp-remote >/dev/null && ls)

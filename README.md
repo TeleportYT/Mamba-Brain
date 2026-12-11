@@ -91,6 +91,7 @@ docker compose exec backend python -m app.contract
 | OpenBao | AppRole login works, every secret is readable, **a write attempt is denied** |
 | Postgres / Redis | reachable, pgvector extension present |
 | Embedder | bge-m3 loads **offline**; a Hebrew and an English sentence that mean the same thing score closer than an unrelated one |
+| Docling | its models load **offline** and a sample PDF comes back with its table intact (WARN if not installed: plain PDF text is used) |
 | LLM | the configured model is listed by `/models`, answers, returns valid JSON, replies in Hebrew |
 | APIC | cert-signed GET works; reads its own `aaaUserRole`s and **fails if any is not `readPriv`** |
 | Avi | paged VS read works; reads its own role and **fails on any `WRITE_ACCESS`** |
@@ -129,7 +130,7 @@ that signed `server.crt`.
 | Scheduler | APScheduler in a separate `worker` container |
 | Embeddings | `BAAI/bge-m3`, local, 1024-d |
 | LLM | your on-prem OpenAI-compatible AI API, default model `z-ai/glm-5.3-flash` |
-| Parsers | python-docx, python-pptx, lxml Visio parser (shapes + connector graph), charset-normalizer (UTF-8/cp1255) |
+| Parsers | Docling for PDFs (layout, tables, headings; offline models), pypdfium2 fallback, python-docx, python-pptx, lxml Visio parser (shapes + connector graph), charset-normalizer (UTF-8/cp1255) |
 | Auth | AD via ldap3 (LDAPS bind, nested-group check for `Mamba-Admins` / `Mamba-Engineers`), JWT sessions |
 | Secrets | OpenBao, AppRole, read-only policy. No credentials in `.env` |
 | Edge | nginx TLS proxy |
@@ -279,6 +280,19 @@ every link names the shared object, so an engineer can check it. The model only 
 reads it with the `correlated_incidents` tool. It is also served at `GET /api/incidents`, in the MCP tool
 `get_correlated_incidents`, and in the handover email.
 
+## Documents and PDFs
+
+The knowledge base indexes `.docx`, `.pptx`, `.vsdx`, `.pdf` and `.txt` from the share. PDFs go through
+**Docling**, which reads the page layout with a local model, rebuilds tables (an IP plan stays a table, with
+its rows intact) and keeps headings, so each section is indexed under its heading with its page number. The
+models (layout, TableFormer, RapidOCR; a few hundred MB) are downloaded once by `offline/build-bundle.sh`
+into `models/docling`, by the backend image itself so they match its Docling version. Nothing is fetched at
+run time. Without them (`INSTALL_ML=false`) or if Docling fails on a file, PDFs fall back to their plain
+text layer. Settings: `MAMBA_DOCLING` (`auto`/`on`/`off`), `MAMBA_DOCLING_FORMATS` (add `docx,pptx` to send
+Office files through Docling too) and `MAMBA_DOCLING_OCR` for scanned PDFs (slow on CPU). The self-check
+parses a sample PDF and reports whether the table survived. Try one file with
+`docker compose exec backend python -m app.ingestion.docling_parser some.pdf`.
+
 ## Feedback on answers
 
 Every answer in the chat has a thumbs up and a thumbs down. A thumbs down can say why (wrong fact, missing
@@ -366,7 +380,5 @@ Production schema changes: `alembic revision --autogenerate -m "..." && alembic 
 ## Not done yet / next steps
 
 * OpenBao listener TLS (today it is only reachable on the compose network and host loopback).
-* Docling as an optional higher-fidelity parser (it needs its own offline model bundle).
-* An Avi/APIC response recorder: run it once on-prem (read-only) and feed the sanitised captures back
-  into the simulator, so off-site tests use your real object shapes.
+* More realistic simulator data, written by hand: no capture of on-prem data ever leaves the site.
 * Per-tenant scoping of what each AD group may query.
