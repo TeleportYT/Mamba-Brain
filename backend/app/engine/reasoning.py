@@ -24,7 +24,7 @@ from typing import Any
 
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.config import ChatMessage, get_llm
+from app.config import ChatMessage, get_llm, get_settings
 from app.connectors.aci_apic import ApicClient
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaClient
@@ -69,6 +69,9 @@ CHANGE_WORDS = re.compile(
     r"\b(add|remove|delete|change|modify|migrate|move|replace|deploy|disable|enable|shut)\b|"
     r"(להוסיף|להסיר|למחוק|לשנות|להעביר|לכבות|להפעיל|שינוי|מיגרציה)", re.I)
 ROLLBACK_WORDS = re.compile(r"rollback|roll back|revert|back[- ]?out|חזרה|רולבק|שחזור", re.I)
+FABRIC_WORDS = re.compile(
+    r"\b(fabric|pods?|sites?|nodes?|switch(es)?|leaf|leaves|leafs|spines?|inventory|firmware|version|upgrade|"
+    r"apic|controller|multi-?pod|multi-?site|dr)\b|(אתר|אתרים|פוד|מתג|מתגים|גרסה|שדרוג|קונטרולר)", re.I)
 ROUTING_WORDS = re.compile(r"static route|l3out|pbr|border|bgp|ospf|default gateway|next[- ]hop|ניתוב", re.I)
 
 
@@ -156,9 +159,23 @@ class Reasoner:
                       path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3))
 
     # ---------------------------------------------------------------- 3 -- #
-    async def observe(self, plan: Plan) -> None:
+    async def observe(self, plan: Plan, question: str = "") -> None:
         ents = plan.entities
         try:
+            if FABRIC_WORDS.search(question) or "node" in ents:
+                nodes = await self.apic.fabric_nodes()
+                by_pod: dict[str, list[dict]] = {}
+                for n in nodes:
+                    by_pod.setdefault(n["pod"], []).append(n)
+                lines = []
+                for pod, ns in sorted(by_pod.items()):
+                    roles = {r: sum(1 for n in ns if n["role"] == r) for r in ("controller", "spine", "leaf")}
+                    lines.append(f"pod-{pod}: {roles['controller']} APIC, {roles['spine']} spines, "
+                                 f"{roles['leaf']} leaves")
+                    for n in ns:
+                        lines.append(f"  node-{n['id']} {n['name']} {n['role']} {n['model']} {n['version']} "
+                                     f"state={n['fabricSt']}")
+                self._add("live", "APIC fabric inventory (pods, nodes, versions)", "\n".join(lines), system="apic")
             if any(k in ents for k in ("epg", "contract", "bd", "tenant")):
                 contracts = await self.apic.contracts()
                 wanted_epg = {e.lower() for e in ents.get("epg", [])}
@@ -236,6 +253,19 @@ class Reasoner:
                 if m is not None and len([x for x in m.group(1).split(",") if x.strip()]) < 2:
                     self._add("challenge", f"No redundancy: {e.title}",
                               "Single-member pool: any maintenance on that server is an outage.")
+        inv = next((e for e in self.evidence if e.title.startswith("APIC fabric inventory")), None)
+        if inv:
+            inactive = [ln.strip() for ln in inv.body.splitlines() if "state=" in ln and "state=active" not in ln]
+            if inactive:
+                self._add("challenge", "Inactive fabric node(s)",
+                          "Not every node is active: " + "; ".join(inactive) + ". Any answer that assumes full "
+                          "redundancy in that pod is wrong until this is explained.")
+            versions = {ln.split()[4] for ln in inv.body.splitlines()
+                        if ln.strip().startswith("node-") and (" leaf " in ln or " spine " in ln)}
+            if len(versions) > 1:
+                self._add("challenge", "Mixed switch software",
+                          f"Switches run different versions ({', '.join(sorted(versions))}). Check feature/bug "
+                          "parity before assuming behaviour is identical across pods.")
         docs = " ".join(e.body.lower() for e in self.evidence if e.kind == "doc")
         for k in ("vs", "epg", "contract"):
             for name in plan.entities.get(k, []):
@@ -259,7 +289,7 @@ class Reasoner:
         await self.retrieve(question, plan)
         yield await self._step("retrieve", f"{sum(e.kind == 'doc' for e in self.evidence)} document passage(s)")
         yield await self._step("observe", "Read-only live checks (APIC / Avi / Grafana)")
-        await self.observe(plan)
+        await self.observe(plan, question)
         yield await self._step("observe", f"{sum(e.kind == 'live' for e in self.evidence)} live fact(s)")
         self.challenge(question, plan)
         yield await self._step("challenge", f"{sum(e.kind == 'challenge' for e in self.evidence)} challenge(s) raised")
@@ -272,8 +302,16 @@ class Reasoner:
             msgs.append(ChatMessage("system", "Premises to verify: " + "; ".join(plan.premises)))
         msgs.append(ChatMessage("user", question))
         yield await self._step("answer", "Composing answer")
-        async for tok in self.llm.stream(msgs):
-            yield {"type": "token", "text": tok}
+        try:
+            async for tok in self.llm.stream(msgs):
+                yield {"type": "token", "text": tok}
+        except Exception as exc:  # surface it in the chat instead of dropping the stream
+            log.exception("LLM call failed")
+            detail = _llm_error(exc)
+            yield await self._step("answer", f"LLM error: {detail}")
+            yield {"type": "error", "message": detail}
+            yield {"type": "token", "text": f"\n\n⚠️ **The language model call failed:** {detail}\n\n"
+                   "The evidence and challenges above were still gathered (see citations)."}
         if self.llm.provider == "stub":
             # make stub mode still useful: list the deterministic challenges verbatim
             ch = [e for e in self.evidence if e.kind == "challenge"]
@@ -281,6 +319,25 @@ class Reasoner:
                 yield {"type": "token", "text": "\n\n**Pushback & risks:**\n" +
                        "\n".join(f"- [{e.ref}] {e.title}: {e.body}" for e in ch)}
         yield {"type": "done"}
+
+
+def _llm_error(exc: Exception) -> str:
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        hint = {401: "API key rejected (check MAMBA_LLM_API_KEY / OpenBao secret/mamba/llm)",
+                403: "API key not allowed to use this model", 404: "model or URL not found (check MAMBA_LLM_MODEL "
+                "and MAMBA_LLM_BASE_URL)", 429: "rate limited by the LLM endpoint"}.get(code, "")
+        return f"HTTP {code} from {exc.request.url.host}" + (f": {hint}" if hint else "")
+    if isinstance(exc, httpx.ConnectError) and "CERTIFICATE" in str(exc).upper():
+        return f"TLS certificate not trusted for the LLM endpoint ({exc}). Check MAMBA_CA_BUNDLE."
+    if isinstance(exc, httpx.ConnectError):
+        return (f"cannot reach the LLM endpoint {get_settings().llm_base_url} ({exc}). "
+                "Check MAMBA_LLM_BASE_URL, DNS and that this host can route to it.")
+    if isinstance(exc, httpx.TimeoutException):
+        return "timed out waiting for the LLM endpoint"
+    return f"{type(exc).__name__}: {exc}"[:300]
 
 
 async def close_clients(r: Reasoner) -> None:

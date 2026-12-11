@@ -7,7 +7,7 @@ x-sim-env: &sim-env
   MAMBA_APIC_URL: https://sim:8443
   MAMBA_AVI_URL: https://sim:8444
   MAMBA_GRAFANA_URL: https://sim:8445
-  MAMBA_LOCAL_DOCS_DIR: /app/sample_docs
+  MAMBA_LOCAL_DOCS_DIR: /docs
 
 services:
   sim-seed:

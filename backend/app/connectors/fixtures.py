@@ -47,6 +47,11 @@ def apic_handler(request: httpx.Request) -> httpx.Response:
                               descr="Port is down, reason:errDisabled", created=_iso(now),
                               cause="port-down"))
         return _apic_ok(faults)
+    if p.endswith("/class/fabricNode.json"):
+        return _apic_ok([_mo("fabricNode", **n) for n in _FABRIC_NODES])
+    if p.endswith("/class/fabricPod.json"):
+        return _apic_ok([_mo("fabricPod", id="1", dn="topology/pod-1", podType="physical"),
+                         _mo("fabricPod", id="2", dn="topology/pod-2", podType="physical")])
     if p.endswith("/class/fabricHealthTotal.json"):
         return _apic_ok([_mo("fabricHealthTotal", dn="topology/health", cur="94"),
                          _mo("fabricHealthTotal", dn="topology/pod-1/health", cur="92")])
@@ -103,6 +108,30 @@ def apic_handler(request: httpx.Request) -> httpx.Response:
         return _apic_ok([_mo("fvCEp", mac="00:50:56:AA:BB:01", ip="10.10.20.15",
                              dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP/cep-00:50:56:AA:BB:01", encap="vlan-120")])
     return httpx.Response(404, json={"imdata": [], "totalCount": "0"})
+
+
+def _node(pod: int, nid: int, name: str, role: str, model: str, version: str, st: str = "active") -> dict:
+    return {"id": str(nid), "name": name, "role": role, "model": model, "version": version, "fabricSt": st,
+            "dn": f"topology/pod-{pod}/node-{nid}", "serial": f"FDO2{nid:05d}", "address": f"10.0.{pod}.{nid % 250}"}
+
+
+# Multi-pod fabric: pod-1 = main DC, pod-2 = DR. Deliberate issues for the audit and pushback:
+# leaf-102 is inactive, leaf-302 runs an older NX-OS than the rest.
+_FABRIC_NODES = [
+    _node(1, 1, "apic1", "controller", "APIC-SERVER-M4", "6.0(7e)"),
+    _node(1, 2, "apic2", "controller", "APIC-SERVER-M4", "6.0(7e)"),
+    _node(2, 3, "apic3", "controller", "APIC-SERVER-M4", "6.0(7e)"),
+    _node(1, 1001, "spine-201", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)"),
+    _node(1, 1002, "spine-202", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)"),
+    _node(1, 101, "leaf-101", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(7e)"),
+    _node(1, 102, "leaf-102", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(7e)", "inactive"),
+    _node(1, 103, "leaf-103", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(7e)"),
+    _node(1, 111, "border-leaf-201", "leaf", "N9K-C93600CD-GX", "n9000-16.0(7e)"),
+    _node(1, 112, "border-leaf-202", "leaf", "N9K-C93600CD-GX", "n9000-16.0(7e)"),
+    _node(2, 2001, "spine-301", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)"),
+    _node(2, 301, "leaf-301", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(7e)"),
+    _node(2, 302, "leaf-302", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(3e)"),
+]
 
 
 def _apic_ok(items: list) -> httpx.Response:

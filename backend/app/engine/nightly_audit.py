@@ -42,6 +42,7 @@ async def take_snapshot(apic: ApicClient, avi: AviClient) -> dict[str, Any]:
     contracts = await apic.contracts()
     return {
         "taken_at": datetime.now(UTC).isoformat(),
+        "nodes": {n["dn"]: n for n in await apic.fabric_nodes()},
         "bds": {b["dn"]: {k: b.get(k) for k in ("unicastRoute", "arpFlood", "unkMacUcastAct",
                                                  "limitIpLearnToSubnets")} for b in await apic.bridge_domains()},
         "epgs": {e["dn"]: {"name": e["name"], "pcEnfPref": e.get("pcEnfPref")} for e in await apic.epgs()},
@@ -125,6 +126,30 @@ def check_bd_standards(snap: dict) -> list[Finding]:
     return out
 
 
+def check_fabric(snap: dict) -> list[Finding]:
+    """Inactive nodes and switch software that differs from the fabric majority."""
+    from collections import Counter
+
+    nodes = list(snap.get("nodes", {}).values())
+    out = []
+    for n in nodes:
+        if n.get("fabricSt") not in ("active", ""):
+            out.append(Finding(f"nodestate:{n['dn']}", "fabric", Severity.major,
+                               f"{n['name']} (pod-{n['pod']}) is {n['fabricSt']}",
+                               f"{n['role']} {n['model']} node-{n['id']} is not active in the fabric. If this is "
+                               "planned (RMA, decommission) document it; otherwise investigate.", n))
+    switches = [n for n in nodes if n.get("role") in ("leaf", "spine")]
+    if switches:
+        common, _ = Counter(n["version"] for n in switches).most_common(1)[0]
+        for n in switches:
+            if n["version"] != common:
+                out.append(Finding(f"fw:{n['dn']}:{n['version']}", "fabric", Severity.warning,
+                                   f"{n['name']} runs {n['version']}, fabric standard is {common}",
+                                   "Mixed switch software outside an upgrade window causes feature/bug mismatches "
+                                   "between pods. Plan the upgrade with a rollback image staged.", n))
+    return out
+
+
 def check_drift(prev: dict | None, snap: dict) -> list[Finding]:
     """Config that changed since the previous nightly snapshot."""
     if not prev:
@@ -174,6 +199,7 @@ async def run_audit(session: AsyncSession, apic: ApicClient | None = None, avi: 
                                    .order_by(AuditRun.id.desc()))).first()  # type: ignore[union-attr]
         snap = await take_snapshot(apic, avi)
         findings = (check_cert_expiry(snap, s.cert_expiry_warn_days) + check_single_member_pools(snap)
+                    + check_fabric(snap)
                     + check_contracts(snap) + check_bd_standards(snap)
                     + check_drift(prev.snapshot if prev else None, snap)
                     + await check_missing_docs(session, snap))

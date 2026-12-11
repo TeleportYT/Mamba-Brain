@@ -109,6 +109,15 @@ class ApicClient:
         items = await self._class("fabricHealthTotal")
         return {a["dn"]: int(a.get("cur", 0)) for a in _attrs(items, "fabricHealthTotal")}
 
+    async def fabric_nodes(self) -> list[dict]:
+        """Controllers, spines and leaves with pod, model, software version and fabric state."""
+        out = []
+        for a in _attrs(await self._class("fabricNode"), "fabricNode"):
+            pod = a.get("dn", "").split("/")[1].removeprefix("pod-") if a.get("dn", "").count("/") >= 2 else ""
+            out.append({**{k: a.get(k, "") for k in ("id", "name", "role", "model", "version", "fabricSt",
+                                                       "serial", "address", "dn")}, "pod": pod})
+        return sorted(out, key=lambda n: (n["pod"], n["role"], n["name"]))
+
     async def tenants(self) -> list[str]:
         return [a["name"] for a in _attrs(await self._class("fvTenant"), "fvTenant")]
 

@@ -57,3 +57,33 @@ async def test_reasoning_is_stripped():
     respx.post("http://vllm:8000/v1/chat/completions").mock(return_value=httpx.Response(
         200, json={"choices": [{"message": {"content": "<think>x</think>\n{\"a\": 1}"}}]}))
     assert json.loads(await client().complete([ChatMessage("user", "q")], json_mode=True)) == {"a": 1}
+
+
+async def test_ca_bundle_keeps_public_roots(tmp_path):
+    """Regression: mounting an internal CA must not drop public roots (broke the NVIDIA dev API)."""
+    import subprocess
+
+    from app.connectors.readonly import ssl_context
+
+    ca = tmp_path / "ca.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=t",
+                    "-keyout", str(tmp_path / "k"), "-out", str(ca)], check=True, capture_output=True)
+    ctx = ssl_context(str(ca))
+    subjects = [dict(x[0] for x in c["subject"]).get("commonName") for c in ctx.get_ca_certs()]
+    assert "t" in subjects and len(subjects) > 50
+
+
+@respx.mock
+async def test_llm_failure_is_reported_not_dropped():
+    from app.db import session_scope
+    from app.engine.reasoning import Reasoner, close_clients
+
+    respx.post("http://vllm:8000/v1/chat/completions").mock(return_value=httpx.Response(401, json={"error": "bad"}))
+    async with session_scope() as s:
+        r = Reasoner(s)
+        r.llm = client()
+        events = [e async for e in r.run("is vs-payments ok?")]
+        await close_clients(r)
+    err = next(e for e in events if e["type"] == "error")
+    assert "HTTP 401" in err["message"] and "API key" in err["message"]
+    assert events[-1]["type"] == "done"

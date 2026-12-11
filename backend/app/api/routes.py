@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -41,6 +42,7 @@ from app.models import (
 )
 
 router = APIRouter(prefix="/api")
+log = logging.getLogger("mamba.api")
 
 
 # ------------------------------------------------------------------ auth --- #
@@ -207,6 +209,11 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
                     elif ev["type"] == "citations":
                         citations = ev["citations"]
                     yield {"event": ev["type"], "data": json.dumps(ev, default=str)}
+            except Exception as exc:  # never drop the stream silently ("Load failed" in Safari)
+                log.exception("chat failed")
+                msg = f"{type(exc).__name__}: {exc}"[:300]
+                yield {"event": "error", "data": json.dumps({"type": "error", "message": msg})}
+                yield {"event": "done", "data": json.dumps({"type": "done"})}
             finally:
                 await close_clients(r)
             s.add(ChatTurn(conversation_id=conv, username=user.username, role="assistant", content="".join(answer),
