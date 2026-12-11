@@ -1,0 +1,141 @@
+# Mamba Brain - on-prem stack.
+#   docker compose up --build
+# UI:  http://localhost:3000   API: http://localhost:8000/docs   MCP: http://localhost:8000/mcp/
+name: mamba-brain
+
+x-backend-env: &backend-env
+  MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-true}
+  MAMBA_POSTGRES_HOST: postgres
+  MAMBA_POSTGRES_USER: ${POSTGRES_USER:-mamba}
+  MAMBA_POSTGRES_DB: ${POSTGRES_DB:-mamba}
+  MAMBA_REDIS_URL: redis://redis:6379/0
+  BAO_ADDR: ${BAO_ADDR:-http://openbao:8200}
+  BAO_APPROLE_DIR: /run/mamba-approle
+  MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-stub}
+  MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-http://vllm:8000/v1}
+  MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-Qwen/Qwen2.5-32B-Instruct}
+  MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
+  MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
+  MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
+  MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
+  MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}
+  MAMBA_SMB_SERVER: ${MAMBA_SMB_SERVER:-fileserver.dc.local}
+  MAMBA_SMB_SHARE: ${MAMBA_SMB_SHARE:-NetEng}
+  MAMBA_SMB_PATHS: ${MAMBA_SMB_PATHS:-Standards,HLD,Runbooks}
+  MAMBA_LDAP_URL: ${MAMBA_LDAP_URL:-ldaps://dc01.corp.local:636}
+  MAMBA_LDAP_BASE_DN: ${MAMBA_LDAP_BASE_DN:-DC=corp,DC=local}
+  MAMBA_LDAP_USER_DOMAIN: ${MAMBA_LDAP_USER_DOMAIN:-CORP}
+  MAMBA_TZ: ${MAMBA_TZ:-Asia/Jerusalem}
+  MAMBA_NIGHTLY_AUDIT_CRON: ${MAMBA_NIGHTLY_AUDIT_CRON:-0 2 * * *}
+
+services:
+  openbao:
+    image: openbao/openbao:2.4.1
+    command: server -config=/openbao/config/server.hcl
+    cap_add: [IPC_LOCK]
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./openbao/server.hcl:/openbao/config/server.hcl:ro
+      - bao-data:/openbao/file
+    ports: ["127.0.0.1:8200:8200"]
+    healthcheck:
+      # 'bao status' exits 2 when sealed / uninitialised, which is fine for liveness.
+      test: ["CMD-SHELL", "bao status >/dev/null 2>&1; [ $$? -ne 1 ]"]
+      interval: 5s
+      retries: 20
+
+  # One-shot: initialise + unseal OpenBao, load read-only policies, create the
+  # AppRole, generate the Postgres password, and hand role_id/secret_id to the
+  # backend over a private volume. Idempotent.
+  openbao-init:
+    image: openbao/openbao:2.4.1
+    entrypoint: ["/bin/sh", "/bootstrap/bootstrap.sh"]
+    environment:
+      BAO_ADDR: http://openbao:8200
+      MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-true}
+    volumes:
+      - ./openbao:/bootstrap:ro
+      - bao-keys:/keys
+      - approle:/run/mamba-approle
+      - pg-secret:/run/pg-secret
+    depends_on:
+      openbao: { condition: service_healthy }
+    restart: "no"
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mamba}
+      POSTGRES_DB: ${POSTGRES_DB:-mamba}
+      POSTGRES_PASSWORD_FILE: /run/pg-secret/password
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - pg-secret:/run/pg-secret:ro
+    depends_on:
+      openbao-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        INSTALL_ML: ${INSTALL_ML:-false}
+    environment: *backend-env
+    volumes:
+      - approle:/run/mamba-approle:ro
+      - hf-cache:/models
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      openbao-init: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 10s
+      retries: 30
+
+  # Scheduler: 2-min critical pollers, 15-min SMB indexer, 02:00 nightly audit.
+  # Runs separately so scaling the API never duplicates jobs.
+  worker:
+    build:
+      context: ./backend
+      args:
+        INSTALL_ML: ${INSTALL_ML:-false}
+    command: ["python", "-m", "app.worker"]
+    environment: *backend-env
+    volumes:
+      - approle:/run/mamba-approle:ro
+      - hf-cache:/models
+    depends_on:
+      backend: { condition: service_healthy }
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports: ["3000:3000"]
+    depends_on:
+      backend: { condition: service_healthy }
+
+volumes:
+  bao-data:
+  bao-keys:
+  approle:
+  pg-secret:
+  pg-data:
+  redis-data:
+  hf-cache:

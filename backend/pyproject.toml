@@ -1,0 +1,67 @@
+[project]
+name = "mamba-brain-backend"
+version = "0.1.0"
+description = "Mamba Brain: on-prem, strictly read-only network engineering AI teammate"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "fastmcp>=2.12",
+  "sqlmodel>=0.0.22",
+  "sqlalchemy[asyncio]>=2.0",
+  "asyncpg>=0.30",
+  "psycopg[binary]>=3.2",
+  "pgvector>=0.3",
+  "alembic>=1.14",
+  "redis>=5.2",
+  "httpx>=0.28",
+  "hvac>=2.3",
+  "ldap3>=2.9",
+  "pyjwt>=2.10",
+  "pydantic-settings>=2.6",
+  "apscheduler>=3.11,<4",
+  "python-docx>=1.1",
+  "python-pptx>=1.0",
+  "charset-normalizer>=3.4",
+  "lxml>=5.3",
+  "smbprotocol>=1.14",
+  "cryptography>=43",
+  "sse-starlette>=2.1",
+]
+
+[project.optional-dependencies]
+# Heavy local models. Installed in the image with INSTALL_ML=true.
+ml = [
+  "sentence-transformers>=3.3",
+  "docling>=2.14",
+]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "respx>=0.21",
+  "ruff>=0.8",
+  "aiosqlite>=0.20",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]  # FastAPI Depends() in defaults
+
+[tool.ruff.lint.per-file-ignores]
+"app/connectors/fixtures.py" = ["E501"]
+"scripts/*" = ["E501"]

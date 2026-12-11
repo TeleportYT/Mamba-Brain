@@ -1,0 +1,37 @@
+"""FastAPI app: REST + SSE live feed + mounted MCP server (/mcp/)."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import router
+from app.config import get_settings
+from app.db import init_db
+from app.mcp.server import McpAuth, mcp
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+mcp_app = mcp.http_app(path="/")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_db()
+    async with mcp_app.lifespan(app):
+        yield
+
+
+app = FastAPI(title="Mamba Brain", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in get_settings().cors_origins.split(",")],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+app.include_router(router)
+app.mount("/mcp", McpAuth(mcp_app))

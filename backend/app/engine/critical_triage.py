@@ -1,0 +1,192 @@
+"""Left panel: real-time critical alert verification & noise filter.
+
+An observation only becomes a *verified* alert when it is
+  * seen on `flap_confirm_polls` consecutive polls (or is older than that many
+    poll intervals at first sight), and
+  * not flapping (> `flap_max_transitions` up/down changes in `flap_window_minutes`).
+Each verified alert carries a short verification note built from cross-checks
+against live read-only state.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from app.config import get_settings
+from app.connectors.aci_apic import ApicClient
+from app.connectors.avi_lb import AviClient
+from app.connectors.grafana import GrafanaAlert, GrafanaClient
+from app.events import get_bus
+from app.models import Alert, AlertSource, AlertState, Severity
+
+log = logging.getLogger("mamba.triage")
+
+SEV_MAP = {"critical": Severity.critical, "major": Severity.major, "minor": Severity.minor,
+           "warning": Severity.warning, "high": Severity.major, "info": Severity.info}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass
+class Observation:
+    fingerprint: str
+    source: AlertSource
+    severity: Severity
+    title: str
+    detail: str = ""
+    object_dn: str = ""
+    started: datetime | None = None
+    verification: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+# ----------------------------------------------------------- collectors --- #
+async def collect_aci(apic: ApicClient) -> list[Observation]:
+    out = []
+    for f in await apic.faults(("critical", "major")):
+        started = _parse_ts(f.created)
+        out.append(Observation(
+            fingerprint=f"aci:{f.dn}", source=AlertSource.aci, severity=SEV_MAP.get(f.severity, Severity.major),
+            title=f"{f.code} {f.cause or ''}".strip(), detail=f.descr, object_dn=f.dn, started=started,
+            verification=f"APIC faultInst {f.code} lc=raised at {f.dn}", raw=f.__dict__,
+        ))
+    return out
+
+
+async def collect_avi(avi: AviClient) -> list[Observation]:
+    pools = {f"/api/pool/{p.uuid}": p for p in await avi.pools()}
+    out = []
+    for vs in await avi.virtual_services():
+        pool = pools.get(vs.pool_ref)
+        pool_note = f"pool {pool.name}: {pool.servers_up}/{len(pool.members)} members up" if pool else "pool unknown"
+        if vs.oper_state == "OPER_DOWN":
+            out.append(Observation(
+                fingerprint=f"avi:vs:{vs.uuid}:down", source=AlertSource.avi, severity=Severity.critical,
+                title=f"VS {vs.name} DOWN", detail="; ".join(vs.reasons) or "oper_status OPER_DOWN",
+                object_dn=vs.name, verification=f"Avi oper_status=OPER_DOWN, {pool_note}", raw=vs.__dict__,
+            ))
+        elif vs.health is not None and vs.health < 60:
+            out.append(Observation(
+                fingerprint=f"avi:vs:{vs.uuid}:degraded", source=AlertSource.avi, severity=Severity.major,
+                title=f"VS {vs.name} degraded (health {vs.health})", detail=pool_note, object_dn=vs.name,
+                verification=f"Avi health_score={vs.health}, {pool_note}", raw=vs.__dict__,
+            ))
+    return out
+
+
+def grafana_observations(alerts: list[GrafanaAlert]) -> list[Observation]:
+    out = []
+    for a in alerts:
+        sev = SEV_MAP.get(a.severity.lower(), Severity.warning)
+        if sev not in (Severity.critical, Severity.major) or a.state not in ("active", "firing"):
+            continue
+        out.append(Observation(
+            fingerprint=f"grafana:{a.fingerprint}", source=AlertSource.grafana, severity=sev, title=a.name,
+            detail=a.summary, object_dn=a.labels.get("device", ""), started=_parse_ts(a.starts_at),
+            verification=f"Grafana alert active since {a.starts_at}", raw=a.__dict__,
+        ))
+    return out
+
+
+async def collect_grafana(g: GrafanaClient) -> list[Observation]:
+    return grafana_observations(await g.active_alerts())
+
+
+# --------------------------------------------------------------- engine --- #
+async def ingest(session: AsyncSession, source: AlertSource, observations: list[Observation],
+                 *, full_snapshot: bool = True) -> dict[str, int]:
+    """Apply one poll's observations. `full_snapshot=False` (webhooks) never
+    resolves alerts that are merely absent from the payload."""
+    s = get_settings()
+    now = _now()
+    window = timedelta(minutes=s.flap_window_minutes)
+    stats = {"new": 0, "verified": 0, "suppressed": 0, "resolved": 0}
+    existing = {a.fingerprint: a for a in (await session.exec(select(Alert).where(Alert.source == source))).all()}
+    seen = set()
+    for ob in observations:
+        seen.add(ob.fingerprint)
+        a = existing.get(ob.fingerprint)
+        if a is None:
+            a = Alert(fingerprint=ob.fingerprint, source=source, severity=ob.severity, title=ob.title,
+                      detail=ob.detail, object_dn=ob.object_dn, first_seen=ob.started or now, last_seen=now,
+                      consecutive_seen=1, transitions=[{"at": now.isoformat(), "to": "up"}],
+                      verification=ob.verification, raw=_jsonable(ob.raw))
+            stats["new"] += 1
+        else:
+            if a.state == AlertState.resolved:
+                a.transitions = [*a.transitions, {"at": now.isoformat(), "to": "up"}]
+                a.consecutive_seen = 1
+                a.first_seen = now  # re-raised: must re-earn verification
+            else:
+                a.consecutive_seen += 1
+            a.last_seen, a.detail, a.severity, a.verification = now, ob.detail, ob.severity, ob.verification
+        recent = [t for t in a.transitions if datetime.fromisoformat(t["at"]) > now - window]
+        a.transitions = recent[-20:]
+        old_state = a.state
+        aged = (now - a.first_seen) >= timedelta(seconds=s.critical_poll_seconds * s.flap_confirm_polls)
+        if len(recent) > s.flap_max_transitions:
+            a.state = AlertState.suppressed
+        elif a.consecutive_seen >= s.flap_confirm_polls or aged:
+            a.state = AlertState.verified
+        else:
+            a.state = AlertState.pending
+        session.add(a)
+        if a.state != old_state or a.id is None:
+            if a.state == AlertState.verified:
+                stats["verified"] += 1
+                await _emit("alert.verified", a)
+            elif a.state == AlertState.suppressed:
+                stats["suppressed"] += 1
+                await _emit("alert.suppressed", a)
+    if full_snapshot:
+        for fp, a in existing.items():
+            if fp not in seen and a.state != AlertState.resolved:
+                a.state = AlertState.resolved
+                a.consecutive_seen = 0
+                a.transitions = [*a.transitions, {"at": now.isoformat(), "to": "down"}][-20:]
+                session.add(a)
+                stats["resolved"] += 1
+                await _emit("alert.resolved", a)
+    await session.commit()
+    return stats
+
+
+async def resolve_fingerprints(session: AsyncSession, fingerprints: list[str]) -> int:
+    n = 0
+    for fp in fingerprints:
+        a = (await session.exec(select(Alert).where(Alert.fingerprint == fp))).first()
+        if a and a.state != AlertState.resolved:
+            a.state = AlertState.resolved
+            a.consecutive_seen = 0
+            session.add(a)
+            n += 1
+            await _emit("alert.resolved", a)
+    await session.commit()
+    return n
+
+
+async def _emit(kind: str, a: Alert) -> None:
+    await get_bus().publish(kind, {"fingerprint": a.fingerprint, "source": a.source, "severity": a.severity,
+                                   "title": a.title, "object": a.object_dn})
+
+
+def _parse_ts(ts: str) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def _jsonable(d: dict) -> dict:
+    return {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in d.items()
+            if isinstance(v, (str, int, float, bool, list, dict, type(None), datetime))}

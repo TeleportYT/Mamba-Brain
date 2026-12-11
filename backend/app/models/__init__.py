@@ -1,0 +1,206 @@
+"""SQLModel schemas. Alembic migrations live in backend/alembic."""
+
+from __future__ import annotations
+
+import enum
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import JSON, Column, Text
+from sqlalchemy.types import TypeDecorator
+from sqlmodel import Field, SQLModel
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class EmbeddingType(TypeDecorator):
+    """pgvector `vector(1024)` on Postgres, JSON list elsewhere (unit tests)."""
+
+    impl = JSON
+    cache_ok = True
+
+    def __init__(self, dim: int = 1024):
+        super().__init__()
+        self.dim = dim
+
+    def load_dialect_impl(self, dialect):
+        if dialect.name == "postgresql":
+            from pgvector.sqlalchemy import Vector
+
+            return dialect.type_descriptor(Vector(self.dim))
+        return dialect.type_descriptor(JSON())
+
+
+# ---------------------------------------------------------------- enums ---- #
+class Severity(enum.StrEnum):
+    critical = "critical"
+    major = "major"
+    minor = "minor"
+    warning = "warning"
+    info = "info"
+
+
+class AlertSource(enum.StrEnum):
+    aci = "aci"
+    avi = "avi"
+    grafana = "grafana"
+
+
+class AlertState(enum.StrEnum):
+    pending = "pending"        # seen, not yet confirmed (flap filter)
+    verified = "verified"      # confirmed critical, shown in left panel
+    suppressed = "suppressed"  # flapping / noise
+    resolved = "resolved"
+
+
+class SuggestionStatus(enum.StrEnum):
+    open = "open"
+    investigating = "investigating"
+    assigned = "assigned"
+    dismissed = "dismissed"
+    resolved = "resolved"  # finding no longer present on a later audit
+
+
+class ProposalStatus(enum.StrEnum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+
+
+# --------------------------------------------------------------- tables ---- #
+class User(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    username: str = Field(index=True, unique=True)
+    display_name: str = ""
+    email: str = ""
+    role: str = "engineer"  # admin | engineer
+    last_login: datetime = Field(default_factory=utcnow)
+
+
+class Alert(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    fingerprint: str = Field(index=True, unique=True)
+    source: AlertSource
+    severity: Severity
+    state: AlertState = AlertState.pending
+    title: str
+    detail: str = Field(default="", sa_column=Column(Text))
+    object_dn: str = ""  # APIC DN / Avi object ref / Grafana rule uid
+    first_seen: datetime = Field(default_factory=utcnow)
+    last_seen: datetime = Field(default_factory=utcnow)
+    consecutive_seen: int = 1
+    transitions: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    verification: str = Field(default="", sa_column=Column(Text))
+    raw: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+
+
+class Suggestion(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    key: str = Field(index=True, unique=True)  # stable id so reruns update, not duplicate
+    category: str  # drift | cert_expiry | single_member_pool | unused_contract | shadowed_contract | missing_docs
+    severity: Severity = Severity.warning
+    title: str
+    detail: str = Field(default="", sa_column=Column(Text))
+    evidence: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    status: SuggestionStatus = SuggestionStatus.open
+    assigned_to: str = ""
+    audit_run_id: int | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class AuditRun(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    started_at: datetime = Field(default_factory=utcnow)
+    finished_at: datetime | None = None
+    status: str = "running"
+    findings: int = 0
+    snapshot: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+
+
+class Document(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    path: str = Field(index=True, unique=True)  # \\server\share\rel\path
+    sha256: str = Field(index=True)
+    doc_type: str  # docx | pptx | vsdx | txt
+    title: str = ""
+    language: str = ""
+    size_bytes: int = 0
+    mtime: datetime | None = None
+    indexed_at: datetime = Field(default_factory=utcnow)
+    chunk_count: int = 0
+    error: str = ""
+
+
+class DocChunk(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    document_id: int = Field(foreign_key="document.id", index=True)
+    ordinal: int
+    text: str = Field(sa_column=Column(Text))
+    meta: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    embedding: list[float] | None = Field(default=None, sa_column=Column(EmbeddingType(1024)))
+
+
+class MemoryProposal(SQLModel, table=True):
+    """Insights staged by teammates' Claude Code Stop hooks; admins approve them
+    before they enter the knowledge base."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    submitted_by: str
+    source_client: str = ""  # hostname / client id
+    session_id: str = ""
+    content: str = Field(sa_column=Column(Text))
+    tags: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    status: ProposalStatus = ProposalStatus.pending
+    reviewed_by: str = ""
+    review_note: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    reviewed_at: datetime | None = None
+
+
+class ChatTurn(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: str = Field(index=True)
+    username: str
+    role: str  # user | assistant
+    content: str = Field(sa_column=Column(Text))
+    citations: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    trace: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Task(SQLModel, table=True):
+    """'Assign' from the chat dock or a suggestion. Tasks are for humans or for
+    Mamba's own read-only investigations; never infrastructure changes."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    detail: str = Field(default="", sa_column=Column(Text))
+    assignee: str = ""  # AD username, or "mamba" for a read-only investigation
+    created_by: str
+    suggestion_id: int | None = None
+    status: str = "open"
+    result: str = Field(default="", sa_column=Column(Text))
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class WatcherJob(SQLModel, table=True):
+    id: str = Field(primary_key=True)  # aci_critical | avi_critical | smb_index | nightly_audit
+    description: str = ""
+    trigger: str = ""  # human-readable schedule
+    enabled: bool = True
+    last_run: datetime | None = None
+    last_status: str = ""
+    last_duration_ms: int = 0
+    next_run: datetime | None = None
+
+
+class AuditLog(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    actor: str  # username | "system" | "mcp:<user>"
+    action: str
+    target: str = ""
+    detail: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))

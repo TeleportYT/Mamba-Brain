@@ -1,0 +1,9 @@
+RB-SHOP-01  vs-shop-web
+
+Symptoms: VS down or health < 50.
+
+1. Check pool-shop-web member health in Avi.
+2. Check EPG_WEB endpoints in APIC (fvCEp).
+3. Escalate to Web team on-call.
+
+Rollback: none required (read-only checks).

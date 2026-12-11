@@ -1,0 +1,389 @@
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from pydantic import BaseModel
+from sqlalchemy import func
+from sqlmodel import select
+from sqlmodel.ext.asyncio.session import AsyncSession
+from sse_starlette.sse import EventSourceResponse
+
+from app.auth.ad_ldap import AuthError, Principal, authenticate, current_user, issue_token, require_admin
+from app.config import get_settings
+from app.connectors.grafana import parse_webhook, verify_webhook
+from app.db import get_session, session_scope
+from app.engine import critical_triage as triage
+from app.engine.reasoning import Reasoner, close_clients
+from app.events import audit, get_bus
+from app.ingestion.embedder import upsert_document
+from app.ingestion.parsers import ParsedDoc, Section, detect_language
+from app.jobs import JOBS
+from app.models import (
+    Alert,
+    AlertSource,
+    AlertState,
+    AuditLog,
+    AuditRun,
+    ChatTurn,
+    Document,
+    MemoryProposal,
+    ProposalStatus,
+    Suggestion,
+    SuggestionStatus,
+    Task,
+    User,
+    WatcherJob,
+    utcnow,
+)
+
+router = APIRouter(prefix="/api")
+
+
+# ------------------------------------------------------------------ auth --- #
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+@router.post("/auth/login")
+async def login(body: LoginIn, response: Response, session: AsyncSession = Depends(get_session)):
+    try:
+        p = await authenticate(body.username, body.password)
+    except AuthError as exc:
+        await audit(session, body.username, "login.failed", detail={"reason": str(exc)})
+        raise HTTPException(401, "invalid credentials or not in a Mamba AD group") from exc
+    u = (await session.exec(select(User).where(User.username == p.username))).first() or User(username=p.username)
+    u.display_name, u.role, u.last_login = p.display_name, p.role, utcnow()
+    session.add(u)
+    await audit(session, p.username, "login", detail={"role": p.role})
+    token = issue_token(p)
+    response.set_cookie("mamba_session", token, httponly=True, samesite="strict",
+                        secure=not get_settings().demo_mode, max_age=get_settings().jwt_ttl_minutes * 60)
+    return {"token": token, "user": p.__dict__}
+
+
+@router.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("mamba_session")
+    return {"ok": True}
+
+
+@router.get("/auth/me")
+async def me(user: Principal = Depends(current_user)):
+    return user.__dict__
+
+
+@router.post("/auth/mcp-token")
+async def mcp_token(user: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Personal token for the teammate's Claude Code / Desktop MCP config."""
+    tok = issue_token(user, scope="mcp", ttl=timedelta(days=90))
+    await audit(session, user.username, "mcp_token.issued")
+    return {"token": tok, "expires_in_days": 90}
+
+
+# --------------------------------------------------------------- health --- #
+@router.get("/health")
+async def health():
+    s = get_settings()
+    return {"ok": True, "demo_mode": s.demo_mode, "llm": f"{s.llm_provider}:{s.llm_model}", "embedder": s.embedder}
+
+
+# --------------------------------------------------------------- alerts --- #
+@router.get("/alerts")
+async def alerts(state: AlertState = AlertState.verified, limit: int = 100,
+                 _: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    rows = (await session.exec(select(Alert).where(Alert.state == state)
+                               .order_by(Alert.severity, Alert.last_seen.desc()).limit(limit))).all()  # type: ignore
+    counts = dict((await session.exec(select(Alert.state, func.count()).group_by(Alert.state))).all())
+    return {"alerts": rows, "counts": counts}
+
+
+@router.post("/webhooks/grafana")
+async def grafana_webhook(request: Request):
+    body = await request.body()
+    if not verify_webhook(body, dict(request.headers)):
+        raise HTTPException(401, "bad signature")
+    payload = json.loads(body or b"{}")
+    alerts_in = parse_webhook(payload)
+    firing = [a for a in alerts_in if a.state == "active"]
+    resolved = [f"grafana:{a.fingerprint}" for a in alerts_in if a.state == "resolved"]
+    async with session_scope() as s:
+        stats = await triage.ingest(s, AlertSource.grafana, triage.grafana_observations(firing), full_snapshot=False)
+        stats["resolved"] += await triage.resolve_fingerprints(s, resolved)
+        await audit(s, "grafana", "webhook", detail={"alerts": len(alerts_in), **stats})
+    return {"ok": True, **stats}
+
+
+# ---------------------------------------------------------- suggestions --- #
+@router.get("/suggestions")
+async def suggestions(status: SuggestionStatus | None = None, _: Principal = Depends(current_user),
+                      session: AsyncSession = Depends(get_session)):
+    q = select(Suggestion)
+    q = q.where(Suggestion.status == status) if status else q.where(
+        Suggestion.status.in_([SuggestionStatus.open, SuggestionStatus.investigating,  # type: ignore[attr-defined]
+                               SuggestionStatus.assigned]))
+    rows = (await session.exec(q.order_by(Suggestion.severity, Suggestion.updated_at.desc()))).all()  # type: ignore
+    last = (await session.exec(select(AuditRun).order_by(AuditRun.id.desc()))).first()  # type: ignore
+    return {"suggestions": rows, "last_run": last.model_dump(exclude={"snapshot"}) if last else None}
+
+
+class SuggestionAction(BaseModel):
+    assignee: str | None = None
+    note: str | None = None
+
+
+@router.post("/suggestions/{sid}/{action}")
+async def suggestion_action(sid: int, action: str, body: SuggestionAction | None = None,
+                            user: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    sg = await session.get(Suggestion, sid)
+    if not sg:
+        raise HTTPException(404)
+    body = body or SuggestionAction()
+    out: dict[str, Any] = {}
+    if action == "investigate":
+        sg.status = SuggestionStatus.investigating
+        out["prompt"] = (f"Investigate this audit finding and tell me if it's real, what the risk is, and a safe "
+                         f"remediation plan with rollback: {sg.title}. Details: {sg.detail}")
+    elif action == "dismiss":
+        sg.status = SuggestionStatus.dismissed
+    elif action == "assign":
+        if not body.assignee:
+            raise HTTPException(400, "assignee required")
+        sg.status, sg.assigned_to = SuggestionStatus.assigned, body.assignee
+        session.add(Task(title=sg.title, detail=sg.detail, assignee=body.assignee, created_by=user.username,
+                         suggestion_id=sg.id))
+    else:
+        raise HTTPException(400, "action must be investigate | dismiss | assign")
+    sg.updated_at = utcnow()
+    session.add(sg)
+    await audit(session, user.username, f"suggestion.{action}", str(sid), assignee=body.assignee, note=body.note)
+    await get_bus().publish("suggestion.updated", {"id": sid, "status": sg.status})
+    return {"suggestion": sg, **out}
+
+
+# ---------------------------------------------------------------- brain --- #
+@router.get("/brain/status")
+async def brain_status(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    bus = get_bus()
+    running = {k.split(":", 1)[1] for k, v in (await bus.get_state("job_running:*")).items() if v}
+    clients = list((await bus.get_state("mcp_client:*")).values())
+    docs = (await session.exec(select(func.count()).select_from(Document).where(Document.error == ""))).one()
+    by_type = dict((await session.exec(select(Document.doc_type, func.count()).group_by(Document.doc_type))).all())
+    jobs = (await session.exec(select(WatcherJob))).all()
+    pending = (await session.exec(select(func.count()).select_from(MemoryProposal)
+                                  .where(MemoryProposal.status == ProposalStatus.pending))).one()
+    s = get_settings()
+    return {"running_jobs": sorted(running), "jobs": jobs, "mcp_clients": clients, "indexed_docs": docs,
+            "docs_by_type": by_type, "pending_memory": pending, "llm": f"{s.llm_provider}:{s.llm_model}",
+            "embedder": s.embedder, "demo_mode": s.demo_mode}
+
+
+class ChatIn(BaseModel):
+    message: str
+    conversation_id: str | None = None
+
+
+@router.post("/chat")
+async def chat(body: ChatIn, user: Principal = Depends(current_user)):
+    conv = body.conversation_id or uuid.uuid4().hex
+
+    async def gen():
+        async with session_scope() as s:
+            hist = (await s.exec(select(ChatTurn).where(ChatTurn.conversation_id == conv)
+                                 .order_by(ChatTurn.id))).all()  # type: ignore[arg-type]
+            s.add(ChatTurn(conversation_id=conv, username=user.username, role="user", content=body.message))
+            await s.commit()
+            r = Reasoner(s)
+            answer, citations = [], []
+            yield {"event": "meta", "data": json.dumps({"conversation_id": conv})}
+            try:
+                async for ev in r.run(body.message, [{"role": h.role, "content": h.content} for h in hist]):
+                    if ev["type"] == "token":
+                        answer.append(ev["text"])
+                    elif ev["type"] == "citations":
+                        citations = ev["citations"]
+                    yield {"event": ev["type"], "data": json.dumps(ev, default=str)}
+            finally:
+                await close_clients(r)
+            s.add(ChatTurn(conversation_id=conv, username=user.username, role="assistant", content="".join(answer),
+                           citations=citations, trace=r.trace))
+            await audit(s, user.username, "chat", conv, question=body.message[:500])
+
+    return EventSourceResponse(gen())
+
+
+class TaskIn(BaseModel):
+    title: str
+    detail: str = ""
+    assignee: str = "mamba"
+
+
+@router.get("/tasks")
+async def list_tasks(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    return (await session.exec(select(Task).order_by(Task.id.desc()).limit(100))).all()  # type: ignore[union-attr]
+
+
+@router.post("/tasks")
+async def create_task(body: TaskIn, bg: BackgroundTasks, user: Principal = Depends(current_user),
+                      session: AsyncSession = Depends(get_session)):
+    t = Task(title=body.title, detail=body.detail, assignee=body.assignee, created_by=user.username)
+    session.add(t)
+    await session.commit()
+    await session.refresh(t)
+    await audit(session, user.username, "task.create", str(t.id), assignee=body.assignee)
+    if body.assignee == "mamba":
+        bg.add_task(_run_mamba_task, t.id)
+    return t
+
+
+async def _run_mamba_task(task_id: int) -> None:
+    """A task assigned to Mamba is a read-only investigation; the result is the report."""
+    async with session_scope() as s:
+        t = await s.get(Task, task_id)
+        if not t:
+            return
+        t.status = "running"
+        s.add(t)
+        await s.commit()
+        r = Reasoner(s)
+        out = []
+        try:
+            async for ev in r.run(f"{t.title}\n{t.detail}"):
+                if ev["type"] == "token":
+                    out.append(ev["text"])
+        finally:
+            await close_clients(r)
+        t.result, t.status = "".join(out), "done"
+        s.add(t)
+        await s.commit()
+    await get_bus().publish("task.done", {"id": task_id})
+
+
+# ------------------------------------------------------------ live feed --- #
+@router.get("/stream")
+async def stream(_: Principal = Depends(current_user)):
+    async def gen():
+        yield {"event": "hello", "data": json.dumps({"at": datetime.now(UTC).isoformat()})}
+        async for msg in get_bus().subscribe():
+            yield {"event": "update", "data": msg}
+
+    return EventSourceResponse(gen(), ping=15)
+
+
+# ------------------------------------------------------- knowledge base --- #
+@router.get("/kb/documents")
+async def kb_documents(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    rows = (await session.exec(select(Document).order_by(Document.indexed_at.desc()))).all()  # type: ignore
+    job = await session.get(WatcherJob, "smb_index")
+    s = get_settings()
+    return {"documents": rows, "sync": job, "share": f"\\\\{s.smb_server}\\{s.smb_share}", "paths": s.smb_path_list}
+
+
+# --------------------------------------------------------------- memory --- #
+class ProposalIn(BaseModel):
+    content: str
+    tags: list[str] = []
+    session_id: str = ""
+    source_client: str = ""
+
+
+@router.post("/memory/proposals")
+async def propose_memory(body: ProposalIn, user: Principal = Depends(current_user),
+                         session: AsyncSession = Depends(get_session)):
+    if len(body.content.strip()) < 20:
+        raise HTTPException(400, "too short to be an insight")
+    p = MemoryProposal(submitted_by=user.username, content=body.content[:8000], tags=body.tags[:10],
+                       session_id=body.session_id, source_client=body.source_client)
+    session.add(p)
+    await session.commit()
+    await session.refresh(p)
+    await get_bus().publish("memory.proposed", {"id": p.id, "by": user.username})
+    return p
+
+
+@router.get("/memory/proposals")
+async def list_proposals(status: ProposalStatus = ProposalStatus.pending, _: Principal = Depends(current_user),
+                         session: AsyncSession = Depends(get_session)):
+    return (await session.exec(select(MemoryProposal).where(MemoryProposal.status == status)
+                               .order_by(MemoryProposal.id.desc()))).all()  # type: ignore[union-attr]
+
+
+class ReviewIn(BaseModel):
+    note: str = ""
+    content: str | None = None  # admin may edit before approving
+
+
+@router.post("/memory/proposals/{pid}/{decision}")
+async def review_proposal(pid: int, decision: str, body: ReviewIn | None = None,
+                          admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
+    p = await session.get(MemoryProposal, pid)
+    if not p or p.status != ProposalStatus.pending:
+        raise HTTPException(404, "no pending proposal")
+    body = body or ReviewIn()
+    if decision not in ("approve", "reject"):
+        raise HTTPException(400, "approve | reject")
+    p.status = ProposalStatus.approved if decision == "approve" else ProposalStatus.rejected
+    p.reviewed_by, p.review_note, p.reviewed_at = admin.username, body.note, utcnow()
+    if body.content:
+        p.content = body.content
+    session.add(p)
+    await session.commit()
+    if p.status == ProposalStatus.approved:
+        import hashlib
+
+        parsed = ParsedDoc("memory", f"Team insight #{p.id} ({p.submitted_by})", [Section(p.content, {"tags": p.tags})],
+                           detect_language(p.content))
+        doc = Document(path=f"memory://proposal/{p.id}", sha256=hashlib.sha256(p.content.encode()).hexdigest(),
+                       doc_type="memory", title=parsed.title, language=parsed.language, size_bytes=len(p.content))
+        await upsert_document(session, doc, parsed)
+    await audit(session, admin.username, f"memory.{decision}", str(pid))
+    return p
+
+
+# ------------------------------------------------------------- watchers --- #
+@router.get("/watchers")
+async def watchers(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    rows = {w.id: w for w in (await session.exec(select(WatcherJob))).all()}
+    return [rows.get(j) or WatcherJob(id=j, description=d) for j, (_, d) in JOBS.items()]
+
+
+class WatcherPatch(BaseModel):
+    enabled: bool
+
+
+@router.patch("/watchers/{job_id}")
+async def patch_watcher(job_id: str, body: WatcherPatch, admin: Principal = Depends(require_admin),
+                        session: AsyncSession = Depends(get_session)):
+    if job_id not in JOBS:
+        raise HTTPException(404)
+    w = await session.get(WatcherJob, job_id) or WatcherJob(id=job_id, description=JOBS[job_id][1])
+    w.enabled = body.enabled
+    session.add(w)
+    await audit(session, admin.username, "watcher.toggle", job_id, enabled=body.enabled)
+    return w
+
+
+@router.post("/watchers/{job_id}/run")
+async def run_watcher(job_id: str, admin: Principal = Depends(require_admin),
+                      session: AsyncSession = Depends(get_session)):
+    if job_id not in JOBS:
+        raise HTTPException(404)
+    r = await get_bus()._r()
+    if r is None:
+        from app.jobs import run_job
+
+        await run_job(job_id, force=True)
+    else:
+        await r.rpush("mamba:commands", json.dumps({"run": job_id}))
+    await audit(session, admin.username, "watcher.run", job_id)
+    return {"queued": job_id}
+
+
+@router.get("/audit-log")
+async def audit_log(limit: int = 200, _: Principal = Depends(require_admin),
+                    session: AsyncSession = Depends(get_session)):
+    return (await session.exec(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit))).all()  # type: ignore

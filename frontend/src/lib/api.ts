@@ -1,0 +1,138 @@
+// Typed client for the Mamba Brain backend.
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+export type Severity = "critical" | "major" | "minor" | "warning" | "info";
+
+export interface User { username: string; display_name: string; role: "admin" | "engineer"; scope?: string }
+export interface Alert {
+  id: number; fingerprint: string; source: "aci" | "avi" | "grafana"; severity: Severity; state: string;
+  title: string; detail: string; object_dn: string; first_seen: string; last_seen: string;
+  consecutive_seen: number; verification: string;
+}
+export interface Suggestion {
+  id: number; key: string; category: string; severity: Severity; title: string; detail: string;
+  evidence: Record<string, unknown>; status: string; assigned_to: string; updated_at: string;
+}
+export interface WatcherJob {
+  id: string; description: string; trigger: string; enabled: boolean; last_run: string | null;
+  last_status: string; last_duration_ms: number; next_run: string | null;
+}
+export interface BrainStatus {
+  running_jobs: string[]; jobs: WatcherJob[]; mcp_clients: { user: string; client: string }[];
+  indexed_docs: number; docs_by_type: Record<string, number>; pending_memory: number;
+  llm: string; embedder: string; demo_mode: boolean;
+}
+export interface DocumentRow {
+  id: number; path: string; doc_type: string; title: string; language: string; size_bytes: number;
+  indexed_at: string; chunk_count: number; error: string; sha256: string;
+}
+export interface MemoryProposal {
+  id: number; submitted_by: string; source_client: string; content: string; tags: string[];
+  status: string; created_at: string;
+}
+export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
+export interface TraceEvent { type: "trace"; step: string; detail: string; t: number }
+export interface LiveEvent { kind: string; at: string; data: Record<string, unknown> }
+
+const TOKEN_KEY = "mamba_token";
+export const getToken = () => (typeof window === "undefined" ? null : window.localStorage.getItem(TOKEN_KEY));
+export const setToken = (t: string | null) =>
+  t ? window.localStorage.setItem(TOKEN_KEY, t) : window.localStorage.removeItem(TOKEN_KEY);
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init.headers ?? {}),
+    },
+  });
+  if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/api/auth/login")) {
+    setToken(null);
+    window.location.href = "/login";
+  }
+  if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    req<{ token: string; user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  logout: () => req("/api/auth/logout", { method: "POST" }),
+  me: () => req<User>("/api/auth/me"),
+  mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
+  alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
+  suggestions: () => req<{ suggestions: Suggestion[]; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
+  suggestionAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) =>
+    req<{ suggestion: Suggestion; prompt?: string }>(`/api/suggestions/${id}/${action}`, {
+      method: "POST", body: JSON.stringify({ assignee }),
+    }),
+  brain: () => req<BrainStatus>("/api/brain/status"),
+  documents: () => req<{ documents: DocumentRow[]; sync: WatcherJob | null; share: string; paths: string[] }>("/api/kb/documents"),
+  proposals: () => req<MemoryProposal[]>("/api/memory/proposals"),
+  review: (id: number, decision: "approve" | "reject", content?: string, note?: string) =>
+    req<MemoryProposal>(`/api/memory/proposals/${id}/${decision}`, { method: "POST", body: JSON.stringify({ content, note }) }),
+  watchers: () => req<WatcherJob[]>("/api/watchers"),
+  toggleWatcher: (id: string, enabled: boolean) =>
+    req<WatcherJob>(`/api/watchers/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
+  runWatcher: (id: string) => req(`/api/watchers/${id}/run`, { method: "POST" }),
+  createTask: (title: string, detail = "", assignee = "mamba") =>
+    req(`/api/tasks`, { method: "POST", body: JSON.stringify({ title, detail, assignee }) }),
+};
+
+/** Live feed (Redis pub/sub -> SSE). EventSource can't send headers, so the token rides in the query. */
+export function subscribeLive(onEvent: (e: LiveEvent) => void): () => void {
+  const es = new EventSource(`${API_URL}/api/stream?token=${encodeURIComponent(getToken() ?? "")}`, { withCredentials: true });
+  es.addEventListener("update", (m) => {
+    try { onEvent(JSON.parse((m as MessageEvent).data)); } catch { /* ignore */ }
+  });
+  return () => es.close();
+}
+
+export type ChatEvent =
+  | { type: "meta"; conversation_id: string }
+  | TraceEvent
+  | { type: "citations"; citations: Citation[] }
+  | { type: "token"; text: string }
+  | { type: "done" };
+
+/** POST /api/chat and parse the SSE stream incrementally. */
+export async function streamChat(message: string, conversationId: string | null, onEvent: (e: ChatEvent) => void,
+                                 signal?: AbortSignal) {
+  const token = getToken();
+  const res = await fetch(`${API_URL}/api/chat`, {
+    method: "POST", credentials: "include", signal,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ message, conversation_id: conversationId }),
+  });
+  if (!res.ok || !res.body) throw new ApiError(res.status, await res.text());
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buf.search(/\r?\n\r?\n/)) >= 0) {
+      const raw = buf.slice(0, idx);
+      buf = buf.slice(idx).replace(/^\r?\n\r?\n/, "");
+      let ev = "message";
+      const data: string[] = [];
+      for (const line of raw.split(/\r?\n/)) {
+        if (line.startsWith("event:")) ev = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      }
+      if (!data.length) continue;
+      const parsed = JSON.parse(data.join("\n"));
+      onEvent(ev === "meta" ? { type: "meta", ...parsed } : parsed);
+    }
+  }
+}

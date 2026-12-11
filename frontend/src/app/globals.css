@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #05080d;
+  --color-panel: #0b111a;
+  --color-panel-2: #0f1722;
+  --color-edge: #1b2635;
+  --color-muted: #7d8da3;
+  --color-text: #d8e2ee;
+  --color-accent: #2ee6a6;
+  --color-accent-2: #3fb8ff;
+  --color-crit: #ff4d5e;
+  --color-major: #ff9f43;
+  --color-warn: #f7d154;
+  --color-info: #6aa8ff;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+html, body { background: var(--color-bg); color: var(--color-text); height: 100%; }
+body { font-feature-settings: "tnum"; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #223042; border-radius: 3px; }
+
+.grid-bg {
+  background-image:
+    linear-gradient(rgba(46, 230, 166, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(46, 230, 166, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+@keyframes orb-pulse { 0%, 100% { transform: scale(1); opacity: .9 } 50% { transform: scale(1.06); opacity: 1 } }
+@keyframes orb-spin { to { transform: rotate(360deg) } }
+.orb-pulse { animation: orb-pulse 3.2s ease-in-out infinite; }
+.orb-spin { animation: orb-spin 14s linear infinite; }
+.orb-spin-fast { animation: orb-spin 3s linear infinite; }
+
+.prose-mamba p { margin: .35rem 0; }
+.prose-mamba ul { list-style: disc; padding-inline-start: 1.2rem; margin: .3rem 0; }
+.prose-mamba strong { color: var(--color-accent); font-weight: 600; }
+.prose-mamba code { font-family: var(--font-mono); font-size: .85em; background: #132033; padding: 0 .25rem; border-radius: 3px; }

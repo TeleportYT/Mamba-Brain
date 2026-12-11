@@ -1,0 +1,96 @@
+import hashlib
+import hmac
+import json
+import time
+
+from fastapi.testclient import TestClient
+
+from app.connectors.grafana import verify_webhook
+from app.main import app
+
+
+def _client():
+    return TestClient(app)
+
+
+def _login(c, user="engineer"):
+    r = c.post("/api/auth/login", json={"username": user, "password": "mamba"})
+    assert r.status_code == 200
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_auth_required_and_login():
+    with _client() as c:
+        assert c.get("/api/alerts").status_code == 401
+        assert c.post("/api/auth/login", json={"username": "x", "password": "nope"}).status_code == 401
+        h = _login(c)
+        assert c.get("/api/auth/me", headers=h).json()["role"] == "engineer"
+
+
+def test_engineer_cannot_approve_memory_admin_can():
+    with _client() as c:
+        eng, adm = _login(c), _login(c, "admin.vivien")
+        p = c.post("/api/memory/proposals", headers=eng,
+                   json={"content": "border-leaf-201/202 must stay paired for return traffic", "tags": ["aci"]}).json()
+        assert c.post(f"/api/memory/proposals/{p['id']}/approve", headers=eng).status_code == 403
+        r = c.post(f"/api/memory/proposals/{p['id']}/approve", headers=adm)
+        assert r.status_code == 200 and r.json()["status"] == "approved"
+
+
+def test_chat_streams():
+    with _client() as c:
+        h = _login(c)
+        with c.stream("POST", "/api/chat", headers=h, json={"message": "Is EPG_WEB allowed to reach EPG_DB?"}) as r:
+            body = "".join(r.iter_text())
+        assert "event: trace" in body and "event: citations" in body and "event: done" in body
+
+
+def test_grafana_webhook_hmac():
+    secret, body = "s3cret", json.dumps({"alerts": []}).encode()
+    ts = str(int(time.time()))
+    sig = hmac.new(secret.encode(), ts.encode() + b":" + body, hashlib.sha256).hexdigest()
+    assert verify_webhook(body, {"X-Grafana-Alerting-Signature": sig,
+                                 "X-Grafana-Alerting-Signature-Timestamp": ts}, secret)
+    assert not verify_webhook(body, {"X-Grafana-Alerting-Signature": "00"}, secret)
+    assert not verify_webhook(body, {"X-Grafana-Alerting-Signature": sig,
+                                     "X-Grafana-Alerting-Signature-Timestamp": str(int(ts) - 3600)}, secret)
+
+
+def test_grafana_webhook_endpoint():
+    payload = {"alerts": [{"status": "firing", "fingerprint": "wh1", "startsAt": "2020-01-01T00:00:00Z",
+                           "labels": {"alertname": "Spine down", "severity": "critical", "device": "spine-201"},
+                           "annotations": {"summary": "spine-201 unreachable"}}]}
+    with _client() as c:
+        r = c.post("/api/webhooks/grafana", json=payload)  # demo mode: unsigned accepted
+        assert r.status_code == 200 and r.json()["verified"] == 1
+
+
+def test_suggestion_actions_and_watchers():
+    with _client() as c:
+        h, adm = _login(c), _login(c, "admin")
+        sugs = c.get("/api/suggestions", headers=h).json()["suggestions"]
+        if sugs:
+            r = c.post(f"/api/suggestions/{sugs[0]['id']}/investigate", headers=h)
+            assert "prompt" in r.json()
+        assert len(c.get("/api/watchers", headers=h).json()) == 5
+        assert c.patch("/api/watchers/smb_index", headers=h, json={"enabled": False}).status_code == 403
+        assert c.patch("/api/watchers/smb_index", headers=adm, json={"enabled": True}).json()["enabled"] is True
+
+
+def test_mcp_requires_token_and_lists_tools():
+    with _client() as c:
+        assert c.post("/mcp/", json={}).status_code == 401
+        tok = c.post("/api/auth/mcp-token", headers=_login(c)).json()["token"]
+        hdr = {"Authorization": f"Bearer {tok}", "Accept": "application/json, text/event-stream",
+               "Content-Type": "application/json"}
+        init = c.post("/mcp/", headers=hdr, json={
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "pytest", "version": "0"}}})
+        assert init.status_code == 200, init.text
+        sid = init.headers.get("mcp-session-id")
+        if sid:
+            hdr["mcp-session-id"] = sid
+        c.post("/mcp/", headers=hdr, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+        r = c.post("/mcp/", headers=hdr, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        assert "ask_mamba" in r.text and "get_aci_contracts" in r.text and "stage_insight" in r.text

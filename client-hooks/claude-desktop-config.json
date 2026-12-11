@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "mamba-brain": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://mamba.dc.local/mcp/",
+        "--header",
+        "Authorization:Bearer ${MAMBA_MCP_TOKEN}"
+      ],
+      "env": {
+        "MAMBA_MCP_TOKEN": "<paste token from Mamba UI > Connect your PC>"
+      }
+    }
+  }
+}

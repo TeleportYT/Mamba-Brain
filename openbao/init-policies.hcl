@@ -1,0 +1,23 @@
+# Mamba Brain backend policy: READ-ONLY access to its own credential paths.
+# The backend authenticates via AppRole and can never write, list other
+# paths, or manage OpenBao itself.
+
+# Read-only service accounts for infrastructure (each of these accounts must
+# ALSO be read-only on the device side: APIC "read-all" role, Avi "Read-Only"
+# role, Grafana "Viewer" service account, SMB share-level Read).
+path "secret/data/mamba/apic"     { capabilities = ["read"] }
+path "secret/data/mamba/avi"      { capabilities = ["read"] }
+path "secret/data/mamba/grafana"  { capabilities = ["read"] }
+path "secret/data/mamba/smb"      { capabilities = ["read"] }
+path "secret/data/mamba/ldap"     { capabilities = ["read"] }
+
+# Mamba's own platform secrets (JWT signing key, DB password, webhook HMAC).
+path "secret/data/mamba/platform" { capabilities = ["read"] }
+
+# Allow the token to look itself up / renew (no other auth operations).
+path "auth/token/lookup-self" { capabilities = ["read"] }
+path "auth/token/renew-self"  { capabilities = ["update"] }
+
+# Explicit denies for clarity.
+path "secret/metadata/*" { capabilities = ["deny"] }
+path "sys/*"             { capabilities = ["deny"] }

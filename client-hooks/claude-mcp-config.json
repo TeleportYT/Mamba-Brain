@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mamba-brain": {
+      "type": "http",
+      "url": "${MAMBA_URL:-https://mamba.dc.local}/mcp/",
+      "headers": {
+        "Authorization": "Bearer ${MAMBA_MCP_TOKEN}"
+      }
+    }
+  }
+}

@@ -1,0 +1,222 @@
+"""Remote MCP server (Streamable HTTP) for teammates' Claude Code / Claude Desktop.
+
+Every tool is read-only against infrastructure (annotated readOnlyHint). The
+only write is `stage_insight`, which writes a *pending* proposal into Mamba's
+own DB; an admin must approve it before it reaches the knowledge base.
+
+Auth: `Authorization: Bearer <token>` from POST /api/auth/mcp-token.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import json
+from typing import Any
+
+from fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+from sqlmodel import select
+
+from app.auth.ad_ldap import AuthError, Principal, decode_token
+from app.connectors.aci_apic import ApicClient
+from app.connectors.avi_lb import AviClient
+from app.db import session_scope
+from app.engine.reasoning import Reasoner, close_clients
+from app.events import audit, get_bus
+from app.ingestion.embedder import search
+from app.models import Alert, AlertState, MemoryProposal, Suggestion, SuggestionStatus
+
+current_principal: contextvars.ContextVar[Principal | None] = contextvars.ContextVar("mcp_user", default=None)
+
+RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
+
+mcp = FastMCP(
+    "Mamba Brain",
+    instructions=(
+        "Mamba is the DC network team's read-only senior engineer (Cisco ACI, Avi LB, Grafana). Use ask_mamba for "
+        "questions that need verification against team standards and live state; use the specific tools for raw "
+        "facts. Mamba cannot change infrastructure. Use stage_insight to propose durable team knowledge "
+        "(an admin reviews it)."
+    ),
+)
+
+
+def _who() -> str:
+    p = current_principal.get()
+    return f"mcp:{p.username}" if p else "mcp:anonymous"
+
+
+async def _log(tool: str, **detail: Any) -> None:
+    async with session_scope() as s:
+        await audit(s, _who(), f"mcp.{tool}", detail=detail)
+
+
+@mcp.tool(annotations=RO)
+async def ask_mamba(question: str) -> dict:
+    """Ask Mamba a question. It verifies your premises against indexed standards/HLDs/runbooks and live
+    read-only APIC/Avi/Grafana state, pushes back on risks, and returns an answer with citations.
+    Works in Hebrew and English."""
+    await _log("ask_mamba", question=question[:500])
+    async with session_scope() as s:
+        r = Reasoner(s)
+        answer, cites = [], []
+        try:
+            async for ev in r.run(question):
+                if ev["type"] == "token":
+                    answer.append(ev["text"])
+                elif ev["type"] == "citations":
+                    cites = ev["citations"]
+        finally:
+            await close_clients(r)
+    return {"answer": "".join(answer).strip(),
+            "citations": [{"ref": c["ref"], "kind": c["kind"], "title": c["title"],
+                           "source": c["source"]} for c in cites]}
+
+
+@mcp.tool(annotations=RO)
+async def search_knowledge(query: str, k: int = 6) -> list[dict]:
+    """Semantic search (Hebrew + English) over the team's indexed .docx/.pptx/.vsdx/.txt documents."""
+    await _log("search_knowledge", query=query[:200])
+    async with session_scope() as s:
+        hits = await search(s, query, k=min(k, 20))
+    return [{"title": h.title, "path": h.path, "score": round(h.score, 3), "meta": h.meta, "text": h.text[:1500]}
+            for h in hits]
+
+
+@mcp.tool(annotations=RO)
+async def get_critical_alerts() -> list[dict]:
+    """Verified critical/major alerts currently shown in the Critical Environment panel (flaps filtered)."""
+    async with session_scope() as s:
+        rows = (await s.exec(select(Alert).where(Alert.state == AlertState.verified))).all()
+    return [{"source": a.source, "severity": a.severity, "title": a.title, "object": a.object_dn,
+             "detail": a.detail, "verification": a.verification, "since": a.first_seen.isoformat()} for a in rows]
+
+
+@mcp.tool(annotations=RO)
+async def get_aci_faults(contains: str = "") -> list[dict]:
+    """Live critical/major APIC faults, optionally filtered by a substring of the DN (e.g. 'node-101', 'BD_APP')."""
+    apic = ApicClient.from_settings()
+    try:
+        faults = await apic.faults()
+    finally:
+        await apic.aclose()
+    return [f.__dict__ for f in faults if contains.lower() in f.dn.lower()]
+
+
+@mcp.tool(annotations=RO)
+async def get_aci_contracts(epg_or_contract: str = "") -> list[dict]:
+    """Live APIC contracts with filters, provider and consumer EPGs. Filter by EPG or contract name substring."""
+    apic = ApicClient.from_settings()
+    try:
+        cs = await apic.contracts()
+    finally:
+        await apic.aclose()
+    q = epg_or_contract.lower()
+    return [c.__dict__ for c in cs if not q or q in json.dumps(c.__dict__).lower()]
+
+
+@mcp.tool(annotations=RO)
+async def find_aci_endpoint(ip_or_mac: str) -> list[dict]:
+    """Where is this IP/MAC learned in the ACI fabric (EPG, encap)?"""
+    apic = ApicClient.from_settings()
+    try:
+        return await apic.find_endpoint(ip_or_mac)
+    finally:
+        await apic.aclose()
+
+
+@mcp.tool(annotations=RO)
+async def get_avi_virtual_services(name_contains: str = "") -> list[dict]:
+    """Live Avi virtual services with oper state, health, VIP and pool."""
+    avi = AviClient.from_settings()
+    try:
+        vss = await avi.virtual_services()
+    finally:
+        await avi.aclose()
+    return [v.__dict__ for v in vss if name_contains.lower() in v.name.lower()]
+
+
+@mcp.tool(annotations=RO)
+async def get_avi_pools(name_contains: str = "") -> list[dict]:
+    """Live Avi pools with members and how many are up."""
+    avi = AviClient.from_settings()
+    try:
+        pools = await avi.pools()
+    finally:
+        await avi.aclose()
+    return [p.__dict__ for p in pools if name_contains.lower() in p.name.lower()]
+
+
+@mcp.tool(annotations=RO)
+async def get_avi_certificates(expiring_within_days: int = 60) -> list[dict]:
+    """Avi SSL certificates expiring within N days."""
+    avi = AviClient.from_settings()
+    try:
+        certs = await avi.certificates()
+    finally:
+        await avi.aclose()
+    return [{"name": c.name, "cn": c.common_name, "days_left": c.days_left} for c in certs
+            if c.days_left is not None and c.days_left <= expiring_within_days]
+
+
+@mcp.tool(annotations=RO)
+async def get_suggestions() -> list[dict]:
+    """Open findings from the nightly deep audit (drift, expiring certs, single-member pools, contracts, docs)."""
+    async with session_scope() as s:
+        rows = (await s.exec(select(Suggestion).where(Suggestion.status == SuggestionStatus.open))).all()
+    return [{"id": x.id, "category": x.category, "severity": x.severity, "title": x.title, "detail": x.detail}
+            for x in rows]
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                                      openWorldHint=False))
+async def stage_insight(content: str, tags: list[str] | None = None) -> dict:
+    """Propose a durable insight (e.g. a gotcha you found, a corrected assumption) for the team knowledge base.
+    It is staged as PENDING; a Mamba admin must approve it. Does not touch any network device."""
+    p = current_principal.get()
+    async with session_scope() as s:
+        mp = MemoryProposal(submitted_by=p.username if p else "unknown", content=content[:8000],
+                            tags=(tags or [])[:10], source_client="mcp")
+        s.add(mp)
+        await s.commit()
+        await s.refresh(mp)
+    await get_bus().publish("memory.proposed", {"id": mp.id, "by": mp.submitted_by})
+    return {"staged": True, "id": mp.id, "status": "pending admin approval"}
+
+
+@mcp.resource("mamba://about")
+def about() -> str:
+    return ("Mamba Brain: on-prem, strictly read-only AI teammate. Infrastructure connectors issue HTTP GET only; "
+            "credentials are read-only service accounts held in OpenBao.")
+
+
+class McpAuth:
+    """ASGI wrapper: bearer-token auth + 'connected client' presence for the UI."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
+        auth = headers.get("authorization", "")
+        try:
+            if not auth.lower().startswith("bearer "):
+                raise AuthError("missing bearer token")
+            principal = decode_token(auth[7:])
+        except AuthError as exc:
+            body = json.dumps({"error": "unauthorized", "detail": str(exc)}).encode()
+            await send({"type": "http.response.start", "status": 401,
+                        "headers": [(b"content-type", b"application/json"),
+                                    (b"www-authenticate", b'Bearer realm="mamba"')]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        ua = headers.get("user-agent", "unknown")[:80]
+        await get_bus().set_state(f"mcp_client:{principal.username}:{abs(hash(ua)) % 10**8}",
+                                  {"user": principal.username, "client": ua}, ttl_s=300)
+        token = current_principal.set(principal)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            current_principal.reset(token)

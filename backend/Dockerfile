@@ -1,0 +1,21 @@
+FROM python:3.12-slim
+
+ARG INSTALL_ML=false
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HOME=/models
+
+WORKDIR /app
+
+COPY pyproject.toml ./
+COPY app ./app
+RUN if [ "$INSTALL_ML" = "true" ]; then \
+      pip install --extra-index-url https://download.pytorch.org/whl/cpu torch && pip install -e ".[ml]"; \
+    else pip install -e .; fi
+
+COPY alembic.ini ./
+COPY alembic ./alembic
+COPY sample_docs ./sample_docs
+
+RUN useradd -r -u 10001 mamba && mkdir -p /models && chown -R mamba /app /models
+USER mamba
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
