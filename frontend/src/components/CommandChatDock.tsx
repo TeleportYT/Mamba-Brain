@@ -4,9 +4,10 @@ import ReactMarkdown from "react-markdown";
 import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
 import { api, streamChat, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
+import { AnswerFeedback } from "@/components/AnswerFeedback";
 import { cn } from "@/lib/utils";
 
-interface Msg { role: "user" | "assistant"; content: string; citations?: Citation[]; trace?: TraceEvent[]; pending?: boolean; error?: string }
+interface Msg { role: "user" | "assistant"; content: string; citations?: Citation[]; trace?: TraceEvent[]; pending?: boolean; error?: string; turnId?: number }
 export interface ChatDockHandle { ask: (q: string) => void }
 
 // Open questions that work any time; one is picked per visit so the dock doesn't feel scripted.
@@ -57,6 +58,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           else if (ev.type === "token") patchLast((m) => ({ ...m, content: m.content + ev.text }));
           else if (ev.type === "error") patchLast((m) => ({ ...m, error: ev.message }));
           else if (ev.type === "done") patchLast((m) => ({ ...m, pending: false }));
+          else if (ev.type === "saved") patchLast((m) => ({ ...m, turnId: ev.turn_id }));
           scroller.current?.scrollTo({ top: 1e9 });
         }, abort.current.signal);
       } catch (e) {
@@ -127,6 +129,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
                       ))}
                     </div>
                   )}
+                  {m.role === "assistant" && !m.pending && m.turnId && <AnswerFeedback turnId={m.turnId} />}
                 </div>
               </div>
             ))}

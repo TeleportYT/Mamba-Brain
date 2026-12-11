@@ -179,7 +179,11 @@ async def brain_status(_: Principal = Depends(current_user), session: AsyncSessi
     pending = (await session.exec(select(func.count()).select_from(MemoryProposal)
                                   .where(MemoryProposal.status == ProposalStatus.pending))).one()
     s = get_settings()
-    return {"running_jobs": sorted(running), "jobs": jobs, "mcp_clients": clients, "indexed_docs": docs,
+    from app.api.feedback import summary
+
+    fb = await summary(session, 7)
+    return {"feedback_7d": {k: fb[k] for k in ("rated", "up", "down", "satisfaction")},
+            "running_jobs": sorted(running), "jobs": jobs, "mcp_clients": clients, "indexed_docs": docs,
             "docs_by_type": by_type, "pending_memory": pending, "llm": f"{s.llm_provider}:{s.llm_model}",
             "embedder": s.embedder, "demo_mode": s.demo_mode}
 
@@ -216,9 +220,12 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
                 yield {"event": "done", "data": json.dumps({"type": "done"})}
             finally:
                 await close_clients(r)
-            s.add(ChatTurn(conversation_id=conv, username=user.username, role="assistant", content="".join(answer),
-                           citations=citations, trace=r.trace))
+            turn = ChatTurn(conversation_id=conv, username=user.username, role="assistant", content="".join(answer),
+                            citations=citations, trace=r.trace)
+            s.add(turn)
             await audit(s, user.username, "chat", conv, question=body.message[:500])
+            # after "done": the id the UI rates the answer by (POST /api/chat/turns/{id}/feedback)
+            yield {"event": "saved", "data": json.dumps({"type": "saved", "turn_id": turn.id})}
 
     return EventSourceResponse(gen())
 

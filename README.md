@@ -279,6 +279,21 @@ every link names the shared object, so an engineer can check it. The model only 
 reads it with the `correlated_incidents` tool. It is also served at `GET /api/incidents`, in the MCP tool
 `get_correlated_incidents`, and in the handover email.
 
+## Feedback on answers
+
+Every answer in the chat has a thumbs up and a thumbs down. A thumbs down can say why (wrong fact, missing
+something, out of date, not useful, too slow) and can give the correct answer. The correction is staged as a
+pending memory proposal, so an admin reviews it in **Memory** like any other insight; once approved it is
+indexed as team knowledge and The Watcher retrieves it next time. Nothing is learned without that approval,
+and nothing leaves on-prem.
+
+- `POST /api/chat/turns/{id}/feedback` (the engineer who asked; the chat stream's `saved` event carries the id)
+- `GET /api/feedback/summary?days=30`: ratings, satisfaction, reasons, and which tools were behind the bad
+  answers. The last 7 days are also in `/api/brain/status`.
+- `GET /api/feedback` and `GET /api/feedback/eval-draft` (admin): the thumbs-down questions as a draft eval set
+  in the `backend/evals` format. Fill in `facts` from each note and run it on-prem with
+  `python -m app.evals --set <file>`, so the evals grow from real NOC questions.
+
 ## Backup, restore and upgrades
 
 ```bash

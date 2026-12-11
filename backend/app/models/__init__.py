@@ -171,6 +171,27 @@ class ChatTurn(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class AnswerFeedback(SQLModel, table=True):
+    """A thumbs up/down on one of The Watcher's answers, by the engineer who asked. A thumbs down with a
+    correction also stages a MemoryProposal, so an admin-approved correction becomes team knowledge.
+    Stays on-prem like everything else."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    turn_id: int = Field(index=True)  # the assistant ChatTurn
+    conversation_id: str = ""
+    username: str = Field(index=True)
+    rating: int  # 1 | -1
+    reason: str = ""  # wrong_fact | incomplete | outdated | not_useful | slow | other
+    comment: str = Field(default="", sa_column=Column(Text))
+    correction: str = Field(default="", sa_column=Column(Text))
+    question: str = Field(default="", sa_column=Column(Text))
+    answer: str = Field(default="", sa_column=Column(Text))
+    tools: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    proposal_id: int | None = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 class Task(SQLModel, table=True):
     """'Assign' from the chat dock or a suggestion. Tasks are for humans or for
     Mamba's own read-only investigations; never infrastructure changes."""
