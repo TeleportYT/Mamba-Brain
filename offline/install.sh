@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Run on the AIR-GAPPED host, inside the copied bundle directory.
-#   ./install.sh [--dir /opt/mamba-brain] [--with-llm] [--sim]
-# Verifies checksums, loads images, unpacks source + models, starts the stack
-# with --no-build (no registry or internet access), then runs the self-check.
+#   ./install.sh [--dir /opt/mamba-brain] [--with-llm] [--sim] [--force]
+# Verifies checksums, loads images, unpacks source + models, runs the preflight
+# (host + network + TLS to every system), starts the stack with --no-build (no
+# registry or internet access), then runs the self-check and the contract test.
+# First run: it creates .env and stops so you can fill it in; run it again after.
 set -euo pipefail
 BUNDLE="$(cd "$(dirname "$0")" && pwd)"
 DEST=/opt/mamba-brain
 FILES=(-f docker-compose.yml)
+FORCE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dir) DEST="$2"; shift 2 ;;
     --with-llm) FILES+=(-f docker-compose.llm.yml); shift ;;
     --sim) FILES+=(-f docker-compose.sim.yml); shift ;;
+    --force) FORCE=1; shift ;;
     *) echo "unknown arg $1"; exit 2 ;;
   esac
 done
@@ -40,10 +44,25 @@ tar -xzf "$BUNDLE/mamba-brain-src.tar.gz" -C "$DEST" --strip-components=1
 mkdir -p "$DEST/models"
 cp -rn "$BUNDLE/models/." "$DEST/models/"
 cd "$DEST"
-[[ -f .env ]] || { cp .env.example .env; echo "   created .env from .env.example: EDIT IT (hostnames, MAMBA_DEMO_MODE=false)"; }
 if [[ ! -f tls/server.crt || ! -f tls/ca.pem ]]; then
   echo "   no TLS material in $DEST/tls: generating LAB certs (replace with your internal CA's, see tls/README.md)"
   offline/make-lab-certs.sh
+fi
+if [[ ! -f .env ]]; then
+  cp .env.example .env
+  echo
+  echo "   Created $DEST/.env from .env.example. Fill in the hostnames (MAMBA_APIC_SITES, Avi, Grafana,"
+  echo "   the AI API, LDAP, SMB), put your internal CA chain in $DEST/tls/ca.pem, then run ./install.sh again."
+  exit 0
+fi
+
+echo "==> preflight (host, DNS, TCP and TLS to every system; nothing is changed)"
+if ! offline/preflight.sh --env .env --ca tls/ca.pem; then
+  if [[ "$FORCE" != 1 ]]; then
+    echo "Preflight found problems (above). Fix them, or re-run with --force to install anyway." >&2
+    exit 1
+  fi
+  echo "   --force: continuing despite preflight failures"
 fi
 
 echo "==> starting (no build, no pulls)"
@@ -57,7 +76,10 @@ done
 echo "==> self-check"
 docker compose "${FILES[@]}" exec -T backend python -m app.selfcheck --json /tmp/selfcheck.json || true
 docker compose "${FILES[@]}" cp backend:/tmp/selfcheck.json ./selfcheck.json 2>/dev/null || true
+echo "==> contract test (real APIC/Avi/Grafana/AI API vs what Mamba expects; counts and timings only)"
+docker compose "${FILES[@]}" exec -T backend python -m app.contract --json /tmp/contract.json || true
+docker compose "${FILES[@]}" cp backend:/tmp/contract.json ./contract.json 2>/dev/null || true
 echo
-echo "Done. UI: https://<MAMBA_HOSTNAME>/   Report: $DEST/selfcheck.json"
+echo "Done. UI: https://<MAMBA_HOSTNAME>/   Reports: $DEST/selfcheck.json, $DEST/contract.json"
 echo "Next: load real read-only credentials into OpenBao (README 'Loading credentials'), then re-run:"
 echo "  docker compose exec backend python -m app.selfcheck --ldap-user 'CORP\\you'"

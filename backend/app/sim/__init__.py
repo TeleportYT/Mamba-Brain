@@ -20,6 +20,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -182,7 +183,10 @@ def generate_creds(data_dir: Path) -> dict[str, Any]:
 
 def apps_from_creds(creds: dict[str, Any]) -> tuple[Starlette, Starlette, Starlette]:
     dn = f"uni/userext/user-{creds['apic']['username']}/usercert-{creds['apic']['cert_name']}"
-    return (make_apic({dn: creds["apic"]["public_key_pem"].encode()}),
+    # SIM_APIC_SCALE=large: DC1 becomes a production-sized fabric (10k EPGs, 5k faults, 400 leaves)
+    big = os.environ.get("SIM_APIC_SCALE", "").lower() == "large"
+    return (make_apic({dn: creds["apic"]["public_key_pem"].encode()}, "apic",
+                      fixtures.apic_large_handler if big else fixtures.apic_handler),
             make_avi(creds["avi"]["username"], creds["avi"]["password"]),
             make_grafana(creds["grafana"]["token"]))
 

@@ -141,8 +141,26 @@ class ApicClient:
         return cls.for_site(*configured_sites()[0])
 
     async def _class(self, cls: str, **params: Any) -> list[dict]:
-        data = await self._c.get_json(f"/api/node/class/{cls}.json", params or None)
-        return data.get("imdata", [])
+        """A class query, paged like the APIC GUI does (page/page-size, stable order by DN), so a large
+        fabric never turns into one huge response that times out. Stops at apic_max_objects."""
+        s = get_settings()
+        size, cap = s.apic_page_size, s.apic_max_objects
+        out: list[dict] = []
+        page = 0
+        while True:
+            q = {**params, "page": page, "page-size": size, "order-by": f"{cls}.dn"}
+            data = await self._c.get_json(f"/api/node/class/{cls}.json", q)
+            items = data.get("imdata", [])
+            out.extend(items)
+            total = int(data.get("totalCount", len(out)) or 0)
+            if not items or len(out) >= total or len(items) < size:
+                break
+            if len(out) >= cap:
+                log.warning("APIC %s: %s has %d objects, stopped at %d (MAMBA_APIC_MAX_OBJECTS)",
+                            self.site or "-", cls, total, len(out))
+                break
+            page += 1
+        return out
 
     async def faults(self, severities: tuple[str, ...] = ("critical", "major")) -> list[AciFault]:
         flt = "or(" + ",".join(f'eq(faultInst.severity,"{s}")' for s in severities) + ")"

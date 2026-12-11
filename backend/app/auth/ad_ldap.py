@@ -57,10 +57,21 @@ def _escape(value: str) -> str:
     return escape_filter_chars(value)
 
 
+def bind_name(username: str) -> str:
+    """The name for an LDAP simple bind. AD accepts a UPN (user@corp.local) or DOMAIN\\user."""
+    s = get_settings()
+    if "@" in username:
+        return username
+    sam = username.split("\\")[-1]
+    if s.ldap_upn_suffix:
+        return f"{sam}@{s.ldap_upn_suffix}"
+    return f"{s.ldap_user_domain}\\{sam}"
+
+
 def _ldap_authenticate_sync(username: str, password: str) -> Principal:
     import ssl
 
-    from ldap3 import NTLM, SIMPLE, SUBTREE, Connection, Server, Tls
+    from ldap3 import SIMPLE, SUBTREE, Connection, Server, Tls
 
     s = get_settings()
     if not password:
@@ -69,12 +80,21 @@ def _ldap_authenticate_sync(username: str, password: str) -> Principal:
     ca = s.tls_verify()
     tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT,
               ca_certs_file=ca if isinstance(ca, str) else None)
-    server = Server(s.ldap_url, use_ssl=s.ldap_url.startswith("ldaps"), tls=tls, connect_timeout=5)
-    if "@" in username:
-        conn = Connection(server, user=username, password=password, authentication=SIMPLE, read_only=True)
-    else:
-        conn = Connection(server, user=f"{s.ldap_user_domain}\\{sam}", password=password,
-                          authentication=NTLM, read_only=True)
+    ldaps = s.ldap_url.lower().startswith("ldaps://")
+    server = Server(s.ldap_url, use_ssl=ldaps, tls=tls, connect_timeout=5)
+    # Simple bind, always inside TLS (LDAPS, or StartTLS on ldap://). NTLM is not used: it needs MD4,
+    # which current OpenSSL builds (including this image's) no longer provide.
+    conn = Connection(server, user=bind_name(username), password=password, authentication=SIMPLE,
+                      read_only=True, raise_exceptions=False)
+    try:
+        conn.open()
+        if not ldaps and not conn.start_tls():
+            raise AuthError("the directory refused StartTLS; use ldaps:// (passwords are never sent in clear)")
+    except AuthError:
+        raise
+    except Exception as exc:
+        log.warning("LDAP connection failed: %s", type(exc).__name__)
+        raise AuthError("cannot reach the directory over TLS") from exc
     if not conn.bind():
         raise AuthError("invalid credentials")
     try:

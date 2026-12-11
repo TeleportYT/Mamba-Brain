@@ -42,6 +42,8 @@ x-backend-env: &backend-env
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
   MAMBA_APIC_SITES: ${MAMBA_APIC_SITES:-}
+  MAMBA_APIC_PAGE_SIZE: ${MAMBA_APIC_PAGE_SIZE:-1000}
+  MAMBA_APIC_MAX_OBJECTS: ${MAMBA_APIC_MAX_OBJECTS:-100000}
   MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
   MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
   MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}
@@ -51,6 +53,7 @@ x-backend-env: &backend-env
   MAMBA_LDAP_URL: ${MAMBA_LDAP_URL:-ldaps://dc01.corp.local:636}
   MAMBA_LDAP_BASE_DN: ${MAMBA_LDAP_BASE_DN:-DC=corp,DC=local}
   MAMBA_LDAP_USER_DOMAIN: ${MAMBA_LDAP_USER_DOMAIN:-CORP}
+  MAMBA_LDAP_UPN_SUFFIX: ${MAMBA_LDAP_UPN_SUFFIX:-}
   MAMBA_TZ: ${MAMBA_TZ:-Asia/Jerusalem}
   MAMBA_NIGHTLY_AUDIT_CRON: ${MAMBA_NIGHTLY_AUDIT_CRON:-0 2 * * *}
 
@@ -151,6 +154,11 @@ services:
         NEXT_PUBLIC_API_URL: ""   # same origin, via the TLS proxy
     depends_on:
       backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
 
   # TLS termination for UI, API, SSE and MCP. Certs: ./tls (see tls/README.md).
   proxy:
@@ -162,7 +170,7 @@ services:
       - ./tls/server.key:/etc/nginx/tls/server.key:ro
     depends_on:
       backend: { condition: service_healthy }
-      frontend: { condition: service_started }
+      frontend: { condition: service_healthy }
 
 volumes:
   bao-data:

@@ -9,12 +9,12 @@ Dismiss/Assign decision, and marks findings that disappeared as resolved.
 from __future__ import annotations
 
 import logging
+import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -204,22 +204,42 @@ def check_drift(prev: dict | None, snap: dict) -> list[Finding]:
     return out
 
 
-async def check_missing_docs(session: AsyncSession, snap: dict) -> list[Finding]:
-    """Objects that appear nowhere in the indexed knowledge base."""
+async def check_missing_docs(session: AsyncSession, snap: dict, max_findings: int = 200) -> list[Finding]:
+    """Objects that appear nowhere in the indexed knowledge base.
+
+    One pass over the corpus instead of a query per object: a production fabric has thousands of EPGs.
+    Reports at most `max_findings` (the rest are summarised in one finding)."""
     names = sorted({("vs", v["name"]) for v in snap["vs"].values()}
                    | {("epg", e["name"]) for e in snap["epgs"].values()})
+    corpus_words: set[str] = set()
+    rows = (await session.exec(select(DocChunk.text))).all()
+    for text in rows:
+        for tok in re.findall(r"[\w.-]+", (text or "").lower()):
+            corpus_words.add(tok)
+            corpus_words.add(tok.strip(".-"))  # "EPG_WEB." at the end of a sentence
+    corpus = None  # lazily built for names that are not single tokens
     out = []
+    missing = []
     for kind, name in names:
-        n = (await session.exec(
-            select(func.count()).select_from(DocChunk).where(func.lower(DocChunk.text).contains(name.lower()))
-        )).one()
-        if n == 0:
-            out.append(Finding(f"nodoc:{kind}:{name}", "missing_docs", Severity.warning,
-                               f"No documentation mentions {kind.upper()} {name}",
-                               "Standards require a runbook for every VS and an HLD entry for every EPG.",
-                               {"kind": kind, "name": name}))
+        low = name.lower()
+        if low in corpus_words:
+            continue
+        if not re.fullmatch(r"[\w.-]+", low):
+            corpus = corpus if corpus is not None else "\n".join(t.lower() for t in rows if t)
+            if low in corpus:
+                continue
+        missing.append((kind, name))
+    for kind, name in missing[:max_findings]:
+        out.append(Finding(f"nodoc:{kind}:{name}", "missing_docs", Severity.warning,
+                           f"No documentation mentions {kind.upper()} {name}",
+                           "Standards require a runbook for every VS and an HLD entry for every EPG.",
+                           {"kind": kind, "name": name}))
+    if len(missing) > max_findings:
+        out.append(Finding("nodoc:more", "missing_docs", Severity.info,
+                           f"{len(missing) - max_findings} more objects have no documentation",
+                           "Only the first ones are listed individually; document by tenant or app profile.",
+                           {"count": len(missing)}))
     return out
-
 
 # ------------------------------------------------------------------ run --- #
 async def run_audit(session: AsyncSession, apic: ApicClient | ApicFabric | None = None,

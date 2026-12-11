@@ -55,19 +55,32 @@ build.nvidia.com key in it, then `set -a; . ./.env.dev; set +a` before starting 
 
 ## Installing on the air-gapped site
 
-1. **On the connected PC:** `offline/build-bundle.sh` creates `dist/mamba-brain-<ver>-offline/` with every
-   image (`docker save`), `models/bge-m3`, the `mcp-remote` package for Claude Desktop, the source, and
-   `SHA256SUMS`. Add `--llm <hf-repo>` only if you want Mamba to self-host a model with
-   `docker-compose.llm.yml`. By default it uses your existing AI API.
-2. Carry the folder over (it is several GB because of torch and bge-m3).
-3. **On-prem:** `./install.sh --dir /opt/mamba-brain`. It verifies checksums, loads images, copies models,
-   creates `.env` from the example, starts with `--no-build --pull never`, and runs the self-check.
-4. Edit `.env` (`MAMBA_DEMO_MODE=false`, hostnames, `MAMBA_LLM_BASE_URL` / `MAMBA_LLM_MODEL` for your AI
-   API), put your internal CA in `tls/ca.pem` and the proxy cert in `tls/server.crt|key`, load the
-   credentials (below), then re-run:
+1. **Get the bundle.** Push a release tag (`v0.3.0`). CI builds it on amd64 after the full simulated test
+   passes, and attaches it to the GitHub Release (see *Releases for the closed network* below). You can also run
+   `offline/build-bundle.sh` yourself. The bundle holds every image, `models/bge-m3`, `mcp-remote`, the source,
+   `install.sh`, `preflight.sh` and `SHA256SUMS`.
+2. Carry it over. That is one import per release.
+3. **On-prem, first run:** `./install.sh --dir /opt/mamba-brain`. It verifies checksums and the CPU
+   architecture, loads the images, creates `/opt/mamba-brain/.env`, and stops.
+4. Fill in `.env`: `MAMBA_DEMO_MODE=false`, `MAMBA_APIC_SITES`, Avi, Grafana, the AI API, LDAP and SMB. Put your
+   internal CA chain in `tls/ca.pem` and the proxy cert in `tls/server.crt|key`, and load the credentials (below).
+5. **Run `./install.sh` again.** It runs the **preflight** first and refuses to start if anything fails
+   (`--force` overrides). The preflight checks:
+   - the host: CPU, RAM, disk, Docker, ports, SELinux and the clock
+   - DNS, TCP and TLS to every system, verified against `tls/ca.pem`
+
+   It then starts the stack and runs the **self-check** and the **contract test**. The contract test runs
+   every read Mamba relies on against the real APIC sites, Avi, Grafana and the AI API. It reports only
+   pass/fail, counts, timings and the names of fields that came back empty, so the report holds no fabric
+   data and you can read it out of the closed network. Reports are written to `selfcheck.json` and
+   `contract.json`.
+
+You can run the preflight on its own before anything is installed: `./preflight.sh --env my.env --ca ca.pem`.
+Re-run the checks any time:
 
 ```bash
 docker compose exec backend python -m app.selfcheck --ldap-user 'CORP\you' --json /tmp/report.json
+docker compose exec backend python -m app.contract
 ```
 
 ### What the self-check proves (without changing anything)
@@ -222,12 +235,23 @@ MCP tools: `ask_mamba`, `search_knowledge`, `get_critical_alerts`, `get_aci_faul
 
 ```bash
 cd backend && uv venv -p 3.12 && uv pip install -e '.[dev]'
-.venv/bin/pytest -q            # 48 tests: sqlite, in-memory bus, simulator over HTTP, offline guard
+.venv/bin/pytest -q            # sqlite, in-memory bus, simulator over HTTP, offline guard
 .venv/bin/ruff check app tests
 python scripts/make_sample_docs.py   # regenerate demo docs
 
 cd frontend && npm install && npm run dev
 ```
+
+**CI** (`.github/workflows/ci.yml`, every push and PR): backend tests and lint, frontend type check and build,
+then `ci/e2e.sh`. That script runs the full stack as on-prem against the simulator (two APIC sites, Avi,
+Grafana), behind the TLS proxy. It fails on any self-check FAIL, a chat that doesn't cover both sites, or a
+single write attempt seen by the simulator. Run it locally with `MAMBA_VERSION=ci docker compose build backend
+frontend && ci/e2e.sh`.
+
+**Releases for the closed network.** Each import needs approval, so bundles are built only for releases worth
+importing. Push a tag such as `v0.3.0` (or `v0.3.0-rc1` for a pre-release), or run *offline-bundle* by hand.
+The workflow runs the e2e gate first, then builds the bundle on a native amd64 runner. It attaches the bundle to
+the GitHub Release in parts under 2 GB, with checksums and `HOW-TO-IMPORT-<version>.txt`.
 
 Production schema changes: `alembic revision --autogenerate -m "..." && alembic upgrade head`
 (`init_db()` also creates tables on startup for convenience).

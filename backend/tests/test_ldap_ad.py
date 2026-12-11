@@ -1,0 +1,61 @@
+"""Real Active Directory login, against a Samba AD DC (CI starts one; see .github/workflows/ci.yml).
+
+Skipped unless MAMBA_TEST_AD_URL is set, e.g.:
+  MAMBA_TEST_AD_URL=ldaps://dc1.corp.local:1636 MAMBA_TEST_AD_CA=/tmp/samba-ca.pem pytest tests/test_ldap_ad.py
+
+Directory layout seeded by ci/seed-samba.sh: alice -> NOC-Leads -> Mamba-Admins (nested),
+bob -> Mamba-Engineers, carol in no Mamba group.
+"""
+
+import os
+
+import pytest
+
+from app.auth import ad_ldap
+from app.config import get_settings
+
+AD_URL = os.environ.get("MAMBA_TEST_AD_URL")
+pytestmark = pytest.mark.skipif(not AD_URL, reason="no test AD (set MAMBA_TEST_AD_URL)")
+
+
+@pytest.fixture(autouse=True)
+def ad_settings(monkeypatch):
+    s = get_settings()
+    for k, v in {"ldap_url": AD_URL, "ldap_base_dn": "DC=corp,DC=local", "ldap_user_domain": "CORP",
+                 "ca_bundle": os.environ.get("MAMBA_TEST_AD_CA", "/certs/ca.pem")}.items():
+        monkeypatch.setattr(s, k, v)
+    monkeypatch.setattr(s, "auth_mode", "ldap")
+    monkeypatch.setattr(s, "demo_mode", False)
+    monkeypatch.setattr(s, "ldap_upn_suffix", "")
+
+
+def test_nested_group_admin_with_domain_name():
+    p = ad_ldap._ldap_authenticate_sync("CORP\\alice", "Al1ce-Passw0rd!")
+    assert (p.username, p.role, p.display_name) == ("alice", "admin", "Alice Levi")
+
+
+def test_engineer_with_upn_and_plain_name(monkeypatch):
+    assert ad_ldap._ldap_authenticate_sync("bob@corp.local", "B0b-Passw0rd!xx").role == "engineer"
+    monkeypatch.setattr(get_settings(), "ldap_upn_suffix", "corp.local")
+    assert ad_ldap._ldap_authenticate_sync("bob", "B0b-Passw0rd!xx").role == "engineer"
+
+
+def test_refusals():
+    with pytest.raises(ad_ldap.AuthError, match="not a member"):
+        ad_ldap._ldap_authenticate_sync("carol", "Car0l-Passw0rd!")
+    with pytest.raises(ad_ldap.AuthError, match="invalid credentials"):
+        ad_ldap._ldap_authenticate_sync("alice", "wrong-password")
+    with pytest.raises(ad_ldap.AuthError, match="empty password"):
+        ad_ldap._ldap_authenticate_sync("alice", "")
+
+
+def test_untrusted_directory_certificate_is_refused(monkeypatch, tmp_path):
+    other = tmp_path / "other-ca.pem"
+    other.write_text(open(os.path.join(os.path.dirname(__file__), "..", "..", "tls", "ca.pem")).read()
+                     if os.path.exists(os.path.join(os.path.dirname(__file__), "..", "..", "tls", "ca.pem"))
+                     else "")
+    if not other.read_text():
+        pytest.skip("no second CA available")
+    monkeypatch.setattr(get_settings(), "ca_bundle", str(other))
+    with pytest.raises(ad_ldap.AuthError):
+        ad_ldap._ldap_authenticate_sync("alice", "Al1ce-Passw0rd!")

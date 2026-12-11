@@ -26,7 +26,22 @@ def _mo(cls: str, **attrs) -> dict:
     return {cls: {"attributes": attrs}}
 
 
-def apic_handler(request: httpx.Request) -> httpx.Response:
+def apic_paged(handler):
+    """Serve APIC class queries the way a real APIC pages them: `page` (0-based) and
+    `page-size` slice `imdata`, while `totalCount` stays the full count."""
+    def paged(request: httpx.Request) -> httpx.Response:
+        resp = handler(request)
+        size = request.url.params.get("page-size")
+        if resp.status_code != 200 or not size:
+            return resp
+        body = json.loads(resp.content)
+        page, size_i = int(request.url.params.get("page", "0")), int(size)
+        body["imdata"] = body.get("imdata", [])[page * size_i:(page + 1) * size_i]
+        return httpx.Response(200, json=body)
+    return paged
+
+
+def _apic_base(request: httpx.Request) -> httpx.Response:
     p = request.url.path
     now = _now()
     if p.endswith("/class/faultInst.json"):
@@ -151,7 +166,7 @@ _DC2_NODES = [
 APIC_DEMO_SITES = (("DC1", "https://apic-dc1.demo"), ("DC2", "https://apic-dc2.demo"))
 
 
-def apic_dc2_handler(request: httpx.Request) -> httpx.Response:
+def _apic_dc2_base(request: httpx.Request) -> httpx.Response:
     p = request.url.path
     if p.endswith("/class/faultInst.json"):
         return _apic_ok([_mo("faultInst", code="F1451", severity="major", lc="raised",
@@ -166,11 +181,77 @@ def apic_dc2_handler(request: httpx.Request) -> httpx.Response:
         return _apic_ok([_mo("fabricHealthTotal", dn="topology/health", cur="97")])
     if p.endswith("/class/fvCEp.json"):
         return _apic_ok([])  # the demo endpoint lives in DC1
-    return apic_handler(request)  # tenants, EPGs, BDs and contracts are stretched: same objects on both sites
+    return _apic_base(request)  # tenants, EPGs, BDs and contracts are stretched: same objects on both sites
+
+
+apic_handler = apic_paged(_apic_base)
+apic_dc2_handler = apic_paged(_apic_dc2_base)
 
 
 def apic_handler_for(site: str):
     return apic_dc2_handler if site.upper() == "DC2" else apic_handler
+
+
+# ------------------------------------------------- large synthetic fabric --- #
+_LARGE: dict[str, list] = {}
+
+
+def large_fabric(tenants: int = 25, epgs: int = 10_000, bds: int = 3_000, contracts: int = 2_000,
+                 faults: int = 5_000, leaves: int = 400) -> dict[str, list]:
+    """A production-sized fabric for scale tests: deterministic, so results are repeatable."""
+    if _LARGE:
+        return _LARGE
+    rnd = random.Random(42)
+    tn = [f"TN-{i:02d}" for i in range(tenants)]
+    nodes = [_node(1, i + 1, f"apic{i + 1}", "controller", "APIC-SERVER-M4", "6.0(7e)") for i in range(3)]
+    nodes += [_node(1 + i % 2, 1000 + i, f"spine-{1000 + i}", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)")
+              for i in range(8)]
+    nodes += [_node(1 + i % 2, 100 + i, f"leaf-{100 + i}", "leaf", "N9K-C93180YC-FX3",
+                    "n9000-16.0(3e)" if i % 50 == 0 else "n9000-16.0(7e)", "inactive" if i % 97 == 0 else "active")
+              for i in range(leaves)]
+    epg_mos, bd_mos, c_mos, prov, cons, f_mos = [], [], [], [], [], []
+    for i in range(epgs):
+        t = tn[i % tenants]
+        epg_mos.append(_mo("fvAEPg", name=f"EPG_{i:05d}", dn=f"uni/tn-{t}/ap-AP_{i % 40:02d}/epg-EPG_{i:05d}",
+                           pcEnfPref="enforced" if i % 7 == 0 else "unenforced"))
+    for i in range(bds):
+        t = tn[i % tenants]
+        bd_mos.append(_mo("fvBD", name=f"BD_{i:05d}", dn=f"uni/tn-{t}/BD-BD_{i:05d}", unicastRoute="yes",
+                          arpFlood="yes" if i % 11 == 0 else "no", unkMacUcastAct="proxy",
+                          limitIpLearnToSubnets="yes"))
+    for i in range(contracts):
+        t = tn[i % tenants]
+        name = f"C_{i:05d}"
+        c_mos.append({"vzBrCP": {"attributes": {"name": name, "dn": f"uni/tn-{t}/brc-{name}", "scope": "context"},
+                                 "children": [{"vzSubj": {"attributes": {"name": "s"}, "children": [
+                                     {"vzRsSubjFiltAtt": {"attributes": {"tnVzFilterName": f"F_{i % 60}"}}}]}}]}})
+        a, b = rnd.randrange(epgs), rnd.randrange(epgs)
+        prov.append(_mo("fvRsProv", tnVzBrCPName=name, dn=epg_mos[a]["fvAEPg"]["attributes"]["dn"] + f"/rsprov-{name}"))
+        if i % 13:
+            cons.append(_mo("fvRsCons", tnVzBrCPName=name,
+                            dn=epg_mos[b]["fvAEPg"]["attributes"]["dn"] + f"/rscons-{name}"))
+    now = _now()
+    for i in range(faults):
+        n = nodes[3 + 8 + rnd.randrange(leaves)]
+        f_mos.append(_mo("faultInst", code=f"F{1000 + i % 300}", severity="critical" if i % 25 == 0 else "major",
+                         lc="raised", dn=f"{n['dn']}/sys/phys-[eth1/{i % 48 + 1}]/phys/fault-F{1000 + i % 300}",
+                         descr="Port is down, reason:linkDown", created=_iso(now - timedelta(minutes=i)),
+                         cause="interface-physical-down"))
+    _LARGE.update(fabricNode=[_mo("fabricNode", **n) for n in nodes], fvAEPg=epg_mos, fvBD=bd_mos, vzBrCP=c_mos,
+                  fvRsProv=prov, fvRsCons=cons, faultInst=f_mos,
+                  fvTenant=[_mo("fvTenant", name=t, dn=f"uni/tn-{t}") for t in tn])
+    return _LARGE
+
+
+def _apic_large_base(request: httpx.Request) -> httpx.Response:
+    cls = request.url.path.rsplit("/", 1)[-1].removesuffix(".json")
+    data = large_fabric()
+    if request.url.path.startswith("/api/node/class/") and cls in data:
+        return _apic_ok(data[cls])
+    return _apic_base(request)
+
+
+apic_large_handler = apic_paged(_apic_large_base)
 
 
 def _apic_ok(items: list) -> httpx.Response:
@@ -264,4 +345,5 @@ def mock(handler) -> httpx.AsyncBaseTransport:
     return httpx.MockTransport(handler)
 
 
-__all__ = ["APIC_DEMO_SITES", "apic_handler", "apic_handler_for", "apic_dc2_handler", "avi_handler", "grafana_handler", "mock", "json"]
+__all__ = ["APIC_DEMO_SITES", "apic_handler", "apic_handler_for", "apic_dc2_handler", "apic_large_handler",
+           "large_fabric", "apic_paged", "avi_handler", "grafana_handler", "mock", "json"]

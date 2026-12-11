@@ -1,0 +1,76 @@
+# Builds the air-gapped bundle on a native amd64 runner (no cross-building on the Mac) and
+# attaches it to a GitHub Release, split into parts under GitHub's 2 GB asset limit.
+# Only for releases you intend to import: push a tag like v0.3.0, or run it by hand.
+name: offline-bundle
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version: { description: "Bundle version, e.g. 0.3.0-rc1", required: true }
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: checkout (this repo uses SHA-256 objects, which actions/checkout cannot fetch)
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH=$(printf 'x-access-token:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "+${{ github.ref }}:refs/ci/head"
+          git checkout -q refs/ci/head
+          git log --oneline -1
+      - name: free disk space (the bundle needs ~15 GB while building)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h /
+      - name: version
+        id: v
+        run: |
+          V="${{ inputs.version }}"; [[ -n "$V" ]] || V="${GITHUB_REF_NAME#v}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: release gate - the full simulated test suite must pass first
+        env: { MAMBA_VERSION: ci, INSTALL_ML: "false" }
+        run: |
+          docker compose -f docker-compose.yml build backend frontend
+          docker compose -f docker-compose.yml config --images | grep -v '^mamba-brain/' | xargs -n1 docker pull -q
+          ci/e2e.sh
+          E2E_OUT=ci/out/large SIM_APIC_SCALE=large ci/e2e.sh
+          docker image rm mamba-brain/backend:ci mamba-brain/frontend:ci
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: build bundle (linux/amd64, INSTALL_ML=true, bge-m3 included)
+        env: { MAMBA_VERSION: "${{ steps.v.outputs.version }}" }
+        run: offline/build-bundle.sh --platform linux/amd64 --out "dist/mamba-brain-${{ steps.v.outputs.version }}-offline"
+      - name: pack into parts
+        id: pack
+        run: |
+          V=${{ steps.v.outputs.version }}
+          cd dist
+          tar -cf - "mamba-brain-$V-offline" | split -b 1900M -d -a 2 - "mamba-brain-$V-offline.tar.part"
+          rm -rf "mamba-brain-$V-offline"
+          sha256sum mamba-brain-$V-offline.tar.part* > "mamba-brain-$V-offline.parts.sha256"
+          cat > "HOW-TO-IMPORT-$V.txt" <<TXT
+          1. Download every .tar.partNN file and the .parts.sha256 file.
+          2. Verify: sha256sum -c mamba-brain-$V-offline.parts.sha256
+          3. Join and unpack on the import machine or the target host:
+               cat mamba-brain-$V-offline.tar.part* | tar -xf -
+          4. On the target host: cd mamba-brain-$V-offline && sudo ./install.sh
+          TXT
+          ls -lh
+      - name: publish release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=${{ steps.v.outputs.version }}
+          TAG="v$V"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" \
+            --title "Mamba Brain $V (offline bundle)" --notes "Air-gapped bundle for linux/amd64. See HOW-TO-IMPORT-$V.txt." \
+            $([[ "$V" == *-* ]] && echo --prerelease)
+          gh release upload "$TAG" dist/* --clobber

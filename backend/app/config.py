@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     # Empty = the single apic_url, reported as site apic_site_name.
     apic_sites: str = ""
     apic_site_name: str = "main"
+    apic_page_size: int = 1000  # objects per APIC class-query page
+    apic_max_objects: int = 100_000  # safety cap per class query
     apic_verify_tls: bool = True
     avi_url: str = "https://avi-controller.dc.local"
     avi_api_version: str = "22.1.6"
@@ -88,6 +90,8 @@ class Settings(BaseSettings):
     ldap_url: str = "ldaps://dc01.corp.local:636"
     ldap_base_dn: str = "DC=corp,DC=local"
     ldap_user_domain: str = "CORP"
+    # Optional: bind as sam@<suffix> (UPN) instead of DOMAIN\\sam, e.g. "corp.local".
+    ldap_upn_suffix: str = ""
     ldap_admin_group: str = "Mamba-Admins"
     ldap_engineer_group: str = "Mamba-Engineers"
     jwt_ttl_minutes: int = 12 * 60

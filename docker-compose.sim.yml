@@ -28,6 +28,8 @@ services:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
     pull_policy: never
     command: ["python", "-m", "app.sim", "serve"]
+    environment:
+      SIM_APIC_SCALE: ${SIM_APIC_SCALE:-}   # "large" = production-sized DC1 (10k EPGs, 5k faults)
     volumes:
       - sim-data:/sim-data
       - ./tls/server.crt:/certs/server.crt:ro
