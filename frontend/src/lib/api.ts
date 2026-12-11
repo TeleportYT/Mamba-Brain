@@ -36,6 +36,14 @@ export interface TaskRow {
   id: number; title: string; detail: string; assignee: string; created_by: string; status: string;
   result: string; created_at: string; suggestion_id: number | null;
 }
+export interface IncidentTrigger {
+  site: string; at: string; user: string; action: "creation" | "modification" | "deletion" | string;
+  object: string; what: string; change: string; on: string[]; minutes_before: number;
+}
+export interface Incident {
+  alerts: { id: number; severity: Severity; source: string; title: string; object: string; started: string }[];
+  anchors: string[]; started: string; triggers: IncidentTrigger[]; correlated: boolean;
+}
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
 export interface TraceEvent { type: "trace"; step: string; detail: string; t: number }
 export interface LiveEvent { kind: string; at: string; data: Record<string, unknown> }
@@ -75,6 +83,7 @@ export const api = {
   me: () => req<User>("/api/auth/me"),
   mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
   alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
+  incidents: () => req<Incident[]>("/api/incidents"),
   suggestions: () => req<{ suggestions: Suggestion[]; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
   suggestionAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) =>
     req<{ suggestion: Suggestion; prompt?: string }>(`/api/suggestions/${id}/${action}`, {

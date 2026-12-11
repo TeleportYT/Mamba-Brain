@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BookOpen, CalendarClock, ClipboardList, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
-import { api, getToken, setToken, subscribeLive, type Alert, type BrainStatus, type Suggestion, type TraceEvent, type User } from "@/lib/api";
+import { api, getToken, setToken, subscribeLive, type Alert, type BrainStatus, type Incident, type Suggestion, type TraceEvent, type User } from "@/lib/api";
 import { CriticalEnvPanel } from "@/components/CriticalEnvPanel";
 import { MambaCoreOrb } from "@/components/MambaCoreOrb";
 import { SuggestionsPanel } from "@/components/SuggestionsPanel";
@@ -20,6 +20,7 @@ export default function MissionControl() {
   const [user, setUser] = useState<User | null>(null);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [incidents, setIncidents] = useState<Incident[]>([]);
   const [sugs, setSugs] = useState<Suggestion[]>([]);
   const [lastRun, setLastRun] = useState<{ finished_at: string | null; status: string } | null>(null);
   const [brain, setBrain] = useState<BrainStatus | null>(null);
@@ -32,10 +33,12 @@ export default function MissionControl() {
   const dock = useRef<ChatDockHandle>(null);
 
   const refresh = useCallback(async () => {
-    const [a, s, b] = await Promise.allSettled([api.alerts(), api.suggestions(), api.brain()]);
+    const [a, s, b, i] = await Promise.allSettled([api.alerts(), api.suggestions(), api.brain(), api.incidents()]);
     if (a.status === "fulfilled") { setAlerts(a.value.alerts); setCounts(a.value.counts); }
     if (s.status === "fulfilled") { setSugs(s.value.suggestions); setLastRun(s.value.last_run); }
     if (b.status === "fulfilled") setBrain(b.value);
+    // older backends have no /api/incidents: the panel then shows a plain list
+    setIncidents(i.status === "fulfilled" && Array.isArray(i.value) ? i.value : []);
   }, []);
 
   useEffect(() => {
@@ -90,7 +93,7 @@ export default function MissionControl() {
       </header>
 
       <section className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(280px,1fr)_minmax(360px,1.2fr)_minmax(280px,1fr)] max-lg:[&>*]:h-[70vh]">
-        <CriticalEnvPanel alerts={alerts} counts={counts} />
+        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} />
         <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent}
                       critical={alerts.filter((a) => a.severity === "critical").length} />
         <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} />
