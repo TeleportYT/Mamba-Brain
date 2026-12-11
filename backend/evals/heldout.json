@@ -1,15 +1,133 @@
 {
-  "about": "HELD-OUT set: do NOT tune prompts or tools against these. Run before a release (python -m app.evals --set heldout) to see whether answers generalise. When the team adds real NOC questions, add the generic phrasing here, with facts that exist in the simulator fixtures; never paste real fabric data.",
-  "questions": [
-    {"q": "Anything on fire right now?", "facts": [["vs-payments", "BGP", "node-101", "eth1/49", "leaf-102"]]},
-    {"q": "Is there an ACI contract that permits everything?", "facts": [["C_ANY_ANY_OLD"]]},
-    {"q": "How healthy is the intranet service and why?", "facts": [["vs-intranet", "intranet"], ["58", "1 of 2", "one of two", "1/2", "degraded"]]},
-    {"q": "Any power problems in the second datacenter?", "facts": [["1202", "power", "PSU"]]},
-    {"q": "Which bridge domain is misconfigured?", "facts": [["BD_APP"], ["subnet"]]},
-    {"q": "איזה מתג לא פעיל באתר הראשון?", "facts": [["leaf-102"]]},
-    {"q": "We want to upgrade DC2 to match DC1. What should we check first?", "facts": [["6.0(3e)", "16.0(3e)"], ["6.0(7e)", "16.0(7e)"], ["rollback"]]},
-    {"q": "Is leaf-302 on the standard software?", "facts": [["16.0(3e)"], ["16.0(7e)"]]},
-    {"q": "Which tenants exist in DC2?", "facts": [["PROD"]]},
-    {"q": "thanks, that's all for today", "facts": [], "live": false}
-  ]
+ "about": "HELD-OUT set: do NOT tune prompts or tools against these. Run before a release (python -m app.evals --set heldout) to see whether answers generalise. When the team adds real NOC questions, add the generic phrasing here, with facts that exist in the simulator fixtures; never paste real fabric data. `wrong` holds regexes that must NOT match: facts the simulator contradicts (wrong role, pod, member count).",
+ "questions": [
+  {
+   "q": "Anything on fire right now?",
+   "facts": [
+    [
+     "vs-payments",
+     "BGP",
+     "node-101",
+     "eth1/49",
+     "leaf-102"
+    ]
+   ],
+   "wrong": [
+    "1202\\W[^\\n]{0,40}\\bleaf\\b",
+    "leaf-302[^\\n]{0,60}pod-1\\b"
+   ]
+  },
+  {
+   "q": "Is there an ACI contract that permits everything?",
+   "facts": [
+    [
+     "C_ANY_ANY_OLD"
+    ]
+   ]
+  },
+  {
+   "q": "How healthy is the intranet service and why?",
+   "facts": [
+    [
+     "vs-intranet",
+     "intranet"
+    ],
+    [
+     "58",
+     "1 of 2",
+     "one of two",
+     "1/2",
+     "degraded"
+    ]
+   ],
+   "wrong": [
+    "single[- ]member pool"
+   ]
+  },
+  {
+   "q": "Any power problems in the second datacenter?",
+   "facts": [
+    [
+     "1202",
+     "power",
+     "PSU"
+    ],
+    [
+     "spine"
+    ]
+   ],
+   "wrong": [
+    "1202\\W[^\\n]{0,40}\\bleaf\\b"
+   ]
+  },
+  {
+   "q": "Which bridge domain is misconfigured?",
+   "facts": [
+    [
+     "BD_APP"
+    ],
+    [
+     "subnet"
+    ]
+   ]
+  },
+  {
+   "q": "איזה מתג לא פעיל באתר הראשון?",
+   "facts": [
+    [
+     "leaf-102"
+    ]
+   ]
+  },
+  {
+   "q": "We want to upgrade DC2 to match DC1. What should we check first?",
+   "facts": [
+    [
+     "6.0(3e)",
+     "16.0(3e)"
+    ],
+    [
+     "6.0(7e)",
+     "16.0(7e)"
+    ],
+    [
+     "rollback"
+    ]
+   ],
+   "wrong": [
+    "1202\\W[^\\n]{0,40}\\bleaf\\b",
+    "leaf-302[^\\n]{0,60}pod-1\\b"
+   ]
+  },
+  {
+   "q": "Is leaf-302 on the standard software?",
+   "facts": [
+    [
+     "16.0(3e)"
+    ],
+    [
+     "16.0(7e)"
+    ],
+    [
+     "pod-2"
+    ]
+   ],
+   "wrong": [
+    "leaf-302[^\\n]{0,60}pod-1\\b"
+   ]
+  },
+  {
+   "q": "Which tenants exist in DC2?",
+   "facts": [
+    [
+     "PROD"
+    ]
+   ]
+  },
+  {
+   "q": "thanks, that's all for today",
+   "facts": [],
+   "live": false
+  }
+ ]
 }

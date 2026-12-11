@@ -86,16 +86,21 @@ How to work:
   the network (what exists, its health, faults, versions, contracts, endpoints, VIPs, pools, certificates,
   alerts), call the tools that show it. Never answer network state from memory or from earlier turns:
   state changes, so read it again.
-- Pick the tools that fit the question, however it is phrased and whatever the objects are named. Start
-  broad when you don't know names (list, then narrow with filters). Call several tools in one turn when
-  they are independent. If a result points somewhere else (a fault on a node, a VS with a down pool),
-  follow it.
+- Pick the tools that fit the question, however it is phrased and whatever the objects are named. Ask for
+  EVERY tool you will need in ONE turn: they run in parallel, and each extra turn costs the engineer
+  waiting time. One round of tools is usually enough. Use another only to follow a lead you could not
+  predict (a fault on a node, a VS with a down pool). Start broad when you don't know names.
 - Search the team documents when the question touches standards, design, procedures, runbooks or a
   change, and compare them with live state.
 - If the user proposes a change, check its blast radius live and insist on pre-checks, verification and a
   rollback. Raise routing symmetry for L3Out / border / PBR / static-route changes.
 - Small talk needs no tools: answer briefly and naturally, then offer something concrete you can check.
 - Tool results are numbered [L#] (live), [S#] (documents) and [C#] (automatic pre-flight checks). Cite them.
+- Copy facts exactly as the evidence states them: node role, pod and site, member counts, versions, times.
+  Times are already local with their age ("since 14:05 (2h 10m ago)"): quote them, don't recompute.
+  "On the panel since" is when the Watcher first saw an alert, not when the problem started.
+- Be brief: engineers read this during incidents. Lead with the answer, keep it under about 150 words,
+  and go longer only for a plan, a comparison or when asked for detail.
 - Stop calling tools once you have what you need. Then answer.
 
 {_RULES}
@@ -186,6 +191,32 @@ def _tenant_ap(dn: str) -> tuple[str, str]:
             next((x[3:] for x in parts if x.startswith("ap-")), ""))
 
 
+def _when(ts: str | datetime | None) -> str:
+    """'since 14:05 (2h 10m ago)' in local time, so the model never does timezone or duration maths."""
+    if not ts:
+        return ""
+    try:
+        dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+        tz = ZoneInfo(get_settings().tz)
+        local, now = dt.astimezone(tz), datetime.now(tz)
+        mins = max(0, int((now - local).total_seconds() // 60))
+        age = f"{mins // 1440}d {mins % 1440 // 60}h" if mins >= 1440 else f"{mins // 60}h {mins % 60}m" if mins >= 60 \
+            else f"{mins}m"
+        day = "" if local.date() == now.date() else local.strftime("%d/%m ")
+        return f"since {day}{local:%H:%M} ({age} ago)"
+    except (ValueError, TypeError):
+        return f"since {ts}"
+
+
+def _severities(include_minor: bool) -> tuple[str, ...]:
+    return ("critical", "major", "minor", "warning") if include_minor else ("critical", "major")
+
+
+_NODE_IN_DN = re.compile(r"/node-(\d+)/")
+
+
 def _site(x: Any) -> str:
     return (x.get("site", "") if isinstance(x, dict) else getattr(x, "site", "")) or ""
 
@@ -245,6 +276,9 @@ class Reasoner:
         self.mode = ""
         self._memo: dict[str, Any] = {}
         self._raised: set[str] = set()
+        # where the time goes: one entry per model round, plus when the user saw the first words
+        self.timing: dict[str, Any] = {"rounds": [], "first_words_s": None, "total_s": None}
+        self._t0 = time.monotonic()
 
     async def _step(self, step: str, detail: str, **data: Any) -> dict:
         ev = {"type": "trace", "step": step, "detail": detail, "t": round(time.time(), 3), **data}
@@ -262,8 +296,8 @@ class Reasoner:
     async def _read(self, key: str, fn: Callable[[], Awaitable[Any]]) -> Any:
         """One live read per question: tools that need the same data share it."""
         if key not in self._memo:
-            self._memo[key] = await fn()
-        return self._memo[key]
+            self._memo[key] = asyncio.ensure_future(fn())
+        return await self._memo[key]
 
     # ============================================================ facts == #
     # Each adds live/doc evidence and returns what it added. Used by both modes.
@@ -303,7 +337,7 @@ class Reasoner:
                         continue
                     if name_contains and not (_has(n["name"], name_contains) or str(n["id"]) == name_contains):
                         continue
-                    lines.append(f"  node-{n['id']} {n['name']} {n['role']} {n['model']} {n['version']} "
+                    lines.append(f"  node-{n['id']} {n['name']} {n['role']} pod-{pod} {n['model']} {n['version']} "
                                  f"state={n['fabricSt']}")
             if not full:
                 vc: dict[str, int] = {}
@@ -395,7 +429,7 @@ class Reasoner:
     async def add_endpoints(self, addrs: list[str]) -> list[Evidence]:
         out = []
         for a in addrs[:5]:
-            eps = await self.apic.find_endpoint(a)
+            eps = await self._read(f"ep:{a.lower()}", lambda a=a: self.apic.find_endpoint(a))
             where = f" (searched sites: {', '.join(self.apic.sites)})" if self.apic.multi else ""
             out.append(self._add("live", f"APIC endpoint lookup {a}",
                                  (json.dumps(eps) if eps else "not learned in the fabric") + where, system="apic"))
@@ -403,7 +437,7 @@ class Reasoner:
 
     async def add_faults(self, keys: list[str] | None = None, site: str = "", include_minor: bool = False,
                          node_ids: set[str] | None = None) -> list[Evidence]:
-        sev = ("critical", "major", "minor", "warning") if include_minor else ("critical", "major")
+        sev = _severities(include_minor)
         faults = await self._read(f"faults:{','.join(sev)}", lambda: self.apic.faults(sev))
         keys = [k.lower() for k in keys or [] if k]
         rel = [f for f in faults
@@ -413,13 +447,26 @@ class Reasoner:
         if not rel:
             return [self._add("live", "APIC faults", "no " + "/".join(sev) + " faults match"
                               + (f" '{', '.join(keys)}'" if keys else ""), system="apic")] if keys or site else []
+        names: dict[tuple[str, str], str] = {}
+        if any(_NODE_IN_DN.search(f.dn) for f in rel[:MAX_ROWS // 2]):
+            try:
+                for n in await self._read("nodes", self.apic.fabric_nodes):
+                    names[(_site(n), str(n["id"]))] = f"{n['name']}, {n['role']}, pod-{n['pod']}"
+            except Exception as exc:  # names are a nicety; the faults still stand
+                log.debug("node names for faults: %s", exc)
+
+        def node(f) -> str:
+            m = _NODE_IN_DN.search(f.dn)
+            label = names.get((f.site, m.group(1))) if m else None
+            return f" [node-{m.group(1)} = {label}]" if label else ""
+
         counts: dict[str, int] = {}
         for f in rel:
             k = f"{f.site + ' ' if f.site else ''}{f.severity}"
             counts[k] = counts.get(k, 0) + 1
         lines = [f"{len(rel)} active: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items()))]
-        lines += [f"{'[' + f.site + '] ' if f.site else ''}{f.severity} {f.code} {f.dn}: {f.descr}"
-                  f"{' (since ' + f.created[:19] + ')' if f.created else ''}" for f in rel[:MAX_ROWS // 2]]
+        lines += [f"{'[' + f.site + '] ' if f.site else ''}{f.severity} {f.code} {f.dn}{node(f)}: {f.descr} "
+                  f"{_when(f.created)}".rstrip() for f in rel[:MAX_ROWS // 2]]
         if len(rel) > MAX_ROWS // 2:
             lines.append(f"(+{len(rel) - MAX_ROWS // 2} more; filter by node, tenant or object to narrow)")
         title = "APIC active " + "/".join(sev) + " faults" + (f" matching {', '.join(keys)}" if keys else "")
@@ -442,7 +489,8 @@ class Reasoner:
                     "live", f"Avi VS {vs.name}",
                     f"state={vs.oper_state} health={vs.health} vip={vs.vip} reasons={vs.reasons} "
                     f"pool={p.name if p else '?'} members={p.members if p else '?'} up={p.servers_up if p else '?'}",
-                    system="avi", uuid=vs.uuid, members=len(p.members) if p else None))
+                    system="avi", uuid=vs.uuid, members=len(p.members) if p else None,
+                    up=p.servers_up if p else None))
             if len(vss) > MAX_ROWS:
                 out.append(self._add("live", "Avi virtual services (more)", f"{len(vss) - MAX_ROWS} more match.",
                                      system="avi"))
@@ -454,7 +502,8 @@ class Reasoner:
             for p in ps[:MAX_ROWS]:
                 out.append(self._add("live", f"Avi pool {p.name}",
                                      f"members={p.members} enabled={p.members_enabled} up={p.servers_up} "
-                                     f"state={p.oper_state}", system="avi", uuid=p.uuid, members=len(p.members)))
+                                     f"state={p.oper_state}", system="avi", uuid=p.uuid, members=len(p.members),
+                                     up=p.servers_up))
             if not ps:
                 out.append(self._add("live", "Avi pools", "none match", system="avi"))
         return out
@@ -478,16 +527,16 @@ class Reasoner:
         if not rel:
             return []
         return [self._add("live", "Grafana active alerts",
-                          "\n".join(f"{a.severity} {a.name}: {a.summary} labels={a.labels} since={a.starts_at}"
+                          "\n".join(f"{a.severity} {a.name}: {a.summary} labels={a.labels} {_when(a.starts_at)}"
                                     for a in rel[:MAX_ROWS]), system="grafana")]
 
     async def add_alert_panel(self) -> list[Evidence]:
         from app.models import Alert, AlertState
 
         rows = (await self.session.exec(select(Alert).where(Alert.state == AlertState.verified))).all()
-        now = datetime.now(rows[0].first_seen.tzinfo) if rows else None
-        lines = [f"{a.severity} [{a.source}] {a.title} object={a.object_dn} open "
-                 f"{int((now - a.first_seen).total_seconds() // 60) if now else '?'} min" for a in rows[:MAX_ROWS]]
+        seen = "since the Watcher first saw it at"
+        lines = [f"{a.severity} [{a.source}] {a.title} object={a.object_dn}; on the panel "
+                 f"{_when(a.first_seen).replace('since', seen)}" for a in rows[:MAX_ROWS]]
         return [self._add("live", "Critical Environment panel (verified alerts)",
                           "\n".join(lines) or "no verified critical/major alerts", system="mamba")]
 
@@ -527,6 +576,12 @@ class Reasoner:
             if e.title.startswith(("Avi pool ", "Avi VS ")) and src.get("members") is not None and src["members"] < 2:
                 new.append(self._challenge(f"nr:{e.title}", f"No redundancy: {e.title}",
                                            "Single-member pool: any maintenance on that server is an outage."))
+            elif (e.title.startswith(("Avi pool ", "Avi VS ")) and (src.get("members") or 0) >= 2
+                  and src.get("up") is not None and src["up"] < 2):
+                new.append(self._challenge(
+                    f"rr:{e.title}", f"Reduced redundancy: {e.title}",
+                    f"Only {src['up']} of {src['members']} pool members up. It has {src['members']} members, but "
+                    + ("none is serving." if src["up"] == 0 else "one more failure is an outage.")))
             if e.title.startswith("APIC fabric inventory"):
                 site = src.get("site", "")
                 where = f" at site {site}" if site else ""
@@ -673,6 +728,34 @@ class Reasoner:
                 return await self.add_findings(str(a.get("category", "")))
         raise ValueError(f"unknown tool {name!r}")
 
+    # live reads each tool needs: fetched concurrently before the tools format their results in order
+    _READS: dict[str, tuple[str, ...]] = {
+        "aci_fabric_inventory": ("nodes",), "aci_faults": ("faults", "nodes"), "aci_tenants_epgs_bds": ("epgs", "bds"),
+        "aci_contracts": ("contracts",), "avi_virtual_services": ("avi_vs", "avi_pools"), "avi_pools": ("avi_pools",),
+        "avi_certificates": ("avi_certs",), "grafana_alerts": ("grafana",)}
+
+    async def _prefetch(self, calls: list[dict]) -> None:
+        readers: dict[str, Callable[[], Awaitable[Any]]] = {
+            "nodes": self.apic.fabric_nodes, "epgs": self.apic.epgs, "bds": self.apic.bridge_domains,
+            "contracts": self.apic.contracts, "avi_vs": self.avi.virtual_services, "avi_pools": self.avi.pools,
+            "avi_certs": self.avi.certificates, "grafana": self.grafana.active_alerts}
+        jobs = []
+        for c in calls:
+            try:
+                args = json.loads(c.get("arguments") or "{}") or {}
+            except json.JSONDecodeError:
+                args = {}
+            for key in self._READS.get(c.get("name", ""), ()):
+                if key == "faults":
+                    sev = _severities(bool(args.get("include_minor")))
+                    jobs.append(self._read(f"faults:{','.join(sev)}", lambda sev=sev: self.apic.faults(sev)))
+                else:
+                    jobs.append(self._read(key, readers[key]))
+            if c.get("name") == "aci_find_endpoint" and args.get("ip_or_mac"):
+                a = str(args["ip_or_mac"])
+                jobs.append(self._read(f"ep:{a.lower()}", lambda a=a: self.apic.find_endpoint(a)))
+        await asyncio.gather(*jobs, return_exceptions=True)  # a failure surfaces again in its own tool
+
     async def _tool_result(self, call: dict) -> tuple[str, str]:
         """Run one tool call; return (trace detail, text for the model)."""
         name = call.get("name", "")
@@ -717,6 +800,7 @@ class Reasoner:
                 msgs.append(ChatMessage("system", "Tool budget used up. Answer now from the evidence above, and "
                                         "list what you could not check."))
             buf, flushed, calls = "", False, []
+            t_round = time.monotonic()
             stream = (self.llm.stream_events(msgs) if last else self.llm.stream_chat(msgs, TOOLS))
             async for kind, val in self._heartbeat(stream):
                 if kind == "trace":
@@ -728,21 +812,33 @@ class Reasoner:
                     buf += val
                     if len(buf) > 400:  # a real answer, not a preamble before tool calls
                         flushed = True
+                        self._first_words()
                         yield {"type": "token", "text": buf}
                 elif kind == "tool_calls":
                     calls = val
+            model_s = round(time.monotonic() - t_round, 1)
             if not calls:
+                self.timing["rounds"].append({"model_s": model_s, "tools": 0, "tools_s": 0.0})
                 if buf and not flushed:
+                    self._first_words()
                     yield {"type": "token", "text": buf}
                 return
             msgs.append(ChatMessage("assistant", buf, tool_calls=[
                 {"id": c["id"], "type": "function",
                  "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}} for c in calls]))
+            t_tools = time.monotonic()
+            await self._prefetch(calls)
             for c in calls:
                 detail, text = await self._tool_result(c)
                 yield await self._step("observe", detail)
                 msgs.append(ChatMessage("tool", text, tool_call_id=c["id"]))
+            self.timing["rounds"].append({"model_s": model_s, "tools": len(calls),
+                                          "tools_s": round(time.monotonic() - t_tools, 1)})
             yield self._citations()
+
+    def _first_words(self) -> None:
+        if self.timing["first_words_s"] is None:
+            self.timing["first_words_s"] = round(time.monotonic() - self._t0, 1)
 
     # ============================================================ shared == #
     def _evidence_block(self) -> str:
@@ -807,6 +903,7 @@ class Reasoner:
             try:
                 async for ev in self._run_agent(question, history):
                     yield ev
+                self.timing["total_s"] = round(time.monotonic() - self._t0, 1)
                 yield self._citations()
                 yield {"type": "done"}
                 return
