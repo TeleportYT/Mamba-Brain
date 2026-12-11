@@ -151,6 +151,25 @@ INVENTORY_MAX_EPGS = 300  # per site; beyond that list counts per tenant to keep
 INVENTORY_MAX_NODES = 120  # per site; beyond that summarise per pod and list only the odd ones
 MAX_ROWS = 40  # rows per tool result before summarising
 TOOL_RESULT_CHARS = 6000
+HISTORY_TURNS = 6
+CONTEXT_RESERVE = 2_000  # for the "not shown" notes of the round that reaches the context budget
+HISTORY_TURN_CHARS = 1500
+
+
+def trim_history(history: list[dict] | None, budget: int, turns: int = HISTORY_TURNS) -> list[dict]:
+    """The newest turns that fit `budget` characters, each cut to HISTORY_TURN_CHARS: a long conversation
+    costs the same as a short one."""
+    out: list[dict] = []
+    used = 0
+    for h in reversed((history or [])[-turns:]):
+        text = h.get("content") or ""
+        if len(text) > HISTORY_TURN_CHARS:
+            text = text[:HISTORY_TURN_CHARS] + " …(earlier answer shortened)"
+        if used + len(text) > budget:
+            break
+        used += len(text)
+        out.append({"role": h["role"], "content": text})
+    return out[::-1]
 
 
 @dataclass
@@ -298,6 +317,7 @@ class Reasoner:
         self._raised: set[str] = set()
         # where the time goes: one entry per model round, plus when the user saw the first words
         self.timing: dict[str, Any] = {"rounds": [], "first_words_s": None, "total_s": None}
+        self.context_used = 0  # characters of tool results sent to the model in this answer
         self._t0 = time.monotonic()
         self._first_data: float | None = None
 
@@ -863,12 +883,13 @@ class Reasoner:
             now=datetime.now(tz).strftime("%A %d %B %Y, %H:%M"), tz=s.tz,
             sites=", ".join(self.apic.sites) or "one fabric", situation=await self._situation(),
             language=lang))]
-        msgs += [ChatMessage(h["role"], h["content"]) for h in (history or [])[-6:]]
+        msgs += [ChatMessage(h["role"], h["content"]) for h in trim_history(history, s.llm_history_chars)]
         msgs.append(ChatMessage("user", question))
         yield await self._step("plan", "Deciding what to check")
         rounds = max(1, s.llm_tool_rounds)
+        self.context_used = 0
         for rnd in range(rounds + 1):
-            last = rnd == rounds
+            last = rnd == rounds or self.context_used >= s.llm_context_chars - CONTEXT_RESERVE - 400
             if last:
                 msgs.append(ChatMessage("system", "Tool budget used up. Answer now from the evidence above, and "
                                         "list what you could not check."))
@@ -905,11 +926,24 @@ class Reasoner:
             await self._prefetch(calls)
             for c in calls:
                 detail, text = await self._tool_result(c)
+                text = self._fit(text, s.llm_context_chars)
                 yield await self._step("observe", detail, tool=c["name"])
                 msgs.append(ChatMessage("tool", text, tool_call_id=c["id"]))
             self.timing["rounds"].append({"model_s": model_s, "wait_s": wait_s, "tools": len(calls),
                                           "tools_s": round(time.monotonic() - t_tools, 1)})
             yield self._citations()
+
+    def _fit(self, text: str, budget: int) -> str:
+        """Charge a tool result to this answer's context budget, cutting it when the budget runs out."""
+        # keep 2,000 chars back for the short "not shown" notes of the round that hits the limit (the next
+        # round withholds tools), so the hard cap holds even when a model asks for every tool at once
+        left = budget - CONTEXT_RESERVE - self.context_used
+        if left < 400:
+            text = "Not shown: this answer's context budget is used up. Answer from the results above."
+        elif len(text) > left:
+            text = text[:left - 80] + "\n…(cut: context budget for this answer reached; narrow the question)"
+        self.context_used += len(text)
+        return text
 
     def _first_words(self) -> None:
         if self.timing["first_words_s"] is None:
@@ -919,9 +953,15 @@ class Reasoner:
     def _evidence_block(self) -> str:
         if not self.evidence:
             return "EVIDENCE: (none found)"
-        return "EVIDENCE:\n" + "\n\n".join(
-            f"[{e.ref}] {e.title}\n{e.body if len(e.body) <= 4000 else e.body[:4000] + ' …(truncated)'}"
-            for e in self.evidence)
+        budget, parts, used = get_settings().llm_context_chars, [], 0
+        for e in self.evidence:
+            part = f"[{e.ref}] {e.title}\n{e.body if len(e.body) <= 4000 else e.body[:4000] + ' …(truncated)'}"
+            if used + len(part) > budget:
+                parts.append(f"(+{len(self.evidence) - len(parts)} more evidence item(s) not shown: context budget)")
+                break
+            parts.append(part)
+            used += len(part)
+        return "EVIDENCE:\n" + "\n\n".join(parts)
 
     async def _heartbeat(self, stream: AsyncIterator[tuple[str, Any]]) -> AsyncIterator[tuple[str, Any]]:
         """Relay a model stream. While the model is queued or thinking, add a progress trace every few
@@ -1011,7 +1051,8 @@ class Reasoner:
             yield await self._step("plan", "Small talk: no checks needed")
             yield {"type": "citations", "citations": []}
             msgs = [ChatMessage("system", SMALL_TALK_PROMPT.format(language=_language(question)))]
-            msgs += [ChatMessage(h["role"], h["content"]) for h in (history or [])[-4:]]
+            msgs += [ChatMessage(h["role"], h["content"])
+                     for h in trim_history(history, get_settings().llm_history_chars, turns=4)]
             msgs.append(ChatMessage("user", question))
             try:
                 async for ev in self._answer(msgs, max_tokens=300):
@@ -1039,7 +1080,7 @@ class Reasoner:
         yield self._citations()
         msgs = [ChatMessage("system", SYSTEM_PROMPT.format(language=plan.language)),
                 ChatMessage("system", self._evidence_block())]
-        for h in (history or [])[-6:]:
+        for h in trim_history(history, get_settings().llm_history_chars):
             msgs.append(ChatMessage(h["role"], h["content"]))
         if plan.premises:
             msgs.append(ChatMessage("system", "Premises to verify: " + "; ".join(plan.premises)))

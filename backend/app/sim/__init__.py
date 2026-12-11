@@ -183,10 +183,11 @@ def generate_creds(data_dir: Path) -> dict[str, Any]:
 
 def apps_from_creds(creds: dict[str, Any]) -> tuple[Starlette, Starlette, Starlette]:
     dn = f"uni/userext/user-{creds['apic']['username']}/usercert-{creds['apic']['cert_name']}"
-    # SIM_APIC_SCALE=large: DC1 becomes a production-sized fabric (10k EPGs, 5k faults, 400 leaves)
+    # SIM_APIC_SCALE=large: every site becomes a production-sized fabric (10k EPGs, 3k BDs, 5k faults,
+    # 20k endpoints, 400 leaves), filtered and paged on the server side like a real APIC
     big = os.environ.get("SIM_APIC_SCALE", "").lower() == "large"
     return (make_apic({dn: creds["apic"]["public_key_pem"].encode()}, "apic",
-                      fixtures.apic_large_handler if big else fixtures.apic_handler),
+                      fixtures.apic_large_handler_for("DC1") if big else fixtures.apic_handler),
             make_avi(creds["avi"]["username"], creds["avi"]["password"]),
             make_grafana(creds["grafana"]["token"]))
 
@@ -194,4 +195,6 @@ def apps_from_creds(creds: dict[str, Any]) -> tuple[Starlette, Starlette, Starle
 def second_apic_from_creds(creds: dict[str, Any]) -> Starlette:
     """A second ACI site (its own APIC cluster, DC2 data). Same read-only cert, like a shared service account."""
     dn = f"uni/userext/user-{creds['apic']['username']}/usercert-{creds['apic']['cert_name']}"
-    return make_apic({dn: creds["apic"]["public_key_pem"].encode()}, "apic-dc2", fixtures.apic_dc2_handler)
+    big = os.environ.get("SIM_APIC_SCALE", "").lower() == "large"
+    return make_apic({dn: creds["apic"]["public_key_pem"].encode()}, "apic-dc2",
+                     fixtures.apic_large_handler_for("DC2") if big else fixtures.apic_dc2_handler)

@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -32,6 +34,17 @@ from app.connectors import fixtures
 from app.connectors.readonly import ReadOnlyClient
 
 log = logging.getLogger("mamba.apic")
+
+# Shared by every ApicClient in this process, keyed by APIC URL: one gate and one short-lived result cache
+# per APIC cluster, however many chats, jobs and MCP clients ask at once.
+_GATES: dict[str, asyncio.Semaphore] = {}
+_CACHE: dict[tuple[str, str], tuple[float, asyncio.Future]] = {}
+STATS = {"requests": 0, "cache_hits": 0}
+
+
+def reset_cache() -> None:
+    _CACHE.clear()
+    _GATES.clear()
 
 
 def _ts(value: str) -> float:
@@ -151,7 +164,48 @@ class ApicClient:
         """The first configured site (single-site callers)."""
         return cls.for_site(*configured_sites()[0])
 
+    def _key(self) -> str:
+        http = getattr(self._c, "_http", None)
+        return f"{self.site}|{getattr(http, 'base_url', '') or id(self)}"
+
+    async def _get(self, path: str, params: dict[str, Any]) -> Any:
+        """Every APIC request goes through the cluster's gate (MAMBA_APIC_MAX_CONCURRENT in flight)."""
+        loop_gate = _GATES.get(self._key())
+        if loop_gate is None or getattr(loop_gate, "_loop", None) not in (None, asyncio.get_running_loop()):
+            loop_gate = _GATES[self._key()] = asyncio.Semaphore(max(1, get_settings().apic_max_concurrent))
+        async with loop_gate:
+            STATS["requests"] += 1
+            return await self._c.get_json(path, params)
+
+    async def _cached(self, what: str, fn) -> Any:
+        """Identical reads within MAMBA_APIC_CACHE_S (and ones already in flight) share one result instead
+        of hitting the APIC again; chats, watcher jobs and MCP clients all go through here."""
+        ttl = get_settings().apic_cache_s
+        if ttl <= 0:
+            return await fn()
+        key = (self._key(), what)
+        now = time.monotonic()
+        hit = _CACHE.get(key)
+        if hit and now - hit[0] < ttl and not (hit[1].done() and hit[1].exception()):
+            try:
+                same_loop = hit[1].get_loop() is asyncio.get_running_loop()
+            except RuntimeError:
+                same_loop = False
+            if same_loop:
+                STATS["cache_hits"] += 1
+                return await asyncio.shield(hit[1])
+        fut = asyncio.ensure_future(fn())
+        _CACHE[key] = (now, fut)
+        if len(_CACHE) > 2000:  # drop expired entries now and then
+            for k in [k for k, (t, _) in _CACHE.items() if now - t >= ttl]:
+                _CACHE.pop(k, None)
+        return await asyncio.shield(fut)
+
     async def _class(self, cls: str, **params: Any) -> list[dict]:
+        return await self._cached(cls + json.dumps(params, sort_keys=True),
+                                  lambda: self._class_paged(cls, **params))
+
+    async def _class_paged(self, cls: str, **params: Any) -> list[dict]:
         """A class query, paged like the APIC GUI does (page/page-size, stable order by DN), so a large
         fabric never turns into one huge response that times out. Stops at apic_max_objects."""
         s = get_settings()
@@ -160,7 +214,7 @@ class ApicClient:
         page = 0
         while True:
             q = {**params, "page": page, "page-size": size, "order-by": f"{cls}.dn"}
-            data = await self._c.get_json(f"/api/node/class/{cls}.json", q)
+            data = await self._get(f"/api/node/class/{cls}.json", q)
             items = data.get("imdata", [])
             out.extend(items)
             total = int(data.get("totalCount", len(out)) or 0)
@@ -229,9 +283,10 @@ class ApicClient:
     async def audit_log(self, since: str, limit: int = 300) -> list[dict]:
         """Configuration changes (aaaModLR) since an APIC timestamp, newest first: who, when, what
         object, created/modified/deleted and the attribute changes. One page: `limit` newest."""
-        data = await self._c.get_json("/api/node/class/aaaModLR.json", {
-            "query-target-filter": f'gt(aaaModLR.created,"{since}")', "order-by": "aaaModLR.created|desc",
-            "page": 0, "page-size": limit})
+        q = {"query-target-filter": f'gt(aaaModLR.created,"{since}")', "order-by": "aaaModLR.created|desc",
+             "page": 0, "page-size": limit}
+        data = await self._cached("aaaModLR" + json.dumps(q, sort_keys=True),
+                                  lambda: self._get("/api/node/class/aaaModLR.json", q))
         keep = ("created", "user", "ind", "affected", "descr", "changeSet", "trig", "id")
         rows = [{k: a.get(k, "") for k in keep} for a in _attrs(data.get("imdata", []), "aaaModLR")]
         floor = _ts(since)

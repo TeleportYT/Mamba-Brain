@@ -9,6 +9,7 @@ os.environ.update({
     "MAMBA_EMBEDDER": "hash",
     "MAMBA_LLM_PROVIDER": "stub",
     "BAO_APPROLE_DIR": "/nonexistent",
+    "MAMBA_APIC_CACHE_S": "0",  # tests poll fixtures back to back; the cache has its own tests
 })
 
 import pytest  # noqa: E402
