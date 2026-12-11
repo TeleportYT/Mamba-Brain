@@ -54,6 +54,12 @@ export interface BrainMap {
   memory_approved: number; demo_mode: boolean;
 }
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
+export interface PassageChunk { id: number; ordinal: number; text: string; meta: Record<string, unknown> }
+export interface Passage {
+  document: { id: number; title: string; path: string; doc_type: string; language: string; mtime: string | null;
+              indexed_at: string; chunk_count: number } | null;
+  chunk: PassageChunk; before: PassageChunk[]; after: PassageChunk[];
+}
 export interface TraceEvent { type: "trace"; step: string; detail: string; t: number }
 export interface LiveEvent { kind: string; at: string; data: Record<string, unknown> }
 
@@ -112,6 +118,7 @@ export const api = {
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
       method: "POST", body: JSON.stringify({ rating, reason, correction, comment }),
     }),
+  passage: (chunkId: number, around = 1) => req<Passage>(`/api/kb/chunks/${chunkId}?around=${around}`),
   tasks: () => req<TaskRow[]>("/api/tasks"),
   createTask: (title: string, detail = "", assignee = "mamba") =>
     req(`/api/tasks`, { method: "POST", body: JSON.stringify({ title, detail, assignee }) }),
