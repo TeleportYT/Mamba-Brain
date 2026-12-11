@@ -126,7 +126,8 @@ LDAP=$(getv MAMBA_LDAP_URL)
 [[ "$LDAP" == ldaps://* ]] && probe ldap "$LDAP" 636 yes || probe ldap "$LDAP" 389 no
 probe smb "$(getv MAMBA_SMB_SERVER)" 445 no
 SMTP=$(getv MAMBA_SMTP_HOST)
-[[ -n "$SMTP" ]] && probe smtp "$SMTP" 25 no
+SMTP_PORT=$(getv MAMBA_SMTP_PORT)
+[[ -n "$SMTP" ]] && probe smtp "$SMTP" "${SMTP_PORT:-25}" no
 
 echo
 echo "$PASS pass, $WARN warn, $FAIL fail"
