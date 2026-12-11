@@ -316,6 +316,18 @@ Office files through Docling too) and `MAMBA_DOCLING_OCR` for scanned PDFs (slow
 parses a sample PDF and reports whether the table survived. Try one file with
 `docker compose exec backend python -m app.ingestion.docling_parser some.pdf`.
 
+## Usage metrics (local only)
+
+Every answer, from the chat, MCP `ask_the_watcher` or a read-only task, stores one row of numbers and
+no text: who asked and from where, how long it took, when the first words arrived, which tools ran, retries,
+context used, and whether it failed. `GET /api/metrics/usage?days=30` summarises them: questions per day,
+active people, median and p90 answer time, the share of answers under 30 s, the failure rate and top
+errors, feedback, and tool usage. Admins also see a per-person breakdown. For a report to management:
+
+```bash
+docker compose exec backend python -m app.metrics --days 30     # or --json
+```
+
 ## Feedback on answers
 
 Every answer in the chat has a thumbs up and a thumbs down. A thumbs down can say why (wrong fact, missing

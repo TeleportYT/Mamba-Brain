@@ -58,17 +58,24 @@ async def ask_the_watcher(question: str) -> dict:
     read-only APIC/Avi/Grafana state, pushes back on risks, and returns an answer with citations.
     Works in Hebrew and English."""
     await _log("ask_the_watcher", question=question[:500])
+    import time
+
+    from app import metrics
+
     async with session_scope() as s:
         r = Reasoner(s)
-        answer, cites = [], []
+        answer, cites, error, started = [], [], "", time.monotonic()
         try:
             async for ev in r.run(question):
                 if ev["type"] == "token":
                     answer.append(ev["text"])
                 elif ev["type"] == "citations":
                     cites = ev["citations"]
+                elif ev["type"] == "error":
+                    error = str(ev.get("message", "error"))
         finally:
             await close_clients(r)
+        await metrics.record(s, r, source="mcp", username=_who().removeprefix("mcp:"), started=started, error=error)
     return {"answer": "".join(answer).strip(),
             "citations": [{"ref": c["ref"], "kind": c["kind"], "title": c["title"],
                            "source": c["source"]} for c in cites]}

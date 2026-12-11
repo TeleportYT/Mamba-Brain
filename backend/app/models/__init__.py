@@ -192,6 +192,27 @@ class AnswerFeedback(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
+class AnswerMetric(SQLModel, table=True):
+    """One row per answer, for local usage metrics (nothing leaves the host): who asked from where, how long it
+    took, which tools ran and whether it failed. No question or answer text is kept here."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    source: str = "ui"  # ui | mcp | task
+    username: str = Field(default="", index=True)
+    turn_id: int | None = None
+    mode: str = ""  # agent | guided
+    total_s: float = 0.0
+    first_words_s: float | None = None
+    model_rounds: int = 0
+    tools: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    retries: int = 0
+    context_chars: int = 0
+    failed: bool = False
+    error: str = ""
+    language: str = ""
+
+
 class Task(SQLModel, table=True):
     """'Assign' from the chat dock or a suggestion. Tasks are for humans or for
     Mamba's own read-only investigations; never infrastructure changes."""
