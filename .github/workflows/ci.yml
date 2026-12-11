@@ -32,6 +32,31 @@ jobs:
       - run: ruff check app tests
       - run: pytest -q
 
+  # Real Active Directory login (LDAPS and StartTLS, nested groups) against a Samba AD DC.
+  ad-login:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - name: checkout (this repo uses SHA-256 objects, which actions/checkout cannot fetch)
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH=$(printf 'x-access-token:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "+${{ github.ref }}:refs/ci/head"
+          git checkout -q refs/ci/head
+          git log --oneline -1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/pyproject.toml }
+      - run: pip install -e ".[dev]"
+      - run: ../ci/samba-ad.sh
+      - name: AD login over LDAPS
+        run: pytest -q tests/test_ldap_ad.py
+        env: { MAMBA_TEST_AD_URL: "ldaps://dc1.corp.local:1636", MAMBA_TEST_AD_CA: /tmp/samba-ca.pem }
+      - name: AD login over ldap:// + StartTLS
+        run: pytest -q tests/test_ldap_ad.py
+        env: { MAMBA_TEST_AD_URL: "ldap://dc1.corp.local:1389", MAMBA_TEST_AD_CA: /tmp/samba-ca.pem }
+
   frontend:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: frontend } }

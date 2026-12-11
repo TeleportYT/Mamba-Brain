@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     ldap_url: str = "ldaps://dc01.corp.local:636"
     ldap_base_dn: str = "DC=corp,DC=local"
     ldap_user_domain: str = "CORP"
+    # Optional: bind as sam@<suffix> (UPN) instead of DOMAIN\\sam, e.g. "corp.local".
+    ldap_upn_suffix: str = ""
     ldap_admin_group: str = "Mamba-Admins"
     ldap_engineer_group: str = "Mamba-Engineers"
     jwt_ttl_minutes: int = 12 * 60
