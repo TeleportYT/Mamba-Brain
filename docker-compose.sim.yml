@@ -12,6 +12,7 @@ x-sim-env: &sim-env
 services:
   sim-seed:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    pull_policy: never
     command: ["python", "-m", "app.sim", "seed"]
     user: "0"   # must read the OpenBao bootstrap token (root-only file); chowns sim-data back
     environment:
@@ -23,6 +24,7 @@ services:
 
   sim:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    pull_policy: never
     command: ["python", "-m", "app.sim", "serve"]
     volumes:
       - sim-data:/sim-data

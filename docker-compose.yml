@@ -131,6 +131,7 @@ services:
   # Scheduler: 2-min critical pollers, 15-min SMB indexer, 02:00 nightly audit.
   worker:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    pull_policy: never   # same image the backend service builds/loads; never from a registry
     command: ["python", "-m", "app.worker"]
     environment: *backend-env
     volumes: *backend-volumes
