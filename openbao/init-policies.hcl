@@ -6,6 +6,7 @@
 # ALSO be read-only on the device side: APIC "read-all" role, Avi "Read-Only"
 # role, Grafana "Viewer" service account, SMB share-level Read).
 path "secret/data/mamba/apic"     { capabilities = ["read"] }
+path "secret/data/mamba/apic/*"   { capabilities = ["read"] }   # per-site APIC creds (MAMBA_APIC_SITES)
 path "secret/data/mamba/avi"      { capabilities = ["read"] }
 path "secret/data/mamba/grafana"  { capabilities = ["read"] }
 path "secret/data/mamba/smb"      { capabilities = ["read"] }

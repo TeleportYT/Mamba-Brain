@@ -77,6 +77,15 @@ async def check_openbao():
         return FAIL, "AppRole token could WRITE to OpenBao; policy is not read-only", present
     except hvac.exceptions.Forbidden:
         pass
+    from app.connectors.aci_apic import configured_sites
+
+    for site, _ in configured_sites():  # optional per-site APIC credentials
+        try:
+            present[f"apic/{site}"] = sorted(sec.read(f"apic/{site}"))
+        except Exception:
+            pass
+        if present.get(f"apic/{site}"):
+            present["apic"] = present.get("apic") or [f"per-site: {site}"]
     missing = [n for n in ("apic", "avi", "grafana", "smb") if not present.get(n)]
     if missing:
         return WARN, f"read OK, write denied; no credentials loaded yet for: {', '.join(missing)}", present
@@ -144,14 +153,16 @@ async def check_llm():
 
 
 # ------------------------------------------------------------ infrastructure #
-async def check_apic(apic=None, username: str | None = None):
-    from app.connectors.aci_apic import ApicClient
+async def check_apic(apic=None, username: str | None = None, site: str | None = None):
+    from app.connectors.aci_apic import ApicClient, apic_credentials, configured_sites
 
     s = get_settings()
     if s.demo_mode and apic is None:
         return SKIP, "demo mode (fixtures)", {}
-    apic = apic or ApicClient.from_settings()
-    username = username or get_secrets().read("apic")["username"]
+    sites = dict(configured_sites())
+    site = site or next(iter(sites))
+    apic = apic or ApicClient.for_site(site, sites[site])
+    username = username or apic_credentials(site)["username"]
     try:
         health = await apic.fabric_health()
         data = await apic._c.get_json(f"/api/node/mo/uni/userext/user-{username}.json",
@@ -284,10 +295,20 @@ async def check_egress():
     return PASS, "no internet egress (as expected)", {}
 
 
+def _apic_checks() -> list[tuple[str, Any]]:
+    """One row per ACI site (APIC cluster); a single unnamed row when only one is configured."""
+    from app.connectors.aci_apic import configured_sites
+
+    sites = configured_sites()
+    if get_settings().demo_mode or len(sites) == 1:
+        return [("apic", check_apic())]
+    return [(f"apic:{name}", check_apic(site=name)) for name, _ in sites]
+
+
 async def run(args) -> list[Result]:
     checks = [("tls-ca-bundle", check_tls_bundle()), ("openbao", check_openbao()), ("postgres", check_postgres()),
               ("redis", check_redis()), ("embedder", check_embedder()), ("llm", check_llm()),
-              ("apic", check_apic()), ("avi", check_avi()), ("grafana", check_grafana()), ("smb", check_smb()),
+              *_apic_checks(), ("avi", check_avi()), ("grafana", check_grafana()), ("smb", check_smb()),
               ("ldap", check_ldap(args.ldap_user))]
     if args.check_egress:
         checks.append(("egress", check_egress()))

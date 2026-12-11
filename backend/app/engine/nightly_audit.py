@@ -19,7 +19,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import get_settings
-from app.connectors.aci_apic import ApicClient
+from app.connectors.aci_apic import ApicClient, ApicFabric, site_key
 from app.connectors.avi_lb import AviClient
 from app.events import get_bus
 from app.models import AuditRun, DocChunk, Severity, Suggestion, SuggestionStatus
@@ -38,16 +38,26 @@ class Finding:
 
 
 # ------------------------------------------------------------- snapshot --- #
-async def take_snapshot(apic: ApicClient, avi: AviClient) -> dict[str, Any]:
+def _at(item: dict) -> str:
+    return f"[{item['site']}] " if item.get("site") else ""
+
+
+async def take_snapshot(apic: ApicClient | ApicFabric, avi: AviClient) -> dict[str, Any]:
+    apic = ApicFabric.wrap(apic)
     contracts = await apic.contracts()
     return {
         "taken_at": datetime.now(UTC).isoformat(),
-        "nodes": {n["dn"]: n for n in await apic.fabric_nodes()},
-        "bds": {b["dn"]: {k: b.get(k) for k in ("unicastRoute", "arpFlood", "unkMacUcastAct",
-                                                 "limitIpLearnToSubnets")} for b in await apic.bridge_domains()},
-        "epgs": {e["dn"]: {"name": e["name"], "pcEnfPref": e.get("pcEnfPref")} for e in await apic.epgs()},
-        "contracts": {c.dn: {"name": c.name, "tenant": c.tenant, "filters": c.filters,
-                             "providers": sorted(c.providers), "consumers": sorted(c.consumers)} for c in contracts},
+        "apic_sites": apic.sites,
+        "nodes": {site_key(n["site"], n["dn"]): n for n in await apic.fabric_nodes()},
+        "bds": {site_key(b["site"], b["dn"]): {"site": b["site"], **{k: b.get(k) for k in (
+            "unicastRoute", "arpFlood", "unkMacUcastAct", "limitIpLearnToSubnets")}}
+            for b in await apic.bridge_domains()},
+        "epgs": {site_key(e["site"], e["dn"]): {"name": e["name"], "pcEnfPref": e.get("pcEnfPref"), "site": e["site"]}
+                 for e in await apic.epgs()},
+        "contracts": {site_key(c.site, c.dn): {"name": c.name, "tenant": c.tenant, "filters": c.filters, "site": c.site,
+                                               "providers": sorted(c.providers), "consumers": sorted(c.consumers)}
+                      for c in contracts},
+        "apic_errors": dict(apic.errors),
         "pools": {p.uuid: {"name": p.name, "members": p.members, "members_enabled": p.members_enabled}
                   for p in await avi.pools()},
         "vs": {v.uuid: {"name": v.name, "vip": v.vip, "pool_ref": v.pool_ref} for v in await avi.virtual_services()},
@@ -89,22 +99,24 @@ def check_contracts(snap: dict) -> list[Finding]:
         if not c["providers"] or not c["consumers"]:
             missing = "provider" if not c["providers"] else "consumer"
             out.append(Finding(f"unused:{dn}", "unused_contract", Severity.warning,
-                               f"Contract {c['name']} has no {missing}",
+                               f"{_at(c)}Contract {c['name']} has no {missing}",
                                "Unused contracts add policy-CAM noise and confuse audits. Confirm and remove "
                                "via change process.", {"dn": dn, **c}))
         if "default" in c["filters"] and c["tenant"] == "PROD":
             out.append(Finding(f"permitany:{dn}", "drift", Severity.major,
-                               f"Contract {c['name']} uses the permit-any 'default' filter",
+                               f"{_at(c)}Contract {c['name']} uses the permit-any 'default' filter",
                                "Violates DC Network Standards §2 (no permit-any in PROD).", {"dn": dn, **c}))
-        sig = (tuple(c["filters"]), tuple(c["providers"]), tuple(c["consumers"]))
+        # the same contract on another site is a stretched copy, not a shadow: compare within a site only
+        sig = (c.get("site", ""), tuple(c["filters"]), tuple(c["providers"]), tuple(c["consumers"]))
         if c["providers"] and c["consumers"]:
             by_sig[sig].append(dn)
     for sig, dns in by_sig.items():
         if len(dns) > 1:
             names = [snap["contracts"][d]["name"] for d in dns]
             out.append(Finding(f"shadow:{'|'.join(sorted(dns))}", "shadowed_contract", Severity.warning,
-                               f"Contracts {', '.join(names)} are duplicates (one shadows the other)",
-                               f"Same filters {list(sig[0])} between the same EPGs. Removing one changes nothing "
+                               f"{_at(snap['contracts'][dns[0]])}Contracts {', '.join(names)} are duplicates "
+                               "(one shadows the other)",
+                               f"Same filters {list(sig[1])} between the same EPGs. Removing one changes nothing "
                                "today but hides intent; keep one canonical contract.", {"contracts": dns}))
     return out
 
@@ -121,32 +133,55 @@ def check_bd_standards(snap: dict) -> list[Finding]:
             issues.append("Limit IP Learning to Subnet disabled")
         if issues:
             bd = dn.split("/BD-")[-1]
-            out.append(Finding(f"bdstd:{dn}", "drift", Severity.warning, f"{bd} deviates from BD standard",
+            out.append(Finding(f"bdstd:{dn}", "drift", Severity.warning, f"{_at(b)}{bd} deviates from BD standard",
                                "; ".join(issues) + ". See DC Network Standards §1.", {"dn": dn, **b}))
     return out
 
 
 def check_fabric(snap: dict) -> list[Finding]:
-    """Inactive nodes and switch software that differs from the fabric majority."""
+    """Unreachable sites, inactive nodes, switch software that differs from the site majority,
+    and ACI sites that run different releases."""
     from collections import Counter
 
     nodes = list(snap.get("nodes", {}).values())
     out = []
+    for site, err in (snap.get("apic_errors") or {}).items():
+        out.append(Finding(f"siteerr:{site}", "fabric", Severity.major, f"APIC site {site} could not be audited",
+                           f"The nightly read of {site} failed: {err}. Nothing about this site was checked "
+                           "tonight; fix reachability or credentials (secret/mamba/apic or apic/<site>).",
+                           {"site": site, "error": err}))
     for n in nodes:
         if n.get("fabricSt") not in ("active", ""):
-            out.append(Finding(f"nodestate:{n['dn']}", "fabric", Severity.major,
-                               f"{n['name']} (pod-{n['pod']}) is {n['fabricSt']}",
+            out.append(Finding(f"nodestate:{site_key(n.get('site', ''), n['dn'])}", "fabric", Severity.major,
+                               f"{_at(n)}{n['name']} (pod-{n['pod']}) is {n['fabricSt']}",
                                f"{n['role']} {n['model']} node-{n['id']} is not active in the fabric. If this is "
                                "planned (RMA, decommission) document it; otherwise investigate.", n))
-    switches = [n for n in nodes if n.get("role") in ("leaf", "spine")]
-    if switches:
+    by_site: dict[str, list[dict]] = defaultdict(list)
+    for n in nodes:
+        by_site[n.get("site", "")].append(n)
+    standard: dict[str, tuple[str, str]] = {}
+    for site, ns in sorted(by_site.items()):
+        switches = [n for n in ns if n.get("role") in ("leaf", "spine")]
+        ctrl = [n for n in ns if n.get("role") == "controller"]
+        if not switches:
+            continue
         common, _ = Counter(n["version"] for n in switches).most_common(1)[0]
+        apic_v = Counter(n["version"] for n in ctrl).most_common(1)[0][0] if ctrl else ""
+        standard[site] = (apic_v, common)
+        where = f"site {site}" if site else "fabric"
         for n in switches:
             if n["version"] != common:
-                out.append(Finding(f"fw:{n['dn']}:{n['version']}", "fabric", Severity.warning,
-                                   f"{n['name']} runs {n['version']}, fabric standard is {common}",
+                out.append(Finding(f"fw:{site_key(site, n['dn'])}:{n['version']}", "fabric", Severity.warning,
+                                   f"{_at(n)}{n['name']} runs {n['version']}, {where} standard is {common}",
                                    "Mixed switch software outside an upgrade window causes feature/bug mismatches "
                                    "between pods. Plan the upgrade with a rollback image staged.", n))
+    if len({v for v in standard.values()}) > 1:
+        rel = "; ".join(f"{site}: APIC {a or '?'}, switches {sw}" for site, (a, sw) in sorted(standard.items()))
+        out.append(Finding("sitever:" + "|".join(f"{k}={v[0]}/{v[1]}" for k, v in sorted(standard.items())),
+                           "fabric", Severity.warning, "ACI sites run different software releases",
+                           f"{rel}. Policies stretched between sites (and any Multi-Site Orchestrator) behave the "
+                           "same only on matching releases; align the sites or document the supported mix.",
+                           {"sites": {k: {"apic": v[0], "switches": v[1]} for k, v in standard.items()}}))
     return out
 
 
@@ -171,7 +206,8 @@ def check_drift(prev: dict | None, snap: dict) -> list[Finding]:
 
 async def check_missing_docs(session: AsyncSession, snap: dict) -> list[Finding]:
     """Objects that appear nowhere in the indexed knowledge base."""
-    names = [("vs", v["name"]) for v in snap["vs"].values()] + [("epg", e["name"]) for e in snap["epgs"].values()]
+    names = sorted({("vs", v["name"]) for v in snap["vs"].values()}
+                   | {("epg", e["name"]) for e in snap["epgs"].values()})
     out = []
     for kind, name in names:
         n = (await session.exec(
@@ -186,9 +222,10 @@ async def check_missing_docs(session: AsyncSession, snap: dict) -> list[Finding]
 
 
 # ------------------------------------------------------------------ run --- #
-async def run_audit(session: AsyncSession, apic: ApicClient | None = None, avi: AviClient | None = None) -> AuditRun:
+async def run_audit(session: AsyncSession, apic: ApicClient | ApicFabric | None = None,
+                    avi: AviClient | None = None) -> AuditRun:
     s = get_settings()
-    apic = apic or ApicClient.from_settings()
+    apic = ApicFabric.wrap(apic)
     avi = avi or AviClient.from_settings()
     run = AuditRun()
     session.add(run)

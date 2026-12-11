@@ -19,7 +19,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import get_settings
-from app.connectors.aci_apic import ApicClient
+from app.connectors.aci_apic import ApicClient, ApicFabric, site_key
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaAlert, GrafanaClient
 from app.events import get_bus
@@ -49,14 +49,18 @@ class Observation:
 
 
 # ----------------------------------------------------------- collectors --- #
-async def collect_aci(apic: ApicClient) -> list[Observation]:
+async def collect_aci(apic: ApicClient | ApicFabric) -> list[Observation]:
     out = []
     for f in await apic.faults(("critical", "major")):
+        where = f"[{f.site}] " if f.site else ""
         started = _parse_ts(f.created)
         out.append(Observation(
-            fingerprint=f"aci:{f.dn}", source=AlertSource.aci, severity=SEV_MAP.get(f.severity, Severity.major),
-            title=f"{f.code} {f.cause or ''}".strip(), detail=f.descr, object_dn=f.dn, started=started,
-            verification=f"APIC faultInst {f.code} lc=raised at {f.dn}", raw=f.__dict__,
+            fingerprint=f"aci:{site_key(f.site, f.dn)}", source=AlertSource.aci,
+            severity=SEV_MAP.get(f.severity, Severity.major),
+            title=f"{where}{f.code} {f.cause or ''}".strip(), detail=f.descr, object_dn=site_key(f.site, f.dn),
+            started=started,
+            verification=f"APIC{' ' + f.site if f.site else ''} faultInst {f.code} lc=raised at {f.dn}",
+            raw=f.__dict__,
         ))
     return out
 

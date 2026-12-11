@@ -11,7 +11,7 @@ in-process mocks cannot exercise:
   * a write tripwire: any non-GET is refused and counted. GET /sim/stats
     must always show writes == 0.
 
-Run:  python -m app.sim serve      (ports 8443 apic, 8444 avi, 8445 grafana)
+Run:  python -m app.sim serve      (ports 8443 apic DC1, 8444 avi, 8445 grafana, 8446 apic DC2)
       python -m app.sim seed       (generate creds, load them into OpenBao)
 """
 
@@ -67,18 +67,19 @@ def _parse_cookie(header: str) -> dict[str, str]:
     return out
 
 
-def make_apic(users: dict[str, bytes]) -> Starlette:
-    """users: cert DN -> PEM public key (from aaaUserCert)."""
+def make_apic(users: dict[str, bytes], system: str = "apic", handler=None) -> Starlette:
+    """users: cert DN -> PEM public key (from aaaUserCert). `handler` picks the site's fixture data."""
+    handler = handler or fixtures.apic_handler
     keys = {dn: serialization.load_pem_public_key(pem) for dn, pem in users.items()}
 
     async def handle(request: Request) -> Response:
         body = await request.body()
-        if (r := await _tripwire("apic", request)) is not None:
+        if (r := await _tripwire(system, request)) is not None:
             return r
         c = _parse_cookie(request.headers.get("cookie", ""))
         dn, sig = c.get("APIC-Certificate-DN"), c.get("APIC-Request-Signature")
         if c.get("APIC-Certificate-Algorithm") != "v1.0" or dn not in keys or not sig:
-            STATS["apic.auth_fail"] += 1
+            STATS[f"{system}.auth_fail"] += 1
             return _apic_err(403, "Token was invalid (Error: Token timeout)")
         raw_path = request.scope.get("raw_path") or request.url.path.encode()
         qs = request.scope.get("query_string", b"")
@@ -86,9 +87,9 @@ def make_apic(users: dict[str, bytes]) -> Starlette:
         try:
             keys[dn].verify(base64.b64decode(sig), payload, padding.PKCS1v15(), hashes.SHA256())  # type: ignore[union-attr]
         except (InvalidSignature, ValueError):
-            STATS["apic.auth_fail"] += 1
+            STATS[f"{system}.auth_fail"] += 1
             return _apic_err(403, "Signature verification failed")
-        return _to_starlette(fixtures.apic_handler(_to_httpx(request, body)))
+        return _to_starlette(handler(_to_httpx(request, body)))
 
     return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
 
@@ -184,3 +185,9 @@ def apps_from_creds(creds: dict[str, Any]) -> tuple[Starlette, Starlette, Starle
     return (make_apic({dn: creds["apic"]["public_key_pem"].encode()}),
             make_avi(creds["avi"]["username"], creds["avi"]["password"]),
             make_grafana(creds["grafana"]["token"]))
+
+
+def second_apic_from_creds(creds: dict[str, Any]) -> Starlette:
+    """A second ACI site (its own APIC cluster, DC2 data). Same read-only cert, like a shared service account."""
+    dn = f"uni/userext/user-{creds['apic']['username']}/usercert-{creds['apic']['cert_name']}"
+    return make_apic({dn: creds["apic"]["public_key_pem"].encode()}, "apic-dc2", fixtures.apic_dc2_handler)

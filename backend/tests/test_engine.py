@@ -96,10 +96,56 @@ async def test_fabric_question_gets_inventory_and_pushback():
         await close_clients(r)
     cites = next(e for e in events if e["type"] == "citations")["citations"]
     titles = [c["title"] for c in cites]
-    assert "APIC fabric inventory (pods, nodes, versions)" in titles
-    inv = next(c for c in cites if c["title"].startswith("APIC fabric inventory"))
-    assert "pod-1" in inv["body"] and "pod-2" in inv["body"]
-    assert "Inactive fabric node(s)" in titles and "Mixed switch software" in titles
+    # demo mode models two ACI sites, each its own APIC cluster
+    assert "APIC fabric inventory - site DC1 (pods, nodes, versions)" in titles
+    assert "APIC fabric inventory - site DC2 (pods, nodes, versions)" in titles
+    dc1 = next(c for c in cites if c["title"].startswith("APIC fabric inventory - site DC1"))
+    assert "pod-1" in dc1["body"] and "pod-2" in dc1["body"]
+    assert "Inactive fabric node(s) at site DC1" in titles and "Mixed switch software at site DC1" in titles
+    assert "ACI sites run different releases" in titles
+    assert not any(t.endswith("at site DC2") for t in titles)  # DC2 is consistent
+
+
+async def test_unreachable_site_is_reported_not_hidden():
+    import httpx
+
+    from app.connectors import fixtures
+    from app.connectors.aci_apic import ApicClient, ApicFabric
+    from app.connectors.readonly import ReadOnlyClient
+
+    def down(request):
+        raise httpx.ConnectError("no route to host", request=request)
+
+    ok = ReadOnlyClient("apic", "https://a", transport=fixtures.mock(fixtures.apic_handler))
+    bad = ReadOnlyClient("apic", "https://b", transport=httpx.MockTransport(down))
+    fab = ApicFabric([ApicClient(ok, "DC1"), ApicClient(bad, "DC2")])
+    nodes = await fab.fabric_nodes()
+    assert nodes and {n["site"] for n in nodes} == {"DC1"}
+    assert "DC2" in fab.errors and "no route" in fab.errors["DC2"]
+    async with session_scope() as s:
+        r = Reasoner(s, apic=fab)
+        events = [ev async for ev in r.run("Are all ACI sites healthy?")]
+        await close_clients(r)
+    titles = [c["title"] for c in next(e for e in events if e["type"] == "citations")["citations"]]
+    assert "Site DC2 not checked" in titles
+
+
+def test_multi_site_audit():
+    def n(site, dn, name, role, version, st="active"):
+        return {"site": site, "dn": dn, "name": name, "pod": "1", "role": role, "model": "m", "id": dn,
+                "version": version, "fabricSt": st}
+    snap = {"apic_errors": {"DC3": "ConnectError: timeout"}, "nodes": {
+        "DC1:a": n("DC1", "a", "leaf-1", "leaf", "v2"), "DC1:c": n("DC1", "c", "apic1", "controller", "6.0"),
+        "DC2:a": n("DC2", "a", "leaf-1", "leaf", "v1"), "DC2:c": n("DC2", "c", "apic1", "controller", "5.2")}}
+    fs = na.check_fabric(snap)
+    titles = [f.title for f in fs]
+    assert "ACI sites run different software releases" in titles
+    assert "APIC site DC3 could not be audited" in titles
+    assert not any("standard is" in t for t in titles)  # each site is internally consistent
+    # the same contract on both sites is a stretched copy, not a shadowed duplicate
+    c = {"name": "C1", "tenant": "PROD", "filters": ["F"], "providers": ["p"], "consumers": ["c"]}
+    contracts = {"DC1:x": {**c, "site": "DC1"}, "DC2:x": {**c, "site": "DC2"}}
+    assert not [f for f in na.check_contracts({"contracts": contracts}) if f.category == "shadowed_contract"]
 
 
 def test_fabric_audit_checks():
@@ -112,3 +158,50 @@ def test_fabric_audit_checks():
               "fabricSt": "active"}}}
     titles = [f.title for f in na.check_fabric(snap)]
     assert "leaf-2 (pod-1) is inactive" in titles and "leaf-3 runs v1, fabric standard is v2" in titles
+
+
+async def test_small_talk_skips_checks_and_planning():
+    from app.engine.reasoning import SMALL_TALK
+
+    for q in ("Hi", "hello mamba!", "שלום", "תודה רבה", "thanks"):
+        assert SMALL_TALK.match(q), q
+    for q in ("Hi, is leaf-102 down?", "What is the status of our ACI sites?"):
+        assert not SMALL_TALK.match(q), q
+    async with session_scope() as s:
+        r = Reasoner(s)
+        called = []
+        orig = r.llm.complete
+
+        async def spy(*a, **k):
+            called.append(1)
+            return await orig(*a, **k)
+        r.llm.complete = spy  # type: ignore[method-assign]
+        events = [ev async for ev in r.run("Hi")]
+        await close_clients(r)
+    assert not called  # no planning call
+    assert next(e for e in events if e["type"] == "citations")["citations"] == []
+    assert any(e["type"] == "token" for e in events) and events[-1]["type"] == "done"
+
+
+async def test_slow_model_gets_progress_heartbeat(monkeypatch):
+    import asyncio
+
+    import app.engine.reasoning as rz
+
+    async with session_scope() as s:
+        r = Reasoner(s)
+
+        async def slow(msgs, max_tokens=None):
+            yield "thinking", ""
+            await asyncio.sleep(0.25)
+            yield "content", "done"
+        r.llm.stream_events = slow  # type: ignore[method-assign]
+        real_wait_for = asyncio.wait_for
+        monkeypatch.setattr(rz.asyncio, "wait_for",
+                            lambda aw, timeout: real_wait_for(aw, 0.1 if timeout == 8 else timeout))
+        events = [ev async for ev in r._answer([])]
+        await close_clients(r)
+    details = [e.get("detail", "") for e in events if e["type"] == "trace"]
+    assert any(d.startswith("Model is reasoning") for d in details)
+    assert any(d.startswith("Still thinking") for d in details)
+    assert [e["text"] for e in events if e["type"] == "token"] == ["done"]

@@ -6,11 +6,20 @@ user behind the certificate should hold only the `read-all` role (or a custom
 read-only role) on the `all` security domain.
 
 OpenBao secret `secret/mamba/apic` keys: username, cert_name, private_key_pem
+
+Several APIC clusters (ACI sites) are supported. List them in MAMBA_APIC_SITES as
+`NAME=https://apic-url,NAME2=https://apic2-url`. Each site reads its credentials
+from `secret/mamba/apic/<NAME>` when that secret exists, otherwise from the shared
+`secret/mamba/apic` (the same read-only user and certificate on every APIC).
+`ApicFabric` fans every read out to all sites, tags results with the site name and
+keeps going when one site is unreachable (the failure is reported, not hidden).
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,6 +30,8 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from app.config import get_secrets, get_settings
 from app.connectors import fixtures
 from app.connectors.readonly import ReadOnlyClient
+
+log = logging.getLogger("mamba.apic")
 
 
 class ApicSignatureAuth(httpx.Auth):
@@ -50,6 +61,7 @@ class AciFault:
     descr: str
     created: str
     cause: str = ""
+    site: str = ""
 
 
 @dataclass
@@ -60,6 +72,7 @@ class Contract:
     filters: list[str] = field(default_factory=list)
     providers: list[str] = field(default_factory=list)
     consumers: list[str] = field(default_factory=list)
+    site: str = ""
 
 
 def _attrs(items: list[dict], cls: str) -> list[dict]:
@@ -78,18 +91,54 @@ def _epg_of(dn: str) -> str:
     return dn.split("/rsprov-")[0].split("/rscons-")[0]
 
 
+def site_key(site: str, dn: str) -> str:
+    """Unique key for an object across sites (the same DN exists on every APIC)."""
+    return f"{site}:{dn}" if site else dn
+
+
+def configured_sites() -> list[tuple[str, str]]:
+    """[(name, url)] from MAMBA_APIC_SITES, else the single MAMBA_APIC_URL."""
+    s = get_settings()
+    if s.demo_mode:
+        return list(fixtures.APIC_DEMO_SITES)
+    out = []
+    for part in (s.apic_sites or "").split(","):
+        if "=" in part:
+            name, url = (x.strip() for x in part.split("=", 1))
+            if name and url:
+                out.append((name, url))
+    return out or [(s.apic_site_name or "main", s.apic_url)]
+
+
+def apic_credentials(site: str) -> dict:
+    sec = get_secrets()
+    try:
+        own = sec.read(f"apic/{site}")
+        if own.get("private_key_pem"):
+            return own
+    except Exception:
+        pass
+    return sec.read("apic")
+
+
 class ApicClient:
-    def __init__(self, client: ReadOnlyClient):
+    def __init__(self, client: ReadOnlyClient, site: str = ""):
         self._c = client
+        self.site = site
+
+    @classmethod
+    def for_site(cls, name: str, url: str) -> ApicClient:
+        s = get_settings()
+        if s.demo_mode:
+            return cls(ReadOnlyClient("apic", url, transport=fixtures.mock(fixtures.apic_handler_for(name))), name)
+        sec = apic_credentials(name)
+        auth = ApicSignatureAuth(sec["username"], sec["cert_name"], sec["private_key_pem"])
+        return cls(ReadOnlyClient("apic", url, auth=auth, verify=s.tls_verify(s.apic_verify_tls)), name)
 
     @classmethod
     def from_settings(cls) -> ApicClient:
-        s = get_settings()
-        if s.demo_mode:
-            return cls(ReadOnlyClient("apic", "https://apic.demo", transport=fixtures.mock(fixtures.apic_handler)))
-        sec = get_secrets().read("apic")
-        auth = ApicSignatureAuth(sec["username"], sec["cert_name"], sec["private_key_pem"])
-        return cls(ReadOnlyClient("apic", s.apic_url, auth=auth, verify=s.tls_verify(s.apic_verify_tls)))
+        """The first configured site (single-site callers)."""
+        return cls.for_site(*configured_sites()[0])
 
     async def _class(self, cls: str, **params: Any) -> list[dict]:
         data = await self._c.get_json(f"/api/node/class/{cls}.json", params or None)
@@ -155,3 +204,99 @@ class ApicClient:
 
     async def aclose(self) -> None:
         await self._c.aclose()
+
+
+class ApicFabric:
+    """All configured APIC clusters behind one read-only interface.
+
+    Results carry a `site` (empty when only one site is configured, so single-site
+    output stays unchanged). A site that fails is skipped and recorded in `errors`.
+    """
+
+    def __init__(self, clients: list[ApicClient]):
+        self.clients = clients
+        self.multi = len(clients) > 1
+        self.errors: dict[str, str] = {}
+
+    @classmethod
+    def from_settings(cls, only: str | None = None) -> ApicFabric:
+        sites = configured_sites()
+        if only:
+            sites = [x for x in sites if x[0].lower() == only.lower()]
+            if not sites:
+                known = ", ".join(n for n, _ in configured_sites())
+                raise ValueError(f"unknown APIC site {only!r}; configured: {known}")
+        fab = cls([])
+        for name, url in sites:
+            try:
+                fab.clients.append(ApicClient.for_site(name, url))
+            except Exception as exc:  # missing credentials for one site must not hide the others
+                log.warning("APIC site %s not usable: %s", name, exc)
+                fab.errors[name] = f"credentials: {exc}"[:200]
+        fab.multi = len(sites) > 1
+        return fab
+
+    @classmethod
+    def wrap(cls, apic: ApicClient | ApicFabric | None) -> ApicFabric:
+        if apic is None:
+            return cls.from_settings()
+        return apic if isinstance(apic, ApicFabric) else cls([apic])
+
+    @property
+    def sites(self) -> list[str]:
+        return [c.site for c in self.clients] + [n for n in self.errors if n not in {c.site for c in self.clients}]
+
+    def _tag(self, c: ApicClient) -> str:
+        return c.site if self.multi else ""
+
+    async def _each(self, fn) -> list[tuple[str, Any]]:
+        async def one(c: ApicClient):
+            try:
+                return self._tag(c), await fn(c)
+            except Exception as exc:
+                log.warning("APIC site %s read failed: %s", c.site, exc)
+                self.errors[c.site or "main"] = f"{type(exc).__name__}: {exc}"[:200]
+                return None
+        return [r for r in await asyncio.gather(*(one(c) for c in self.clients)) if r is not None]
+
+    async def faults(self, severities: tuple[str, ...] = ("critical", "major")) -> list[AciFault]:
+        out = []
+        for site, fs in await self._each(lambda c: c.faults(severities)):
+            for f in fs:
+                f.site = site
+                out.append(f)
+        return out
+
+    async def fabric_health(self) -> dict[str, int]:
+        res = await self._each(lambda c: c.fabric_health())
+        return {site_key(site, dn): v for site, h in res for dn, v in h.items()}
+
+    async def fabric_nodes(self) -> list[dict]:
+        return [{**n, "site": site} for site, ns in await self._each(lambda c: c.fabric_nodes()) for n in ns]
+
+    async def _dicts(self, method: str) -> list[dict]:
+        return [{**x, "site": site} for site, xs in await self._each(lambda c: getattr(c, method)()) for x in xs]
+
+    async def tenants(self) -> list[str]:
+        return sorted({t for _, ts in await self._each(lambda c: c.tenants()) for t in ts})
+
+    async def epgs(self) -> list[dict]:
+        return await self._dicts("epgs")
+
+    async def bridge_domains(self) -> list[dict]:
+        return await self._dicts("bridge_domains")
+
+    async def contracts(self) -> list[Contract]:
+        out = []
+        for site, cs in await self._each(lambda c: c.contracts()):
+            for c in cs:
+                c.site = site
+                out.append(c)
+        return out
+
+    async def find_endpoint(self, ip_or_mac: str) -> list[dict]:
+        return [{**e, "site": site} for site, es in await self._each(lambda c: c.find_endpoint(ip_or_mac)) for e in es]
+
+    async def aclose(self) -> None:
+        for c in self.clients:
+            await c.aclose()

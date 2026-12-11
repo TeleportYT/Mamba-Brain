@@ -7,7 +7,7 @@ import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
-from app.connectors.aci_apic import ApicClient
+from app.connectors.aci_apic import ApicFabric
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaClient
 from app.db import session_scope
@@ -19,13 +19,16 @@ from app.models import AlertSource, WatcherJob
 
 
 async def aci_critical() -> str:
-    apic = ApicClient.from_settings()
+    apic = ApicFabric.from_settings()
     try:
         obs = await triage.collect_aci(apic)
     finally:
         await apic.aclose()
     async with session_scope() as s:
-        return str(await triage.ingest(s, AlertSource.aci, obs))
+        res = str(await triage.ingest(s, AlertSource.aci, obs))
+    if apic.errors:
+        res += " | unreachable sites: " + "; ".join(f"{k}: {v}" for k, v in apic.errors.items())
+    return res
 
 
 async def avi_critical() -> str:

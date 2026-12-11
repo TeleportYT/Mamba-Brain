@@ -14,6 +14,7 @@ on the bus so the centre "Mamba Brain" panel can show the live reasoning trace.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -25,7 +26,7 @@ from typing import Any
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from app.config import ChatMessage, get_llm, get_settings
-from app.connectors.aci_apic import ApicClient
+from app.connectors.aci_apic import ApicClient, ApicFabric
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaClient
 from app.events import get_bus
@@ -65,6 +66,18 @@ ENTITY_PATTERNS = {
     "node": re.compile(r"\b(?:border-)?(?:leaf|spine)-?\d+\b", re.I),
     "tenant": re.compile(r"\btn-([\w-]+)|\btenant\s+([\w-]+)", re.I),
 }
+# Greetings and thanks: answer at once, no planning call, no document search, no live reads.
+SMALL_TALK = re.compile(
+    r"^\W*(hi|hello|hey|yo|thanks|thank you|thx|ok|okay|cool|good (morning|evening|night)|bye|"
+    r"how are you|what'?s up|who are you|what can you do|"
+    r"שלום|היי|הי|תודה|תודה רבה|בוקר טוב|ערב טוב|לילה טוב|מה נשמע|מה קורה|מה שלומך|מי אתה|ביי|סבבה|אחלה)"
+    r"[\W\s]*(mamba|ממבה)?[\W\s]*$", re.I)
+
+SMALL_TALK_PROMPT = """You are Mamba, a read-only AI teammate for the data-center network team (Cisco ACI,
+VMware Avi, Grafana alerts). The user sent small talk. Reply in {language}, in one or two short friendly
+sentences, and offer something concrete you can check (alerts, ACI sites and fabric, Avi virtual services,
+standards and runbooks). Do not invent any network state."""
+
 CHANGE_WORDS = re.compile(
     r"\b(add|remove|delete|change|modify|migrate|move|replace|deploy|disable|enable|shut)\b|"
     r"(להוסיף|להסיר|למחוק|לשנות|להעביר|לכבות|להפעיל|שינוי|מיגרציה)", re.I)
@@ -104,10 +117,10 @@ def extract_entities(text: str) -> dict[str, list[str]]:
 
 
 class Reasoner:
-    def __init__(self, session: AsyncSession, apic: ApicClient | None = None, avi: AviClient | None = None,
+    def __init__(self, session: AsyncSession, apic: ApicClient | ApicFabric | None = None, avi: AviClient | None = None,
                  grafana: GrafanaClient | None = None):
         self.session = session
-        self.apic = apic or ApicClient.from_settings()
+        self.apic = ApicFabric.wrap(apic)
         self.avi = avi or AviClient.from_settings()
         self.grafana = grafana or GrafanaClient.from_settings()
         self.llm = get_llm()
@@ -133,17 +146,20 @@ class Reasoner:
         entities = extract_entities(question)
         premises: list[str] = []
         try:
-            raw = await self.llm.complete([
+            raw = await asyncio.wait_for(self.llm.complete([
                 ChatMessage("system", "Extract from the network-engineering question: the factual premises the "
                             "asker assumes (list of short strings) and object names. Reply JSON: "
                             '{"premises": [...], "entities": {"epg": [], "bd": [], "contract": [], "vs": [], '
                             '"pool": [], "ip": [], "node": []}}'),
-                ChatMessage("user", question)], json_mode=True)
+                ChatMessage("user", question)], json_mode=True, max_tokens=512),
+                get_settings().llm_plan_timeout_s)
             parsed = json.loads(raw)
             premises = [str(p) for p in parsed.get("premises", [])][:8]
             for k, vals in (parsed.get("entities") or {}).items():
                 if isinstance(vals, list) and vals:
                     entities[k] = sorted(set(entities.get(k, [])) | {str(v) for v in vals})
+        except TimeoutError:
+            log.info("plan LLM step took over %ss, using regex extraction only", get_settings().llm_plan_timeout_s)
         except Exception as exc:
             log.debug("plan LLM step failed, regex only: %s", exc)
         return Plan(premises, entities, bool(CHANGE_WORDS.search(question)), "Hebrew" if lang == "he" else "English")
@@ -164,18 +180,20 @@ class Reasoner:
         try:
             if FABRIC_WORDS.search(question) or "node" in ents:
                 nodes = await self.apic.fabric_nodes()
-                by_pod: dict[str, list[dict]] = {}
+                by_site: dict[str, dict[str, list[dict]]] = {}
                 for n in nodes:
-                    by_pod.setdefault(n["pod"], []).append(n)
-                lines = []
-                for pod, ns in sorted(by_pod.items()):
-                    roles = {r: sum(1 for n in ns if n["role"] == r) for r in ("controller", "spine", "leaf")}
-                    lines.append(f"pod-{pod}: {roles['controller']} APIC, {roles['spine']} spines, "
-                                 f"{roles['leaf']} leaves")
-                    for n in ns:
-                        lines.append(f"  node-{n['id']} {n['name']} {n['role']} {n['model']} {n['version']} "
-                                     f"state={n['fabricSt']}")
-                self._add("live", "APIC fabric inventory (pods, nodes, versions)", "\n".join(lines), system="apic")
+                    by_site.setdefault(n.get("site", ""), {}).setdefault(n["pod"], []).append(n)
+                for site, pods in sorted(by_site.items()):
+                    lines = [f"site {site} (own APIC cluster)"] if site else []
+                    for pod, ns in sorted(pods.items()):
+                        roles = {r: sum(1 for n in ns if n["role"] == r) for r in ("controller", "spine", "leaf")}
+                        lines.append(f"pod-{pod}: {roles['controller']} APIC, {roles['spine']} spines, "
+                                     f"{roles['leaf']} leaves")
+                        for n in ns:
+                            lines.append(f"  node-{n['id']} {n['name']} {n['role']} {n['model']} {n['version']} "
+                                         f"state={n['fabricSt']}")
+                    title = "APIC fabric inventory" + (f" - site {site}" if site else "") + " (pods, nodes, versions)"
+                    self._add("live", title, "\n".join(lines), system="apic", site=site)
             if any(k in ents for k in ("epg", "contract", "bd", "tenant")):
                 contracts = await self.apic.contracts()
                 wanted_epg = {e.lower() for e in ents.get("epg", [])}
@@ -183,19 +201,21 @@ class Reasoner:
                 for c in contracts:
                     epgs = {x.rsplit("epg-", 1)[-1].lower() for x in c.providers + c.consumers}
                     if c.name.lower() in wanted_c or epgs & wanted_epg:
-                        self._add("live", f"APIC contract {c.name}",
+                        self._add("live", f"APIC contract {c.name}{' @' + c.site if c.site else ''}",
                                   f"filters={c.filters} providers={c.providers} consumers={c.consumers}",
                                   system="apic", dn=c.dn)
                 if "bd" in ents:
                     wanted = {b.lower() for b in ents["bd"]}
                     for b in await self.apic.bridge_domains():
                         if b["name"].lower() in wanted:
-                            self._add("live", f"APIC BD {b['name']}", json.dumps(b), system="apic", dn=b["dn"])
+                            self._add("live", f"APIC BD {b['name']}{' @' + b['site'] if b.get('site') else ''}",
+                                      json.dumps(b), system="apic", dn=b["dn"])
             if "ip" in ents:
                 for ip in ents["ip"][:5]:
                     eps = await self.apic.find_endpoint(ip)
+                    where = f" (searched sites: {', '.join(self.apic.sites)})" if self.apic.multi else ""
                     self._add("live", f"APIC endpoint lookup {ip}",
-                              json.dumps(eps) if eps else "not learned in the fabric", system="apic")
+                              (json.dumps(eps) if eps else "not learned in the fabric") + where, system="apic")
             if any(k in ents for k in ("node", "epg", "bd")) or not ents:
                 faults = await self.apic.faults()
                 keys = [v.lower() for k in ("node", "epg", "bd") for v in ents.get(k, [])]
@@ -204,7 +224,8 @@ class Reasoner:
                        or any(f"node-{n}/" in f.dn for n in nodes if n)]
                 if rel:
                     self._add("live", "APIC active critical/major faults",
-                              "\n".join(f"{f.severity} {f.code} {f.dn}: {f.descr}" for f in rel[:10]), system="apic")
+                              "\n".join(f"{'[' + f.site + '] ' if f.site else ''}{f.severity} {f.code} {f.dn}: "
+                                        f"{f.descr}" for f in rel[:10]), system="apic")
             if "vs" in ents or "pool" in ents:
                 pools = await self.avi.pools()
                 pool_by_ref = {f"/api/pool/{p.uuid}": p for p in pools}
@@ -253,19 +274,30 @@ class Reasoner:
                 if m is not None and len([x for x in m.group(1).split(",") if x.strip()]) < 2:
                     self._add("challenge", f"No redundancy: {e.title}",
                               "Single-member pool: any maintenance on that server is an outage.")
-        inv = next((e for e in self.evidence if e.title.startswith("APIC fabric inventory")), None)
-        if inv:
+        site_release: dict[str, str] = {}
+        for inv in (e for e in self.evidence if e.title.startswith("APIC fabric inventory")):
+            site = inv.source.get("site", "")
+            where = f" at site {site}" if site else ""
             inactive = [ln.strip() for ln in inv.body.splitlines() if "state=" in ln and "state=active" not in ln]
             if inactive:
-                self._add("challenge", "Inactive fabric node(s)",
+                self._add("challenge", f"Inactive fabric node(s){where}",
                           "Not every node is active: " + "; ".join(inactive) + ". Any answer that assumes full "
                           "redundancy in that pod is wrong until this is explained.")
-            versions = {ln.split()[4] for ln in inv.body.splitlines()
-                        if ln.strip().startswith("node-") and (" leaf " in ln or " spine " in ln)}
+            versions = sorted({ln.split()[4] for ln in inv.body.splitlines()
+                               if ln.strip().startswith("node-") and (" leaf " in ln or " spine " in ln)})
             if len(versions) > 1:
-                self._add("challenge", "Mixed switch software",
-                          f"Switches run different versions ({', '.join(sorted(versions))}). Check feature/bug "
+                self._add("challenge", f"Mixed switch software{where}",
+                          f"Switches run different versions ({', '.join(versions)}). Check feature/bug "
                           "parity before assuming behaviour is identical across pods.")
+            if site:
+                site_release[site] = "/".join(versions)
+        if len(set(site_release.values())) > 1:
+            self._add("challenge", "ACI sites run different releases",
+                      "; ".join(f"{k}: {v}" for k, v in sorted(site_release.items())) + ". Do not assume a "
+                      "feature, bug or behaviour seen on one site applies to the other.")
+        for site, err in self.apic.errors.items():
+            self._add("challenge", f"Site {site} not checked",
+                      f"Live reads from APIC site {site} failed ({err}). Anything said about {site} is unverified.")
         docs = " ".join(e.body.lower() for e in self.evidence if e.kind == "doc")
         for k in ("vs", "epg", "contract"):
             for name in plan.entities.get(k, []):
@@ -279,7 +311,64 @@ class Reasoner:
             return "EVIDENCE: (none found)"
         return "EVIDENCE:\n" + "\n\n".join(f"[{e.ref}] {e.title}\n{e.body}" for e in self.evidence)
 
+    async def _answer(self, msgs: list[ChatMessage], max_tokens: int | None = None) -> AsyncIterator[dict]:
+        """Stream the answer. While the model is queued or thinking, send a progress trace every few
+        seconds so the UI shows it is alive (and proxies never see an idle connection)."""
+        q: asyncio.Queue = asyncio.Queue()
+
+        async def pump():
+            try:
+                async for item in self.llm.stream_events(msgs, max_tokens):
+                    await q.put(item)
+                await q.put(("end", None))
+            except Exception as exc:
+                await q.put(("error", exc))
+
+        task = asyncio.create_task(pump())
+        t0, started, thinking = time.monotonic(), False, False
+        try:
+            while True:
+                try:
+                    kind, val = await asyncio.wait_for(q.get(), timeout=8)
+                except TimeoutError:
+                    if not started:
+                        what = "thinking" if thinking else "waiting for the model"
+                        yield await self._step("answer", f"Still {what}… {int(time.monotonic() - t0)}s")
+                    continue
+                if kind == "end":
+                    return
+                if kind == "error":
+                    raise val
+                if kind == "thinking":
+                    if not thinking and not started:
+                        thinking = True
+                        yield await self._step("answer", f"Model is reasoning ({int(time.monotonic() - t0)}s)")
+                    continue
+                if not started:
+                    started = True
+                    yield await self._step("answer", f"First words after {time.monotonic() - t0:.1f}s")
+                yield {"type": "token", "text": val}
+        finally:
+            task.cancel()
+
     async def run(self, question: str, history: list[dict] | None = None) -> AsyncIterator[dict]:
+        if SMALL_TALK.match(question.strip()) and len(question) < 60:
+            lang = "Hebrew" if detect_language(question) == "he" else "English"
+            yield await self._step("plan", "Small talk: no checks needed")
+            yield {"type": "citations", "citations": []}
+            msgs = [ChatMessage("system", SMALL_TALK_PROMPT.format(language=lang))]
+            msgs += [ChatMessage(h["role"], h["content"]) for h in (history or [])[-4:]]
+            msgs.append(ChatMessage("user", question))
+            try:
+                async for ev in self._answer(msgs, max_tokens=300):
+                    yield ev
+            except Exception as exc:
+                log.exception("LLM call failed")
+                detail = _llm_error(exc)
+                yield {"type": "error", "message": detail}
+                yield {"type": "token", "text": f"⚠️ **The language model call failed:** {detail}"}
+            yield {"type": "done"}
+            return
         yield await self._step("plan", "Extracting premises and objects")
         plan = await self.plan(question)
         yield await self._step("plan", f"{len(plan.premises)} premise(s); objects: "
@@ -303,8 +392,8 @@ class Reasoner:
         msgs.append(ChatMessage("user", question))
         yield await self._step("answer", "Composing answer")
         try:
-            async for tok in self.llm.stream(msgs):
-                yield {"type": "token", "text": tok}
+            async for ev in self._answer(msgs):
+                yield ev
         except Exception as exc:  # surface it in the chat instead of dropping the stream
             log.exception("LLM call failed")
             detail = _llm_error(exc)
@@ -336,7 +425,8 @@ def _llm_error(exc: Exception) -> str:
         return (f"cannot reach the LLM endpoint {get_settings().llm_base_url} ({exc}). "
                 "Check MAMBA_LLM_BASE_URL, DNS and that this host can route to it.")
     if isinstance(exc, httpx.TimeoutException):
-        return "timed out waiting for the LLM endpoint"
+        return (f"the LLM endpoint sent nothing for {get_settings().llm_timeout_s:.0f}s (queued or overloaded). "
+                "Raise MAMBA_LLM_TIMEOUT_S, or lower MAMBA_LLM_REASONING_EFFORT")
     return f"{type(exc).__name__}: {exc}"[:300]
 
 
