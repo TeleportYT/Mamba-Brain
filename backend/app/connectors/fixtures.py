@@ -369,6 +369,10 @@ def grafana_handler(request: httpx.Request) -> httpx.Response:
             {"fingerprint": "g-3c4d", "status": {"state": "active"},
              "labels": {"alertname": "Interface errors", "severity": "warning", "device": "leaf-103"},
              "annotations": {"summary": "CRC errors rising on eth1/7"}, "startsAt": _iso(_ago(minutes=2))},
+            {"fingerprint": "g-5e6f", "status": {"state": "active"},
+             "labels": {"alertname": "Uplink down", "severity": "major", "device": "leaf-101", "interface": "eth1/49",
+                        "site": "DC1"},
+             "annotations": {"summary": "Uplink eth1/49 on leaf-101 is down"}, "startsAt": _iso(_ago(minutes=41))},
         ])
     if p == "/api/access-control/user/permissions":
         return httpx.Response(200, json={"alert.rules:read": ["folders:*"], "alert.instances:read": [""],

@@ -93,6 +93,17 @@ async def get_critical_alerts() -> list[dict]:
              "detail": a.detail, "verification": a.verification, "since": a.first_seen.isoformat()} for a in rows]
 
 
+@mcp.tool(annotations=RO)
+async def get_correlated_incidents() -> list[dict]:
+    """Open alerts grouped into incidents (shared node, interface, BD/EPG, VS or pool, close in time), with
+    the APIC configuration changes made shortly before each one on the same objects as possible triggers."""
+    from app.engine.correlate import correlate
+
+    async with session_scope() as s:
+        incidents = await correlate(s)
+    return [{**i.__dict__, "correlated": i.correlated} for i in incidents]
+
+
 def _site_errors(apic: ApicFabric) -> list[dict]:
     return [{"site": k, "error": v} for k, v in apic.errors.items()]
 

@@ -272,6 +272,15 @@ async def _run_mamba_task(task_id: int) -> None:
     await get_bus().publish("task.done", {"id": task_id})
 
 
+# ----------------------------------------------------------- incidents --- #
+@router.get("/incidents")
+async def incidents(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Open alerts grouped into incidents, with APIC changes that may have triggered them."""
+    from app.engine.correlate import correlate
+
+    return [{**i.__dict__, "correlated": i.correlated} for i in await correlate(session)]
+
+
 # ------------------------------------------------------------ handover --- #
 @router.get("/handover/preview")
 async def handover_preview(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
