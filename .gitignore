@@ -10,3 +10,8 @@ out/
 *.env.local
 openbao/runtime/
 .DS_Store
+.env.dev
+models/*
+!models/README.md
+!models/.gitignore
+*.tsbuildinfo

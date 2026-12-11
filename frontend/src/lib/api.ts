@@ -1,4 +1,5 @@
 // Typed client for the Mamba Brain backend.
+// "" (the production build) = same origin through the TLS proxy; dev falls back to the local API.
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export type Severity = "critical" | "major" | "minor" | "warning" | "info";
@@ -29,6 +30,10 @@ export interface DocumentRow {
 export interface MemoryProposal {
   id: number; submitted_by: string; source_client: string; content: string; tags: string[];
   status: string; created_at: string;
+}
+export interface TaskRow {
+  id: number; title: string; detail: string; assignee: string; created_by: string; status: string;
+  result: string; created_at: string; suggestion_id: number | null;
 }
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
 export interface TraceEvent { type: "trace"; step: string; detail: string; t: number }
@@ -83,6 +88,7 @@ export const api = {
   toggleWatcher: (id: string, enabled: boolean) =>
     req<WatcherJob>(`/api/watchers/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
   runWatcher: (id: string) => req(`/api/watchers/${id}/run`, { method: "POST" }),
+  tasks: () => req<TaskRow[]>("/api/tasks"),
   createTask: (title: string, detail = "", assignee = "mamba") =>
     req(`/api/tasks`, { method: "POST", body: JSON.stringify({ title, detail, assignee }) }),
 };

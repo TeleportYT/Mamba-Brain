@@ -235,6 +235,7 @@ async def create_task(body: TaskIn, bg: BackgroundTasks, user: Principal = Depen
     await session.commit()
     await session.refresh(t)
     await audit(session, user.username, "task.create", str(t.id), assignee=body.assignee)
+    await get_bus().publish("task.created", {"id": t.id})
     if body.assignee == "mamba":
         bg.add_task(_run_mamba_task, t.id)
     return t
@@ -252,7 +253,8 @@ async def _run_mamba_task(task_id: int) -> None:
         r = Reasoner(s)
         out = []
         try:
-            async for ev in r.run(f"{t.title}\n{t.detail}"):
+            prompt = t.detail if t.detail.startswith(t.title) else f"{t.title}\n{t.detail}".strip()
+            async for ev in r.run(prompt):
                 if ev["type"] == "token":
                     out.append(ev["text"])
         finally:

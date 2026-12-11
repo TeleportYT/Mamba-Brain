@@ -25,7 +25,12 @@ log = logging.getLogger("mamba.config")
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MAMBA_", env_file=".env", extra="ignore")
 
-    demo_mode: bool = True
+    demo_mode: bool = True  # in-process fixture connectors + bundled sample docs
+    auth_mode: str = ""  # ldap | demo. Empty = "demo" when demo_mode else "ldap"
+
+    # Internal CA bundle (PEM) used to verify APIC / Avi / Grafana / LDAPS / vLLM.
+    # Air-gapped sites almost always use a private CA; point this at it.
+    ca_bundle: str = "/certs/ca.pem"
 
     # Database / cache
     postgres_host: str = "localhost"
@@ -38,13 +43,20 @@ class Settings(BaseSettings):
 
     # LLM (OpenAI-compatible, served on-prem by vLLM / Ollama / llama.cpp / TGI)
     llm_provider: str = "stub"  # openai_compat | stub
-    llm_base_url: str = "http://vllm:8000/v1"
-    llm_model: str = "Qwen/Qwen2.5-32B-Instruct"
+    llm_base_url: str = "https://ai.dc.local/v1"
+    llm_model: str = "z-ai/glm-5.3-flash"
     llm_timeout_s: float = 120.0
     llm_temperature: float = 0.1
+    llm_max_tokens: int = 2048
+    # DEV ONLY (e.g. NVIDIA build.nvidia.com trial API from the connected PC). On-prem the
+    # key, if any, comes from OpenBao secret/mamba/llm:api_key. Never commit it.
+    llm_api_key: str = ""
 
     # Embeddings
     embedder: str = "bge-m3"  # bge-m3 | hash
+    # Local directory holding the bge-m3 snapshot. Nothing is ever downloaded at runtime.
+    embedder_path: str = "/models/bge-m3"
+    embedder_device: str = ""  # "" = auto, or cpu / cuda
     embedding_dim: int = 1024
 
     # Infrastructure endpoints
@@ -89,6 +101,16 @@ class Settings(BaseSettings):
             f"postgresql+asyncpg://{self.postgres_user}:{pw}@{self.postgres_host}:"
             f"{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def effective_auth_mode(self) -> str:
+        return self.auth_mode or ("demo" if self.demo_mode else "ldap")
+
+    def tls_verify(self, enabled: bool = True) -> bool | str:
+        """httpx `verify=` value: the internal CA bundle when present, else system CAs."""
+        if not enabled:
+            return False
+        return self.ca_bundle if self.ca_bundle and Path(self.ca_bundle).is_file() else True
 
     @property
     def smb_path_list(self) -> list[str]:
@@ -184,12 +206,29 @@ class LLMClient:
     model: str
     temperature: float = 0.1
     timeout_s: float = 120.0
+    max_tokens: int = 2048
+    api_key: str = ""
+    verify: bool | str = True
     _http: httpx.AsyncClient | None = field(default=None, repr=False)
+    _json_mode_supported: bool = field(default=True, repr=False)
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
-            self._http = httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout_s)
+            headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+            from app.connectors.readonly import ssl_context
+
+            self._http = httpx.AsyncClient(base_url=self.base_url.rstrip("/") + "/", timeout=self.timeout_s,
+                                           headers=headers, verify=ssl_context(self.verify))
         return self._http
+
+    async def health(self) -> dict[str, Any]:
+        """GET /models: is the server up and serving the configured model?"""
+        if self.provider == "stub":
+            return {"ok": True, "provider": "stub", "models": []}
+        r = await self._client().get("models", timeout=10)
+        r.raise_for_status()
+        ids = [m.get("id") for m in r.json().get("data", [])]
+        return {"ok": self.model in ids, "provider": self.provider, "models": ids}
 
     async def complete(self, messages: list[ChatMessage], *, json_mode: bool = False) -> str:
         if self.provider == "stub":
@@ -197,13 +236,22 @@ class LLMClient:
         body: dict[str, Any] = {
             "model": self.model,
             "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
             "messages": [m.__dict__ for m in messages],
         }
-        if json_mode:
+        if json_mode and self._json_mode_supported:
             body["response_format"] = {"type": "json_object"}
-        r = await self._client().post("/chat/completions", json=body)
+        r = await self._client().post("chat/completions", json=body)
+        if r.status_code == 400 and "response_format" in body:
+            # Older vLLM / llama.cpp builds reject response_format: retry with a prompt-only JSON request.
+            self._json_mode_supported = False
+            body.pop("response_format")
+            hint = {"role": "system", "content": "Reply with a single JSON object only."}
+            body["messages"] = [*body["messages"], hint]
+            r = await self._client().post("chat/completions", json=body)
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        content = strip_reasoning(r.json()["choices"][0]["message"].get("content") or "")
+        return _strip_json_fence(content) if json_mode else content
 
     async def stream(self, messages: list[ChatMessage]) -> AsyncIterator[str]:
         if self.provider == "stub":
@@ -213,17 +261,46 @@ class LLMClient:
         body = {
             "model": self.model,
             "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
             "stream": True,
             "messages": [m.__dict__ for m in messages],
         }
-        async with self._client().stream("POST", "/chat/completions", json=body) as r:
+        in_think = False
+        async with self._client().stream("POST", "chat/completions", json=body) as r:
             r.raise_for_status()
             async for line in r.aiter_lines():
-                if not line.startswith("data: ") or line.endswith("[DONE]"):
+                if not line.startswith("data:") or line.strip().endswith("[DONE]"):
                     continue
-                delta = json.loads(line[6:])["choices"][0].get("delta", {}).get("content")
+                choices = json.loads(line[5:].strip()).get("choices") or [{}]
+                # Reasoning models (GLM-5.x, Qwen3) may send `reasoning_content` (ignored) or inline <think>.
+                delta = choices[0].get("delta", {}).get("content")
+                if not delta:
+                    continue
+                if "<think>" in delta:
+                    in_think = True
+                    delta = delta.split("<think>", 1)[0]
+                if in_think and "</think>" in delta:
+                    in_think = False
+                    delta = delta.split("</think>", 1)[1].lstrip()
+                elif in_think:
+                    continue
                 if delta:
                     yield delta
+
+
+def strip_reasoning(text: str) -> str:
+    """Drop <think>...</think> blocks some reasoning models emit inline."""
+    import re
+
+    return re.sub(r"<think>.*?</think>\s*", "", text, flags=re.S).strip()
+
+
+def _strip_json_fence(text: str) -> str:
+    t = text.strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[-1].rsplit("```", 1)[0]
+    start, end = t.find("{"), t.rfind("}")
+    return t[start:end + 1] if start >= 0 and end > start else t
 
 
 def _stub_completion(messages: list[ChatMessage], json_mode: bool) -> str:
@@ -250,4 +327,7 @@ def get_llm() -> LLMClient:
         model=s.llm_model,
         temperature=s.llm_temperature,
         timeout_s=s.llm_timeout_s,
+        max_tokens=s.llm_max_tokens,
+        api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", "")) if s.llm_provider != "stub" else "",
+        verify=s.tls_verify(),
     )

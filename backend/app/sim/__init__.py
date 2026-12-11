@@ -1,0 +1,186 @@
+"""Infrastructure simulator: APIC, Avi and Grafana over real HTTP(S).
+
+Built because development happens off-site with no access to the real
+controllers. It reuses the documented-schema fixtures but adds what the
+in-process mocks cannot exercise:
+
+  * the real auth paths: APIC X.509 request-signature verification, Avi HTTP
+    Basic + mandatory X-Avi-Version, Grafana bearer service-account token;
+  * TLS with a private CA (the same trust path as on-prem);
+  * Avi pagination with absolute `next` URLs;
+  * a write tripwire: any non-GET is refused and counted. GET /sim/stats
+    must always show writes == 0.
+
+Run:  python -m app.sim serve      (ports 8443 apic, 8444 avi, 8445 grafana)
+      python -m app.sim seed       (generate creds, load them into OpenBao)
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import httpx
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from app.connectors import fixtures
+
+log = logging.getLogger("mamba.sim")
+STATS: Counter = Counter()
+AVI_PAGE_MAX = 2  # small on purpose so pagination is always exercised
+
+
+def _to_httpx(request: Request, body: bytes) -> httpx.Request:
+    return httpx.Request(request.method, str(request.url), headers=request.headers.raw, content=body)
+
+
+def _to_starlette(resp: httpx.Response) -> Response:
+    return Response(resp.content, status_code=resp.status_code, media_type="application/json")
+
+
+async def _tripwire(system: str, request: Request) -> Response | None:
+    STATS[f"{system}.requests"] += 1
+    if request.method != "GET":
+        STATS[f"{system}.writes"] += 1
+        log.error("WRITE ATTEMPT on %s: %s %s", system, request.method, request.url.path)
+        return JSONResponse({"error": f"simulator: {request.method} refused (Mamba must be read-only)"}, 405)
+    return None
+
+
+# ------------------------------------------------------------------ APIC --- #
+def _parse_cookie(header: str) -> dict[str, str]:
+    out = {}
+    for part in header.split(";"):
+        if "=" in part:
+            k, v = part.strip().split("=", 1)
+            out[k] = v
+    return out
+
+
+def make_apic(users: dict[str, bytes]) -> Starlette:
+    """users: cert DN -> PEM public key (from aaaUserCert)."""
+    keys = {dn: serialization.load_pem_public_key(pem) for dn, pem in users.items()}
+
+    async def handle(request: Request) -> Response:
+        body = await request.body()
+        if (r := await _tripwire("apic", request)) is not None:
+            return r
+        c = _parse_cookie(request.headers.get("cookie", ""))
+        dn, sig = c.get("APIC-Certificate-DN"), c.get("APIC-Request-Signature")
+        if c.get("APIC-Certificate-Algorithm") != "v1.0" or dn not in keys or not sig:
+            STATS["apic.auth_fail"] += 1
+            return _apic_err(403, "Token was invalid (Error: Token timeout)")
+        raw_path = request.scope.get("raw_path") or request.url.path.encode()
+        qs = request.scope.get("query_string", b"")
+        payload = request.method.encode() + raw_path + (b"?" + qs if qs else b"") + body
+        try:
+            keys[dn].verify(base64.b64decode(sig), payload, padding.PKCS1v15(), hashes.SHA256())  # type: ignore[union-attr]
+        except (InvalidSignature, ValueError):
+            STATS["apic.auth_fail"] += 1
+            return _apic_err(403, "Signature verification failed")
+        return _to_starlette(fixtures.apic_handler(_to_httpx(request, body)))
+
+    return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
+
+
+def _apic_err(code: int, text: str) -> JSONResponse:
+    return JSONResponse({"totalCount": "1", "imdata": [{"error": {"attributes": {"code": str(code), "text": text}}}]},
+                        code)
+
+
+# ------------------------------------------------------------------- Avi --- #
+def make_avi(username: str, password: str) -> Starlette:
+    expected = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
+
+    async def handle(request: Request) -> Response:
+        body = await request.body()
+        if (r := await _tripwire("avi", request)) is not None:
+            return r
+        if request.headers.get("authorization") != expected:
+            STATS["avi.auth_fail"] += 1
+            return JSONResponse({"error": "Authentication credentials were not provided."}, 401)
+        if not request.headers.get("x-avi-version"):
+            return JSONResponse({"error": "X-Avi-Version header is required"}, 400)
+        resp = fixtures.avi_handler(_to_httpx(request, body))
+        data = resp.json()
+        if resp.status_code == 200 and isinstance(data, dict) and "results" in data:
+            page = int(request.query_params.get("page", "1"))
+            size = min(int(request.query_params.get("page_size", "25")), AVI_PAGE_MAX)
+            items = data["results"]
+            chunk = items[(page - 1) * size: page * size]
+            out: dict[str, Any] = {"count": len(items), "results": chunk}
+            if page * size < len(items):
+                q = dict(request.query_params)
+                q.update(page=str(page + 1), page_size=str(size))
+                out["next"] = str(request.url.replace(query=httpx.QueryParams(q).__str__()))
+            return JSONResponse(out)
+        return _to_starlette(resp)
+
+    return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
+
+
+# --------------------------------------------------------------- Grafana --- #
+def make_grafana(token: str) -> Starlette:
+    async def handle(request: Request) -> Response:
+        body = await request.body()
+        if (r := await _tripwire("grafana", request)) is not None:
+            return r
+        if request.headers.get("authorization") != f"Bearer {token}":
+            STATS["grafana.auth_fail"] += 1
+            return JSONResponse({"message": "invalid API key"}, 401)
+        return _to_starlette(fixtures.grafana_handler(_to_httpx(request, body)))
+
+    return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
+
+
+_ALL = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+
+
+async def stats(_: Request) -> JSONResponse:
+    return JSONResponse(dict(STATS))
+
+
+# ------------------------------------------------------------ creds/seed --- #
+APIC_USER, APIC_CERT, AVI_USER = "mamba-ro", "mamba", "mamba-ro"
+
+
+def generate_creds(data_dir: Path) -> dict[str, Any]:
+    """Create (once) the simulated read-only service accounts."""
+    import secrets
+
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    f = data_dir / "creds.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    creds = {
+        "apic": {"username": APIC_USER, "cert_name": APIC_CERT,
+                 "private_key_pem": key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                      serialization.NoEncryption()).decode(),
+                 "public_key_pem": key.public_key().public_bytes(
+                     serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()},
+        "avi": {"username": AVI_USER, "password": secrets.token_urlsafe(18)},
+        "grafana": {"token": "glsa_" + secrets.token_urlsafe(24)},
+    }
+    f.write_text(json.dumps(creds))
+    f.chmod(0o600)
+    return creds
+
+
+def apps_from_creds(creds: dict[str, Any]) -> tuple[Starlette, Starlette, Starlette]:
+    dn = f"uni/userext/user-{creds['apic']['username']}/usercert-{creds['apic']['cert_name']}"
+    return (make_apic({dn: creds["apic"]["public_key_pem"].encode()}),
+            make_avi(creds["avi"]["username"], creds["avi"]["password"]),
+            make_grafana(creds["grafana"]["token"]))

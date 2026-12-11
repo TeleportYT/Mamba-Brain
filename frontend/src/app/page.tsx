@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { BookOpen, CalendarClock, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
+import { BookOpen, CalendarClock, ClipboardList, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
 import { api, getToken, setToken, subscribeLive, type Alert, type BrainStatus, type Suggestion, type TraceEvent, type User } from "@/lib/api";
 import { CriticalEnvPanel } from "@/components/CriticalEnvPanel";
 import { MambaCoreOrb } from "@/components/MambaCoreOrb";
@@ -9,10 +9,11 @@ import { SuggestionsPanel } from "@/components/SuggestionsPanel";
 import { CommandChatDock, type ChatDockHandle } from "@/components/CommandChatDock";
 import { MemoryReviewModal } from "@/components/MemoryReviewModal";
 import { ConnectPcDialog, KnowledgeBaseDrawer, WatcherScheduleDrawer } from "@/components/Drawers";
+import { TasksDrawer } from "@/components/TasksDrawer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
-type Drawer = null | "kb" | "memory" | "watchers" | "connect";
+type Drawer = null | "kb" | "memory" | "watchers" | "connect" | "tasks";
 
 export default function MissionControl() {
   const router = useRouter();
@@ -65,6 +66,7 @@ export default function MissionControl() {
         <Badge className="ml-2"><ShieldCheck size={10} className="mr-1" />read-only</Badge>
         {brain?.demo_mode && <Badge severity="warning">demo mode</Badge>}
         <nav className="ml-auto flex items-center gap-1">
+          <Button variant="ghost" size="sm" onClick={() => setDrawer("tasks")}><ClipboardList size={13} />Tasks</Button>
           <Button variant="ghost" size="sm" onClick={() => setDrawer("kb")}><BookOpen size={13} />Knowledge Base</Button>
           <Button variant="ghost" size="sm" onClick={() => setDrawer("memory")}>
             <Inbox size={13} />Memory Approvals{brain?.pending_memory ? <Badge severity="major" className="ml-1">{brain.pending_memory}</Badge> : null}
@@ -93,6 +95,7 @@ export default function MissionControl() {
       <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} />
       <MemoryReviewModal open={drawer === "memory"} onOpenChange={(b) => setDrawer(b ? "memory" : null)} isAdmin={isAdmin} />
       <WatcherScheduleDrawer open={drawer === "watchers"} onOpenChange={(b) => setDrawer(b ? "watchers" : null)} isAdmin={isAdmin} />
+      <TasksDrawer open={drawer === "tasks"} onOpenChange={(b) => setDrawer(b ? "tasks" : null)} />
       <ConnectPcDialog open={drawer === "connect"} onOpenChange={(b) => setDrawer(b ? "connect" : null)} />
     </main>
   );

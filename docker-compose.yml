@@ -1,20 +1,41 @@
-# Mamba Brain - on-prem stack.
-#   docker compose up --build
-# UI:  http://localhost:3000   API: http://localhost:8000/docs   MCP: http://localhost:8000/mcp/
+# Mamba Brain - on-prem, air-gapped stack.
+#
+#   Connected PC:  offline/build-bundle.sh      -> builds/pulls every image, bge-m3, LLM weights
+#   On-prem:       offline/install.sh           -> docker load + compose up --no-build + self-check
+#
+# Nothing in this stack downloads anything at runtime. The LLM is your existing on-prem
+# OpenAI-compatible AI API (MAMBA_LLM_BASE_URL / MAMBA_LLM_MODEL). Optional overlays:
+#   -f docker-compose.llm.yml   self-hosted vLLM, only if you ever need Mamba's own model
+#   -f docker-compose.sim.yml   APIC/Avi/Grafana simulator (off-site testing)
+#
+# UI / API / MCP:  https://${MAMBA_HOSTNAME}/   (/api/docs, /mcp/)
 name: mamba-brain
 
+x-offline-env: &offline-env
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_HUB_DISABLE_TELEMETRY: "1"
+  DO_NOT_TRACK: "1"
+  FASTMCP_CHECK_FOR_UPDATES: "off"
+  OTEL_SDK_DISABLED: "true"
+
 x-backend-env: &backend-env
+  <<: *offline-env
   MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-true}
+  MAMBA_AUTH_MODE: ${MAMBA_AUTH_MODE:-}
+  MAMBA_CA_BUNDLE: /certs/ca.pem
+  MAMBA_CORS_ORIGINS: https://${MAMBA_HOSTNAME:-mamba.lab}
   MAMBA_POSTGRES_HOST: postgres
   MAMBA_POSTGRES_USER: ${POSTGRES_USER:-mamba}
   MAMBA_POSTGRES_DB: ${POSTGRES_DB:-mamba}
   MAMBA_REDIS_URL: redis://redis:6379/0
-  BAO_ADDR: ${BAO_ADDR:-http://openbao:8200}
+  BAO_ADDR: http://openbao:8200
   BAO_APPROLE_DIR: /run/mamba-approle
   MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-stub}
-  MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-http://vllm:8000/v1}
-  MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-Qwen/Qwen2.5-32B-Instruct}
+  MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-https://ai.dc.local/v1}
+  MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-z-ai/glm-5.3-flash}
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
+  MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
   MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
   MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
@@ -28,6 +49,11 @@ x-backend-env: &backend-env
   MAMBA_TZ: ${MAMBA_TZ:-Asia/Jerusalem}
   MAMBA_NIGHTLY_AUDIT_CRON: ${MAMBA_NIGHTLY_AUDIT_CRON:-0 2 * * *}
 
+x-backend-volumes: &backend-volumes
+  - approle:/run/mamba-approle:ro
+  - ./models:/models:ro
+  - ./tls/ca.pem:/certs/ca.pem:ro
+
 services:
   openbao:
     image: openbao/openbao:2.4.1
@@ -38,16 +64,12 @@ services:
     volumes:
       - ./openbao/server.hcl:/openbao/config/server.hcl:ro
       - bao-data:/openbao/file
-    ports: ["127.0.0.1:8200:8200"]
+    ports: ["127.0.0.1:8200:8200"]   # admin access from the host only
     healthcheck:
-      # 'bao status' exits 2 when sealed / uninitialised, which is fine for liveness.
       test: ["CMD-SHELL", "bao status >/dev/null 2>&1; [ $$? -ne 1 ]"]
       interval: 5s
       retries: 20
 
-  # One-shot: initialise + unseal OpenBao, load read-only policies, create the
-  # AppRole, generate the Postgres password, and hand role_id/secret_id to the
-  # backend over a private volume. Idempotent.
   openbao-init:
     image: openbao/openbao:2.4.1
     entrypoint: ["/bin/sh", "/bootstrap/bootstrap.sh"]
@@ -64,7 +86,7 @@ services:
     restart: "no"
 
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.0-pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mamba}
       POSTGRES_DB: ${POSTGRES_DB:-mamba}
@@ -89,15 +111,13 @@ services:
       retries: 20
 
   backend:
+    image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
     build:
       context: ./backend
       args:
-        INSTALL_ML: ${INSTALL_ML:-false}
+        INSTALL_ML: ${INSTALL_ML:-true}
     environment: *backend-env
-    volumes:
-      - approle:/run/mamba-approle:ro
-      - hf-cache:/models
-    ports: ["8000:8000"]
+    volumes: *backend-volumes
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -108,28 +128,34 @@ services:
       retries: 30
 
   # Scheduler: 2-min critical pollers, 15-min SMB indexer, 02:00 nightly audit.
-  # Runs separately so scaling the API never duplicates jobs.
   worker:
-    build:
-      context: ./backend
-      args:
-        INSTALL_ML: ${INSTALL_ML:-false}
+    image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
     command: ["python", "-m", "app.worker"]
     environment: *backend-env
-    volumes:
-      - approle:/run/mamba-approle:ro
-      - hf-cache:/models
+    volumes: *backend-volumes
     depends_on:
       backend: { condition: service_healthy }
 
   frontend:
+    image: mamba-brain/frontend:${MAMBA_VERSION:-0.2.0}
     build:
       context: ./frontend
       args:
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-    ports: ["3000:3000"]
+        NEXT_PUBLIC_API_URL: ""   # same origin, via the TLS proxy
     depends_on:
       backend: { condition: service_healthy }
+
+  # TLS termination for UI, API, SSE and MCP. Certs: ./tls (see tls/README.md).
+  proxy:
+    image: nginx:1.27-alpine
+    ports: ["443:443", "80:80"]
+    volumes:
+      - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./tls/server.crt:/etc/nginx/tls/server.crt:ro
+      - ./tls/server.key:/etc/nginx/tls/server.key:ro
+    depends_on:
+      backend: { condition: service_healthy }
+      frontend: { condition: service_started }
 
 volumes:
   bao-data:
@@ -138,4 +164,3 @@ volumes:
   pg-secret:
   pg-data:
   redis-data:
-  hf-cache:

@@ -1,0 +1,43 @@
+# Off-site testing: real connectors + real auth against simulated APIC/Avi/Grafana over TLS.
+#   docker compose -f docker-compose.yml -f docker-compose.sim.yml up -d
+#   curl -k https://localhost:8443/sim/stats   (writes must stay 0)
+x-sim-env: &sim-env
+  MAMBA_DEMO_MODE: "false"
+  MAMBA_AUTH_MODE: demo
+  MAMBA_APIC_URL: https://sim:8443
+  MAMBA_AVI_URL: https://sim:8444
+  MAMBA_GRAFANA_URL: https://sim:8445
+  MAMBA_LOCAL_DOCS_DIR: /app/sample_docs
+
+services:
+  sim-seed:
+    image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    command: ["python", "-m", "app.sim", "seed"]
+    user: "0"   # must read the OpenBao bootstrap token (root-only file); chowns sim-data back
+    environment:
+      BAO_ADDR: http://openbao:8200
+    volumes: [sim-data:/sim-data, bao-keys:/keys:ro]
+    depends_on:
+      openbao-init: { condition: service_completed_successfully }
+    restart: "no"
+
+  sim:
+    image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    command: ["python", "-m", "app.sim", "serve"]
+    volumes:
+      - sim-data:/sim-data
+      - ./tls/server.crt:/certs/server.crt:ro
+      - ./tls/server.key:/certs/server.key:ro
+    ports: ["127.0.0.1:8443:8443", "127.0.0.1:8444:8444", "127.0.0.1:8445:8445"]
+    depends_on:
+      sim-seed: { condition: service_completed_successfully }
+
+  backend:
+    environment: *sim-env
+    depends_on:
+      sim: { condition: service_started }
+  worker:
+    environment: *sim-env
+
+volumes:
+  sim-data:
