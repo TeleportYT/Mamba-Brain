@@ -13,18 +13,31 @@
   --color-major: #ff9f43;
   --color-warn: #f7d154;
   --color-info: #6aa8ff;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-edge-2: #263447;
+  /* System font stacks only: nothing is fetched at runtime (air-gapped). */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Hebrew", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 
+html { color-scheme: dark; }
 html, body { background: var(--color-bg); color: var(--color-text); height: 100%; }
-body { font-feature-settings: "tnum"; }
+body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 14px; }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: #223042; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #2d3f56; }
+* { scrollbar-width: thin; scrollbar-color: #223042 transparent; }
+
+/* Panel label: one consistent style for every section heading. */
+.label { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--color-muted); }
+
+/* Severity stripe on the inline-start edge of a list item. */
+.sev-stripe { position: relative; overflow: hidden; }
+.sev-stripe::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: var(--stripe, var(--color-edge-2)); }
 
 .grid-bg {
   background-image:
-    linear-gradient(rgba(46, 230, 166, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(46, 230, 166, 0.035) 1px, transparent 1px);
+    linear-gradient(rgba(46, 230, 166, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(46, 230, 166, 0.025) 1px, transparent 1px);
   background-size: 32px 32px;
 }
 
@@ -38,3 +51,7 @@ body { font-feature-settings: "tnum"; }
 .prose-mamba ul { list-style: disc; padding-inline-start: 1.2rem; margin: .3rem 0; }
 .prose-mamba strong { color: var(--color-accent); font-weight: 600; }
 .prose-mamba code { font-family: var(--font-mono); font-size: .85em; background: #132033; padding: 0 .25rem; border-radius: 3px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .orb-pulse, .orb-spin, .orb-spin-fast, .animate-pulse, .animate-spin { animation: none !important; }
+}

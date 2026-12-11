@@ -26,9 +26,9 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
   return (
     <Card className="flex h-full min-h-0 flex-col">
       <CardHeader>
-        <CardTitle>Suggestions to Improve</CardTitle>
-        <span className="flex items-center gap-1 font-mono text-[10px] text-muted">
-          <CalendarClock size={11} /> audit 02:00 · last {timeAgo(lastRun?.finished_at)}
+        <CardTitle>Suggestions to Improve{items.length > 0 && <span className="font-mono text-text/70">{items.length}</span>}</CardTitle>
+        <span title="Nightly audit runs at 02:00" className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted">
+          <CalendarClock size={11} /> audit {timeAgo(lastRun?.finished_at)}
         </span>
       </CardHeader>
       <CardContent className="flex-1 space-y-2 overflow-y-auto">
@@ -36,14 +36,14 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
         {items.map((s) => {
           const C = CAT[s.category] ?? { icon: FileWarning, label: s.category };
           return (
-            <div key={s.id} className="rounded-lg border border-edge bg-panel-2 p-3">
+            <div key={s.id} className="group rounded-lg border border-edge bg-panel-2/80 px-3 py-2.5 transition-colors hover:border-edge-2">
               <div className="flex items-center gap-2">
-                <C.icon size={13} className="text-accent-2" />
+                <C.icon size={12} className="text-accent-2" />
                 <span className="text-[10px] uppercase tracking-wider text-muted">{C.label}</span>
-                <Badge severity={s.severity} className="ml-auto">{s.severity}</Badge>
+                <Badge severity={s.severity} className="ms-auto">{s.severity}</Badge>
               </div>
-              <p className="mt-1.5 text-sm font-medium leading-snug" dir="auto">{s.title}</p>
-              <p className="mt-0.5 text-xs text-muted" dir="auto">{s.detail}</p>
+              <p className="mt-1.5 text-[13.5px] font-medium leading-snug" dir="auto">{s.title}</p>
+              <p className="mt-0.5 text-xs leading-snug text-muted" dir="auto">{s.detail}</p>
               {s.status !== "open" && (
                 <p className="mt-1 font-mono text-[10px] text-accent">{s.status}{s.assigned_to ? ` → ${s.assigned_to}` : ""}</p>
               )}
@@ -55,8 +55,8 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
                   <Button size="sm" variant="ghost" type="button" onClick={() => setAssigning(null)}><X size={12} /></Button>
                 </form>
               ) : (
-                <div className="mt-2 flex gap-1.5">
-                  <Button size="sm" variant="outline" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
+                <div className="-ms-2 mt-1.5 flex gap-0.5">
+                  <Button size="sm" variant="ghost" className="text-accent-2 hover:text-accent-2" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
                   <Button size="sm" variant="ghost" onClick={() => onAction(s.id, "dismiss")}>Dismiss</Button>
                   <Button size="sm" variant="ghost" onClick={() => setAssigning(s.id)}><UserPlus size={12} />Assign</Button>
                 </div>

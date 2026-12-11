@@ -9,9 +9,9 @@ const SEV: Record<string, string> = {
   info: "bg-info/15 text-info border-info/40",
 };
 
-export function Badge({ children, className, severity }: { children: React.ReactNode; className?: string; severity?: Severity | string }) {
+export function Badge({ children, className, severity, title }: { children: React.ReactNode; className?: string; severity?: Severity | string; title?: string }) {
   return (
-    <span className={cn("inline-flex items-center rounded border px-1.5 py-px font-mono text-[10px] uppercase tracking-wide",
+    <span title={title} className={cn("inline-flex shrink-0 items-center rounded border px-1.5 py-px font-mono text-[10px] uppercase tracking-wide",
       severity ? SEV[severity] ?? SEV.info : "border-edge text-muted", className)}>
       {children}
     </span>
