@@ -19,6 +19,7 @@ import json
 import sys
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.config import ChatMessage, get_llm, get_settings
@@ -75,7 +76,7 @@ async def _run(system: str, check: str, fn, keys: list[str] | None = None, warn_
         status = OK
         note = ""
         if ef and n and max(ef.values()) == n:
-            status, note = WARN, "a field Mamba needs is empty on every object (format differs from expected)"
+            status, note = WARN, "a field The Watcher needs is empty on every object (format differs from expected)"
         elif ef:
             note = "some objects have empty fields"
         if warn_if_empty and not n:
@@ -111,6 +112,10 @@ async def apic_rows() -> list[Row]:
             rows.append(await _run(sysname, "contracts + providers/consumers", c.contracts,
                                    ["name", "dn", "tenant", "filters", "providers", "consumers"]))
             rows.append(await _run(sysname, "fabric health", lambda c=c: _dict_items(c.fabric_health()), None, True))
+            # the read-only account must be allowed to read the audit log for "what changed?"
+            since = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S")
+            rows.append(await _run(sysname, "audit log (7 days)", lambda c=c, since=since: c.audit_log(since),
+                                   ["created", "user", "ind", "affected"], True))
         finally:
             await c.aclose()
     return rows

@@ -169,6 +169,24 @@ async def get_aci_epgs_and_bds(tenant: str = "", site: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def get_aci_recent_changes(hours: int = 24, contains: str = "", user: str = "", site: str = "") -> list[dict]:
+    """Configuration changes from the APIC audit log of every ACI site (or one `site`), newest first: who,
+    when, which object, created/modified/deleted and old -> new values. Filter by object/description
+    substring or user."""
+    from datetime import UTC, datetime, timedelta
+
+    since = (datetime.now(UTC) - timedelta(hours=max(1, min(hours, 168)))).strftime("%Y-%m-%dT%H:%M:%S")
+    apic = ApicFabric.from_settings(site or None)
+    try:
+        rows = await apic.audit_log(since)
+    finally:
+        await apic.aclose()
+    c, u = contains.lower(), user.lower()
+    return [r for r in rows if c in f"{r['affected']} {r['descr']} {r['changeSet']}".lower()
+            and u in r["user"].lower()] + _site_errors(apic)
+
+
+@mcp.tool(annotations=RO)
 async def find_aci_endpoint(ip_or_mac: str, site: str = "") -> list[dict]:
     """Where is this IP/MAC learned (site, EPG, encap)? Searches every ACI site unless `site` is given."""
     apic = ApicFabric.from_settings(site or None)

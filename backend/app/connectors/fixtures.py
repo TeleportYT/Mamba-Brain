@@ -128,6 +128,8 @@ def _apic_base(request: httpx.Request) -> httpx.Response:
                           "children": [{"aaaUserDomain": {"attributes": {"name": "all"}, "children": [
                               {"aaaUserRole": {"attributes": {"name": "read-all", "privType": "readPriv"}}}]}},
                                        {"aaaUserCert": {"attributes": {"name": "mamba"}}}]}}])
+    if p.endswith("/class/aaaModLR.json"):
+        return _apic_ok(_changes(_DC1_CHANGES))
     if p.endswith("/class/fvCEp.json"):
         return _apic_ok([_mo("fvCEp", mac="00:50:56:AA:BB:01", ip="10.10.20.15",
                              dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP/cep-00:50:56:AA:BB:01", encap="vlan-120")])
@@ -175,6 +177,35 @@ _DC2_NODES = [
 APIC_DEMO_SITES = (("DC1", "https://apic-dc1.demo"), ("DC2", "https://apic-dc2.demo"))
 
 
+# Synthetic audit log (aaaModLR). Several changes line up with faults, the way they do in real life:
+# the BD_APP edit just before F1394, the uplink policy change just before the eth1/49 link-down,
+# the PSU redundancy change on DC2 just before the PSU shutdown fault.
+_DC1_CHANGES = [
+    (dict(minutes=44), "netops-dana", "modification", "uni/infra/hpaths-101_eth1_49",
+     "Interface policy changed on node-101 eth1/49", "speed (Old: 100G, New: 40G)"),
+    (dict(hours=2, minutes=10), "svc-automation", "creation", "uni/tn-PROD/ap-AP_SHOP/epg-EPG_WEB/rscons-C_WEB_HTTP_DUP",
+     "RsCons C_WEB_HTTP_DUP created", "tnVzBrCPName:C_WEB_HTTP_DUP"),
+    (dict(hours=6, minutes=3), "admin", "modification", "uni/tn-PROD/BD-BD_APP",
+     "BD BD_APP modified", "unicastRoute (Old: no, New: yes)"),
+    (dict(hours=6, minutes=4), "admin", "deletion", "uni/tn-PROD/BD-BD_APP/subnet-[10.10.20.1/24]",
+     "Subnet 10.10.20.1/24 deleted", "ip:10.10.20.1/24"),
+    (dict(days=2, hours=1), "netops-dana", "creation", "uni/tn-PROD/brc-C_ANY_ANY_OLD",
+     "Contract C_ANY_ANY_OLD created", "name:C_ANY_ANY_OLD, scope:context"),
+]
+_DC2_CHANGES = [
+    (dict(hours=3, minutes=6), "netops-omer", "modification", "uni/fabric/psuInstP-default",
+     "Power supply redundancy policy modified", "adminRdnM (Old: comb, New: ps-rdn)"),
+    (dict(days=1, hours=4), "admin", "modification", "uni/fabric/fwgrp-DC2-ALL",
+     "Firmware group DC2-ALL modified", "version (Old: n9000-16.0(1h), New: n9000-16.0(3e))"),
+]
+
+
+def _changes(rows) -> list:
+    return [_mo("aaaModLR", id=str(9000 + i), created=_iso(_ago(**d)), user=u, ind=ind, affected=dn, descr=descr,
+                changeSet=cs, trig="config", sessionId="", severity="info")
+            for i, (d, u, ind, dn, descr, cs) in enumerate(rows)]
+
+
 def _apic_dc2_base(request: httpx.Request) -> httpx.Response:
     p = request.url.path
     if p.endswith("/class/faultInst.json"):
@@ -190,6 +221,8 @@ def _apic_dc2_base(request: httpx.Request) -> httpx.Response:
         return _apic_ok([_mo("fabricHealthTotal", dn="topology/health", cur="97")])
     if p.endswith("/class/fvCEp.json"):
         return _apic_ok([])  # the demo endpoint lives in DC1
+    if p.endswith("/class/aaaModLR.json"):
+        return _apic_ok(_changes(_DC2_CHANGES))
     return _apic_base(request)  # tenants, EPGs, BDs and contracts are stretched: same objects on both sites
 
 

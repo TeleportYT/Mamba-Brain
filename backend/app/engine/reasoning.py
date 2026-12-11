@@ -142,6 +142,9 @@ FABRIC_WORDS = re.compile(
 POLICY_WORDS = re.compile(
     r"\b(epgs?|end ?point groups?|tenants?|bds?|bridge[- ]domains?|vrfs?|app(lication)?[- ]profiles?|aps)\b|"
     r"(טננט|טננטים|אפליקציה פרופייל)", re.I)
+CHANGELOG_WORDS = re.compile(
+    r"\b(what changed|changes?|changed|who (changed|touched|modified)|audit log|recent(ly)? (change|edit))\b|"
+    r"(מה השתנה|שינויים|מי שינה|לוג שינויים)", re.I)
 ROUTING_WORDS = re.compile(r"static route|l3out|pbr|border|bgp|ospf|default gateway|next[- ]hop|ניתוב", re.I)
 
 INVENTORY_MAX_EPGS = 300  # per site; beyond that list counts per tenant to keep the prompt small
@@ -215,6 +218,12 @@ def _severities(include_minor: bool) -> tuple[str, ...]:
     return ("critical", "major", "minor", "warning") if include_minor else ("critical", "major")
 
 
+def _since(hours: int) -> str:
+    from datetime import UTC, timedelta
+
+    return (datetime.now(UTC) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+
+
 _NODE_IN_DN = re.compile(r"/node-(\d+)/")
 
 
@@ -246,6 +255,12 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
         name_contains={**_S, "description": "EPG/BD/AP name substring"})),
     ("aci_contracts", "Live ACI contracts with filters, provider and consumer EPGs. `contains` matches the "
      "contract, tenant or any EPG name.", _p("", contains=_S, site=_SITE)),
+    ("aci_recent_changes", "Configuration changes made on the APIC (its audit log): who changed what object, "
+     "when, created/modified/deleted and the old -> new values. Use for 'what changed?', 'who touched X?', and "
+     "to check whether a fault or alert started right after a change.",
+     _p("", hours={"type": "integer", "description": "look back this many hours (default 24, max 168)"},
+        contains={**_S, "description": "object DN / description / change substring"},
+        user={**_S, "description": "user name substring"}, site=_SITE)),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -436,6 +451,26 @@ class Reasoner:
             out.append(self._add("live", f"APIC endpoint lookup {a}",
                                  (json.dumps(eps) if eps else "not learned in the fabric") + where, system="apic"))
         return out
+
+    async def add_changes(self, hours: int = 24, contains: str = "", user: str = "",
+                          site: str = "") -> list[Evidence]:
+        hours = max(1, min(int(hours or 24), 168))
+        rows = await self._read(f"changes:{hours}", lambda: self.apic.audit_log(_since(hours)))
+        rel = [r for r in rows if (not site or not r.get("site") or r["site"].lower() == site.lower())
+               and _has(f"{r['affected']} {r['descr']} {r['changeSet']}", contains) and _has(r["user"], user)]
+        what = f"last {hours}h" + (f", matching '{contains}'" if contains else "") + (f", by '{user}'" if user else "")
+        if not rel:
+            return [self._add("live", f"APIC configuration changes ({what})", "no changes", system="apic")]
+        by_user: dict[str, int] = {}
+        for r in rel:
+            by_user[r["user"]] = by_user.get(r["user"], 0) + 1
+        lines = [f"{len(rel)} change(s); by user: " + ", ".join(f"{u} {n}" for u, n in sorted(by_user.items()))]
+        lines += [f"{'[' + r['site'] + '] ' if r.get('site') else ''}{_when(r['created']).removeprefix('since ')} "
+                  f"{r['user']} {r['ind']} {r['affected']}: {r['descr']}"
+                  + (f" | {r['changeSet'][:200]}" if r["changeSet"] else "") for r in rel[:MAX_ROWS]]
+        if len(rel) > MAX_ROWS:
+            lines.append(f"(+{len(rel) - MAX_ROWS} older; narrow by object, user or hours)")
+        return [self._add("live", f"APIC configuration changes ({what})", "\n".join(lines), system="apic")]
 
     async def add_faults(self, keys: list[str] | None = None, site: str = "", include_minor: bool = False,
                          node_ids: set[str] | None = None) -> list[Evidence]:
@@ -672,6 +707,8 @@ class Reasoner:
                     await self.add_bd_details(ents["bd"])
             if "ip" in ents:
                 await self.add_endpoints(ents["ip"])
+            if CHANGELOG_WORDS.search(question):
+                await self.add_changes()
             if any(k in ents for k in ("node", "epg", "bd")) or not ents:
                 await self.add_faults([v for k in ("node", "epg", "bd") for v in ents.get(k, [])],
                                       node_ids={re.sub(r"\D", "", n) for n in ents.get("node", [])} - {""})
@@ -713,6 +750,9 @@ class Reasoner:
                 return await self.add_policy_inventory([str(a.get("tenant", ""))], s, str(a.get("name_contains", "")))
             case "aci_contracts":
                 return await self.add_contracts(contains=str(a.get("contains", "")), site=s)
+            case "aci_recent_changes":
+                return await self.add_changes(int(a.get("hours", 24)), str(a.get("contains", "")),
+                                              str(a.get("user", "")), s)
             case "aci_find_endpoint":
                 return await self.add_endpoints([str(a["ip_or_mac"])])
             case "avi_virtual_services":
@@ -754,6 +794,9 @@ class Reasoner:
                     jobs.append(self._read(f"faults:{','.join(sev)}", lambda sev=sev: self.apic.faults(sev)))
                 else:
                     jobs.append(self._read(key, readers[key]))
+            if c.get("name") == "aci_recent_changes":
+                h = max(1, min(int(args.get("hours") or 24), 168))
+                jobs.append(self._read(f"changes:{h}", lambda h=h: self.apic.audit_log(_since(h))))
             if c.get("name") == "aci_find_endpoint" and args.get("ip_or_mac"):
                 a = str(args["ip_or_mac"])
                 jobs.append(self._read(f"ep:{a.lower()}", lambda a=a: self.apic.find_endpoint(a)))
