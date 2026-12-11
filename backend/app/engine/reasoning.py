@@ -97,6 +97,7 @@ How to work:
 - Small talk needs no tools: answer briefly and naturally, then offer something concrete you can check.
 - Tool results are numbered [L#] (live), [S#] (documents) and [C#] (automatic pre-flight checks). Cite them.
 - Copy facts exactly as the evidence states them: node role, pod and site, member counts, versions, times.
+  Say a pool is single-member only when one member is configured; when members are down, say "N of M up".
   Times are already local with their age ("since 14:05 (2h 10m ago)"): quote them, don't recompute.
   "On the panel since" is when the Watcher first saw an alert, not when the problem started.
 - Be brief: engineers read this during incidents. Lead with the answer, keep it under about 150 words,
@@ -279,6 +280,7 @@ class Reasoner:
         # where the time goes: one entry per model round, plus when the user saw the first words
         self.timing: dict[str, Any] = {"rounds": [], "first_words_s": None, "total_s": None}
         self._t0 = time.monotonic()
+        self._first_data: float | None = None
 
     async def _step(self, step: str, detail: str, **data: Any) -> dict:
         ev = {"type": "trace", "step": step, "detail": detail, "t": round(time.time(), 3), **data}
@@ -800,7 +802,7 @@ class Reasoner:
                 msgs.append(ChatMessage("system", "Tool budget used up. Answer now from the evidence above, and "
                                         "list what you could not check."))
             buf, flushed, calls = "", False, []
-            t_round = time.monotonic()
+            t_round, self._first_data = time.monotonic(), None
             stream = (self.llm.stream_events(msgs) if last else self.llm.stream_chat(msgs, TOOLS))
             async for kind, val in self._heartbeat(stream):
                 if kind == "trace":
@@ -817,8 +819,10 @@ class Reasoner:
                 elif kind == "tool_calls":
                     calls = val
             model_s = round(time.monotonic() - t_round, 1)
+            # waiting = queue/prefill before the endpoint sent anything (thinking counts as data)
+            wait_s = round(self._first_data - t_round, 1) if self._first_data else model_s
             if not calls:
-                self.timing["rounds"].append({"model_s": model_s, "tools": 0, "tools_s": 0.0})
+                self.timing["rounds"].append({"model_s": model_s, "wait_s": wait_s, "tools": 0, "tools_s": 0.0})
                 if buf and not flushed:
                     self._first_words()
                     yield {"type": "token", "text": buf}
@@ -832,7 +836,7 @@ class Reasoner:
                 detail, text = await self._tool_result(c)
                 yield await self._step("observe", detail)
                 msgs.append(ChatMessage("tool", text, tool_call_id=c["id"]))
-            self.timing["rounds"].append({"model_s": model_s, "tools": len(calls),
+            self.timing["rounds"].append({"model_s": model_s, "wait_s": wait_s, "tools": len(calls),
                                           "tools_s": round(time.monotonic() - t_tools, 1)})
             yield self._citations()
 
@@ -876,6 +880,13 @@ class Reasoner:
                     return
                 if kind == "error":
                     raise val
+                if kind == "retry":
+                    self.timing["retries"] = self.timing.get("retries", 0) + 1
+                    t0 = time.monotonic()
+                    yield "trace", await self._step("answer", f"Model endpoint busy ({val}): trying again")
+                    continue
+                if self._first_data is None:
+                    self._first_data = time.monotonic()
                 if kind == "thinking":
                     if not thinking and not started:
                         thinking = True

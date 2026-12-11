@@ -232,6 +232,13 @@ sometimes right. Every answer prints when its first words appeared and how long 
 tools took. Run it in demo mode or against the simulator only: it prints
 answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
 
+**Is it The Watcher or the endpoint?** Each eval answer prints every model call as `Ns (waited Ms)`, where
+"waited" is the time before the endpoint sent anything. Calls that time out or get 429/502/503/504 before any
+words arrive are retried (`MAMBA_LLM_RETRIES`, default 2, after 2 s then 8 s), and evals count an answer that
+still fails as `ENDPOINT`, apart from wrong answers. `python -m app.llmprobe` times the endpoint alone:
+`--list` shows the served models, and `--model A --model B` compares them, plain and with The Watcher's tools.
+Use it to pick a faster dev model, and run it on-prem to see the real AI API's latency.
+
 **LLM latency:** GLM-5.x reasons at `max` effort by default, which is slow. The Watcher sends
 `reasoning_effort=low` (`MAMBA_LLM_REASONING_EFFORT`, dropped automatically if the endpoint rejects it) and
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress

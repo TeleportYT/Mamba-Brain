@@ -38,6 +38,7 @@ x-backend-env: &backend-env
   MAMBA_LLM_TIMEOUT_S: ${MAMBA_LLM_TIMEOUT_S:-180}
   MAMBA_LLM_TOOLS: ${MAMBA_LLM_TOOLS:-auto}
   MAMBA_LLM_TOOL_ROUNDS: ${MAMBA_LLM_TOOL_ROUNDS:-6}
+  MAMBA_LLM_RETRIES: ${MAMBA_LLM_RETRIES:-2}
   MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
