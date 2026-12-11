@@ -247,12 +247,14 @@ def large_fabric(site: str = "BIG", tenants: int = 25, epgs: int = 10_000, bds: 
         return _LARGE[site]
     rnd = random.Random(f"mamba-{site}")
     pfx = site.lower()
+    # each site runs its own release (like real separate APIC clusters), so cross-site checks have something to see
+    rel = ("n9000-16.0(7e)", "n9000-16.1(2f)", "n9000-16.0(9d)")[sum(map(ord, site)) % 3]
     tn = [f"TN-{i:02d}" for i in range(tenants)]
     nodes = [_node(1, i + 1, f"{pfx}-apic{i + 1}", "controller", "APIC-SERVER-M4", "6.0(7e)") for i in range(3)]
-    nodes += [_node(1 + i % 2, 1000 + i, f"{pfx}-spine-{1000 + i}", "spine", "N9K-C9364C-GX", "n9000-16.0(7e)")
+    nodes += [_node(1 + i % 2, 1000 + i, f"{pfx}-spine-{1000 + i}", "spine", "N9K-C9364C-GX", rel)
               for i in range(8)]
     nodes += [_node(1 + i % 2, 100 + i, f"{pfx}-leaf-{100 + i}", "leaf", "N9K-C93180YC-FX3",
-                    "n9000-16.0(3e)" if i % 50 == 0 else "n9000-16.0(7e)", "inactive" if i % 97 == 0 else "active")
+                    "n9000-16.0(3e)" if i % 50 == 0 else rel, "inactive" if i % 97 == 0 else "active")
               for i in range(leaves)]
     epg_mos, bd_mos, c_mos, prov, cons, f_mos, ep_mos = [], [], [], [], [], [], []
     for i in range(epgs):
