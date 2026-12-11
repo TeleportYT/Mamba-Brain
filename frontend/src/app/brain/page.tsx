@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Activity, ArrowLeft, BookOpen, Database, FileText, Network, Radar, Scale, Search, ShieldCheck, Sparkles, ThumbsUp, Wrench,
 } from "lucide-react";
-import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent } from "@/lib/api";
+import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { KnowledgeMap, docColor } from "@/components/KnowledgeMap";
@@ -26,13 +26,16 @@ export default function BrainPage() {
   const router = useRouter();
   const [map, setMap] = useState<BrainMap | null>(null);
   const [status, setStatus] = useState<BrainStatus | null>(null);
+  const [usage, setUsage] = useState<UsageMetrics | null>(null);
   const [trace, setTrace] = useState<TraceEvent[]>([]);
   const [hover, setHover] = useState<number | null>(null);
   const [pulse, setPulse] = useState(0);
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [m, s] = await Promise.allSettled([api.brainMap(), api.brain()]);
+    const [m, s, u] = await Promise.allSettled([api.brainMap(), api.brain(), api.usage(30)]);
+    // older backends have no /api/metrics/usage: the vital-signs strip just stays hidden
+    setUsage(u.status === "fulfilled" && u.value && typeof u.value.questions === "number" ? u.value : null);
     if (m.status === "fulfilled") { setMap(m.value); setErr(null); }
     else setErr("The brain map isn't available on this backend yet.");
     if (s.status === "fulfilled") setStatus(s.value);
@@ -146,6 +149,8 @@ export default function BrainPage() {
             </div>
           </Card>
 
+          {usage && <VitalSigns u={usage} />}
+
           <Card className="shrink-0">
             <div className="flex items-stretch gap-1.5 p-2.5">
               {PIPELINE.map((p, i) => {
@@ -197,11 +202,12 @@ export default function BrainPage() {
             <CardHeader><CardTitle><Wrench size={12} className="text-accent" />Abilities</CardTitle><span className="font-mono text-[10px] text-muted">{map?.tools.length ?? 0} tools</span></CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-y-auto">
               <div className="flex flex-wrap gap-1.5">
-                {(map?.tools ?? []).map((t) => (
-                  <span key={t.name} title={t.description}
+                {[...(map?.tools ?? [])].sort((a, b) => (usage?.tools[b.name] ?? 0) - (usage?.tools[a.name] ?? 0)).map((t) => (
+                  <span key={t.name} title={`${t.description}${usage ? `\n\nUsed ${usage.tools[t.name] ?? 0}× in the last ${usage.days} days` : ""}`}
                         className={cn("cursor-help rounded-md border px-2 py-1 font-mono text-[10.5px] transition-all",
                           usedTools.has(t.name) ? "border-accent bg-accent/10 text-accent shadow-[0_0_14px_-4px_var(--color-accent)]" : "border-edge text-muted hover:text-text")}>
                     {t.name === "search_team_docs" && <Search size={10} className="me-1 inline" />}{t.name}
+                    {usage?.tools[t.name] ? <span className="ms-1.5 text-accent/80">×{usage.tools[t.name]}</span> : null}
                   </span>
                 ))}
               </div>
@@ -230,6 +236,64 @@ export default function BrainPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+function fmtSecs(s: number | null | undefined) {
+  if (s === null || s === undefined) return "–";
+  return s < 10 ? `${s.toFixed(1)}s` : `${Math.round(s)}s`;
+}
+
+/** Last N days at a glance: how much it is used, how fast, how well. */
+function VitalSigns({ u }: { u: UsageMetrics }) {
+  // the API lists only days with activity: pad to the whole window so quiet days show as gaps
+  const byDay = new Map(u.daily.map((d) => [d.day, d]));
+  const last = u.daily.length ? new Date(u.daily[u.daily.length - 1].day + "T12:00:00") : new Date();
+  const days = Array.from({ length: u.days }, (_, i) => {
+    const t = new Date(last); t.setDate(t.getDate() - (u.days - 1 - i));
+    const key = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
+    return byDay.get(key) ?? { day: key, questions: 0, failed: 0 };
+  });
+  const max = Math.max(1, ...days.map((d) => d.questions));
+  const W = 160, H = 34, n = days.length;
+  const bw = W / n;
+  const sat = u.feedback.satisfaction;
+  return (
+    <Card className="shrink-0">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-3.5 py-2.5">
+        <span className="label hidden 2xl:inline">Vital signs · {u.days} days</span>
+        <Vital label="Questions" value={u.questions} sub={`${u.users} ${u.users === 1 ? "person" : "people"}`} />
+        <Vital label="Median answer" value={fmtSecs(u.latency_s.median)} sub={`p90 ${fmtSecs(u.latency_s.p90)}`} />
+        <Vital label="Satisfaction" value={sat === null ? "–" : `${Math.round(sat * 100)}%`}
+               sub={u.feedback.up + u.feedback.down ? `${u.feedback.up} up · ${u.feedback.down} down` : "no ratings yet"} tone={sat !== null && sat < 0.6 ? "warn" : undefined} />
+        <Vital label="Failed" value={`${Math.round(u.failure_rate * 100)}%`} sub={`${u.failed} of ${u.questions}`} tone={u.failure_rate > 0.1 ? "crit" : undefined} />
+        <div className="ms-auto flex flex-col items-end"><svg viewBox={`0 0 ${W} ${H}`} className="h-9 w-28 xl:w-40" aria-label={`questions per day, last ${u.days} days`}>
+          {days.map((d, i) => {
+            const h = d.questions === 0 ? 1 : Math.max(2, (d.questions / max) * (H - 4));
+            return (
+              <g key={d.day}>
+                <title>{`${d.day}: ${d.questions} question${d.questions === 1 ? "" : "s"}${d.failed ? `, ${d.failed} failed` : ""}`}</title>
+                <rect x={i * bw + bw * 0.15} y={H - h} width={Math.max(1, bw * 0.7)} height={h} rx={1} fill={d.questions ? "var(--color-accent)" : "var(--color-edge-2)"} opacity={0.85} />
+                {/* full-height hit target so the tooltip works on short bars too */}
+                <rect x={i * bw} y={0} width={bw} height={H} fill="transparent" />
+              </g>
+            );
+          })}
+        </svg><span className="font-mono text-[9.5px] text-muted">questions / day · {u.days}d</span></div>
+      </div>
+    </Card>
+  );
+}
+
+function Vital({ label, value, sub, tone }: { label: string; value: number | string; sub: string; tone?: "warn" | "crit" }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[10px] uppercase tracking-wider text-muted">{label}</div>
+      <div className="flex items-baseline gap-1.5">
+        <span className={cn("text-base font-semibold tabular-nums", tone === "crit" ? "text-crit" : tone === "warn" ? "text-major" : "text-text")}>{value}</span>
+        <span className="truncate font-mono text-[10px] text-muted">{sub}</span>
+      </div>
+    </div>
   );
 }
 
