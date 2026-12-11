@@ -134,6 +134,45 @@ _FABRIC_NODES = [
 ]
 
 
+# Second ACI site (its own APIC cluster). Deliberately one release behind DC1, so the
+# cross-site version check has something to say, and with its own hardware fault.
+_DC2_NODES = [
+    _node(1, 1, "dc2-apic1", "controller", "APIC-SERVER-M4", "6.0(3e)"),
+    _node(1, 2, "dc2-apic2", "controller", "APIC-SERVER-M4", "6.0(3e)"),
+    _node(1, 3, "dc2-apic3", "controller", "APIC-SERVER-M4", "6.0(3e)"),
+    _node(1, 1201, "dc2-spine-1", "spine", "N9K-C9364C-GX", "n9000-16.0(3e)"),
+    _node(1, 1202, "dc2-spine-2", "spine", "N9K-C9364C-GX", "n9000-16.0(3e)"),
+    _node(1, 1101, "dc2-leaf-1", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(3e)"),
+    _node(1, 1102, "dc2-leaf-2", "leaf", "N9K-C93180YC-FX3", "n9000-16.0(3e)"),
+    _node(1, 1111, "dc2-border-leaf-1", "leaf", "N9K-C93600CD-GX", "n9000-16.0(3e)"),
+    _node(1, 1112, "dc2-border-leaf-2", "leaf", "N9K-C93600CD-GX", "n9000-16.0(3e)"),
+]
+
+APIC_DEMO_SITES = (("DC1", "https://apic-dc1.demo"), ("DC2", "https://apic-dc2.demo"))
+
+
+def apic_dc2_handler(request: httpx.Request) -> httpx.Response:
+    p = request.url.path
+    if p.endswith("/class/faultInst.json"):
+        return _apic_ok([_mo("faultInst", code="F1451", severity="major", lc="raised",
+                             dn="topology/pod-1/node-1202/sys/ch/psuslot-2/psu/fault-F1451",
+                             descr="Power supply shutdown. (serial number DTM2133012X)",
+                             created=_iso(_now() - timedelta(hours=3)), cause="equipment-offline")])
+    if p.endswith("/class/fabricNode.json"):
+        return _apic_ok([_mo("fabricNode", **n) for n in _DC2_NODES])
+    if p.endswith("/class/fabricPod.json"):
+        return _apic_ok([_mo("fabricPod", id="1", dn="topology/pod-1", podType="physical")])
+    if p.endswith("/class/fabricHealthTotal.json"):
+        return _apic_ok([_mo("fabricHealthTotal", dn="topology/health", cur="97")])
+    if p.endswith("/class/fvCEp.json"):
+        return _apic_ok([])  # the demo endpoint lives in DC1
+    return apic_handler(request)  # tenants, EPGs, BDs and contracts are stretched: same objects on both sites
+
+
+def apic_handler_for(site: str):
+    return apic_dc2_handler if site.upper() == "DC2" else apic_handler
+
+
 def _apic_ok(items: list) -> httpx.Response:
     return httpx.Response(200, json={"totalCount": str(len(items)), "imdata": items})
 
@@ -225,4 +264,4 @@ def mock(handler) -> httpx.AsyncBaseTransport:
     return httpx.MockTransport(handler)
 
 
-__all__ = ["apic_handler", "avi_handler", "grafana_handler", "mock", "json"]
+__all__ = ["APIC_DEMO_SITES", "apic_handler", "apic_handler_for", "apic_dc2_handler", "avi_handler", "grafana_handler", "mock", "json"]

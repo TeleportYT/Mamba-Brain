@@ -18,7 +18,7 @@ from mcp.types import ToolAnnotations
 from sqlmodel import select
 
 from app.auth.ad_ldap import AuthError, Principal, decode_token
-from app.connectors.aci_apic import ApicClient
+from app.connectors.aci_apic import ApicFabric, configured_sites
 from app.connectors.avi_lb import AviClient
 from app.db import session_scope
 from app.engine.reasoning import Reasoner, close_clients
@@ -92,45 +92,58 @@ async def get_critical_alerts() -> list[dict]:
              "detail": a.detail, "verification": a.verification, "since": a.first_seen.isoformat()} for a in rows]
 
 
+def _site_errors(apic: ApicFabric) -> list[dict]:
+    return [{"site": k, "error": v} for k, v in apic.errors.items()]
+
+
 @mcp.tool(annotations=RO)
-async def get_aci_faults(contains: str = "") -> list[dict]:
-    """Live critical/major APIC faults, optionally filtered by a substring of the DN (e.g. 'node-101', 'BD_APP')."""
-    apic = ApicClient.from_settings()
+async def list_aci_sites() -> list[dict]:
+    """The configured ACI sites (one APIC cluster each). Use a name as the `site` filter of the other ACI tools."""
+    return [{"site": n, "apic_url": u} for n, u in configured_sites()]
+
+
+@mcp.tool(annotations=RO)
+async def get_aci_faults(contains: str = "", site: str = "") -> list[dict]:
+    """Live critical/major APIC faults across all ACI sites (or one `site`), optionally filtered by a DN
+    substring (e.g. 'node-101', 'BD_APP'). Each result names its site; unreachable sites are listed as errors."""
+    apic = ApicFabric.from_settings(site or None)
     try:
         faults = await apic.faults()
     finally:
         await apic.aclose()
-    return [f.__dict__ for f in faults if contains.lower() in f.dn.lower()]
+    return [f.__dict__ for f in faults if contains.lower() in f.dn.lower()] + _site_errors(apic)
 
 
 @mcp.tool(annotations=RO)
-async def get_aci_contracts(epg_or_contract: str = "") -> list[dict]:
-    """Live APIC contracts with filters, provider and consumer EPGs. Filter by EPG or contract name substring."""
-    apic = ApicClient.from_settings()
+async def get_aci_contracts(epg_or_contract: str = "", site: str = "") -> list[dict]:
+    """Live APIC contracts with filters, provider and consumer EPGs, across all ACI sites (or one `site`).
+    Filter by EPG or contract name substring."""
+    apic = ApicFabric.from_settings(site or None)
     try:
         cs = await apic.contracts()
     finally:
         await apic.aclose()
     q = epg_or_contract.lower()
-    return [c.__dict__ for c in cs if not q or q in json.dumps(c.__dict__).lower()]
+    return [c.__dict__ for c in cs if not q or q in json.dumps(c.__dict__).lower()] + _site_errors(apic)
 
 
 @mcp.tool(annotations=RO)
-async def get_aci_fabric_inventory() -> list[dict]:
-    """Live APIC fabric inventory: every controller, spine and leaf with pod, model, software version and state."""
-    apic = ApicClient.from_settings()
+async def get_aci_fabric_inventory(site: str = "") -> list[dict]:
+    """Live fabric inventory of every ACI site (or one `site`): each controller, spine and leaf with site, pod,
+    model, software version and state."""
+    apic = ApicFabric.from_settings(site or None)
     try:
-        return await apic.fabric_nodes()
+        return await apic.fabric_nodes() + _site_errors(apic)
     finally:
         await apic.aclose()
 
 
 @mcp.tool(annotations=RO)
-async def find_aci_endpoint(ip_or_mac: str) -> list[dict]:
-    """Where is this IP/MAC learned in the ACI fabric (EPG, encap)?"""
-    apic = ApicClient.from_settings()
+async def find_aci_endpoint(ip_or_mac: str, site: str = "") -> list[dict]:
+    """Where is this IP/MAC learned (site, EPG, encap)? Searches every ACI site unless `site` is given."""
+    apic = ApicFabric.from_settings(site or None)
     try:
-        return await apic.find_endpoint(ip_or_mac)
+        return await apic.find_endpoint(ip_or_mac) + _site_errors(apic)
     finally:
         await apic.aclose()
 

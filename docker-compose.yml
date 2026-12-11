@@ -34,11 +34,14 @@ x-backend-env: &backend-env
   MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-stub}
   MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-https://ai.dc.local/v1}
   MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-z-ai/glm-5.3-flash}
+  MAMBA_LLM_REASONING_EFFORT: ${MAMBA_LLM_REASONING_EFFORT:-low}
+  MAMBA_LLM_TIMEOUT_S: ${MAMBA_LLM_TIMEOUT_S:-180}
   MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
+  MAMBA_APIC_SITES: ${MAMBA_APIC_SITES:-}
   MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
   MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
   MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}

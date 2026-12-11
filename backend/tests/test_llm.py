@@ -87,3 +87,33 @@ async def test_llm_failure_is_reported_not_dropped():
     err = next(e for e in events if e["type"] == "error")
     assert "HTTP 401" in err["message"] and "API key" in err["message"]
     assert events[-1]["type"] == "done"
+
+
+@respx.mock
+async def test_reasoning_effort_sent_and_dropped_if_rejected():
+    calls = []
+
+    def handler(req: httpx.Request):
+        body = json.loads(req.content)
+        calls.append(body)
+        if "reasoning_effort" in body:
+            return httpx.Response(400, json={"error": "unknown field reasoning_effort"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    respx.post("http://vllm:8000/v1/chat/completions").mock(side_effect=handler)
+    c = LLMClient(provider="openai_compat", base_url="http://vllm:8000/v1", model="m", reasoning_effort="low")
+    assert await c.complete([ChatMessage("user", "q")]) == "ok"
+    assert calls[0]["reasoning_effort"] == "low" and "reasoning_effort" not in calls[1]
+    await c.complete([ChatMessage("user", "q")])
+    assert len(calls) == 3  # remembered, no second 400
+
+
+@respx.mock
+async def test_stream_reports_thinking_without_leaking_it():
+    sse = (b'data: {"choices":[{"delta":{"reasoning_content":"secret plan"}}]}\n\n'
+           b'data: {"choices":[{"delta":{"content":"<think>more</think>Hi there"}}]}\n\ndata: [DONE]\n\n')
+    respx.post("http://vllm:8000/v1/chat/completions").mock(return_value=httpx.Response(200, content=sse))
+    evs = [e async for e in client().stream_events([ChatMessage("user", "hi")])]
+    assert evs[0] == ("thinking", "")
+    assert "".join(t for k, t in evs if k == "content") == "Hi there"
+    assert "secret" not in json.dumps(evs)

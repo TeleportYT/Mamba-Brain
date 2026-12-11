@@ -45,9 +45,17 @@ class Settings(BaseSettings):
     llm_provider: str = "stub"  # openai_compat | stub
     llm_base_url: str = "https://ai.dc.local/v1"
     llm_model: str = "z-ai/glm-5.3-flash"
-    llm_timeout_s: float = 120.0
+    # Longest silence allowed while waiting for the next streamed chunk (queues on shared
+    # endpoints and long reasoning can delay the first token). Connect timeout is 10s.
+    llm_timeout_s: float = 180.0
     llm_temperature: float = 0.1
     llm_max_tokens: int = 2048
+    # Reasoning models (GLM-5.x) default to maximum thinking, which makes every answer slow.
+    # Sent as `reasoning_effort` (low | high | max); "" = don't send. Dropped automatically if the
+    # endpoint rejects it.
+    llm_reasoning_effort: str = "low"
+    # The premise/entity extraction call before each answer: give up quickly and fall back to regex.
+    llm_plan_timeout_s: float = 25.0
     # DEV ONLY (e.g. NVIDIA build.nvidia.com trial API from the connected PC). On-prem the
     # key, if any, comes from OpenBao secret/mamba/llm:api_key. Never commit it.
     llm_api_key: str = ""
@@ -61,6 +69,10 @@ class Settings(BaseSettings):
 
     # Infrastructure endpoints
     apic_url: str = "https://apic.dc.local"
+    # Several APIC clusters (ACI sites): "DC1=https://apic-dc1.dc.local,DC2=https://apic-dc2.dc.local".
+    # Empty = the single apic_url, reported as site apic_site_name.
+    apic_sites: str = ""
+    apic_site_name: str = "main"
     apic_verify_tls: bool = True
     avi_url: str = "https://avi-controller.dc.local"
     avi_api_version: str = "22.1.6"
@@ -195,6 +207,9 @@ class ChatMessage:
     content: str
 
 
+JSON_ONLY_HINT = {"role": "system", "content": "Reply with a single JSON object only."}
+
+
 @dataclass
 class LLMClient:
     """Pluggable LLM. Default speaks the OpenAI chat-completions protocol, which
@@ -205,19 +220,22 @@ class LLMClient:
     base_url: str
     model: str
     temperature: float = 0.1
-    timeout_s: float = 120.0
+    timeout_s: float = 180.0
     max_tokens: int = 2048
     api_key: str = ""
     verify: bool | str = True
+    reasoning_effort: str = ""
     _http: httpx.AsyncClient | None = field(default=None, repr=False)
     _json_mode_supported: bool = field(default=True, repr=False)
+    _effort_supported: bool = field(default=True, repr=False)
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
             headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
             from app.connectors.readonly import ssl_context
 
-            self._http = httpx.AsyncClient(base_url=self.base_url.rstrip("/") + "/", timeout=self.timeout_s,
+            self._http = httpx.AsyncClient(base_url=self.base_url.rstrip("/") + "/",
+                                           timeout=httpx.Timeout(self.timeout_s, connect=10.0),
                                            headers=headers, verify=ssl_context(self.verify))
         return self._http
 
@@ -230,62 +248,98 @@ class LLMClient:
         ids = [m.get("id") for m in r.json().get("data", [])]
         return {"ok": self.model in ids, "provider": self.provider, "models": ids}
 
-    async def complete(self, messages: list[ChatMessage], *, json_mode: bool = False) -> str:
-        if self.provider == "stub":
-            return _stub_completion(messages, json_mode)
+    def _body(self, messages: list[ChatMessage], max_tokens: int | None, json_mode: bool = False,
+              stream: bool = False) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self.model,
             "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
+            "max_tokens": max_tokens or self.max_tokens,
             "messages": [m.__dict__ for m in messages],
         }
-        if json_mode and self._json_mode_supported:
-            body["response_format"] = {"type": "json_object"}
-        r = await self._client().post("chat/completions", json=body)
-        if r.status_code == 400 and "response_format" in body:
+        if stream:
+            body["stream"] = True
+        if json_mode:
+            if self._json_mode_supported:
+                body["response_format"] = {"type": "json_object"}
+            else:
+                body["messages"] = [*body["messages"], JSON_ONLY_HINT]
+        if self.reasoning_effort and self._effort_supported:
+            body["reasoning_effort"] = self.reasoning_effort
+        return body
+
+    def _drop_optional(self, body: dict[str, Any]) -> bool:
+        """After a 400: forget the optional fields this endpoint rejects. True if a retry makes sense."""
+        dropped = False
+        if "response_format" in body:
             # Older vLLM / llama.cpp builds reject response_format: retry with a prompt-only JSON request.
             self._json_mode_supported = False
             body.pop("response_format")
-            hint = {"role": "system", "content": "Reply with a single JSON object only."}
-            body["messages"] = [*body["messages"], hint]
+            body["messages"] = [*body["messages"], JSON_ONLY_HINT]
+            dropped = True
+        if "reasoning_effort" in body:
+            self._effort_supported = False
+            body.pop("reasoning_effort")
+            dropped = True
+        return dropped
+
+    async def complete(self, messages: list[ChatMessage], *, json_mode: bool = False,
+                       max_tokens: int | None = None) -> str:
+        if self.provider == "stub":
+            return _stub_completion(messages, json_mode)
+        body = self._body(messages, max_tokens, json_mode)
+        r = await self._client().post("chat/completions", json=body)
+        while r.status_code == 400 and self._drop_optional(body):
             r = await self._client().post("chat/completions", json=body)
         r.raise_for_status()
         content = strip_reasoning(r.json()["choices"][0]["message"].get("content") or "")
         return _strip_json_fence(content) if json_mode else content
 
-    async def stream(self, messages: list[ChatMessage]) -> AsyncIterator[str]:
+    async def stream(self, messages: list[ChatMessage], max_tokens: int | None = None) -> AsyncIterator[str]:
+        async for kind, text in self.stream_events(messages, max_tokens):
+            if kind == "content":
+                yield text
+
+    async def stream_events(self, messages: list[ChatMessage],
+                            max_tokens: int | None = None) -> AsyncIterator[tuple[str, str]]:
+        """Yields ("content", text) for the answer and ("thinking", "") while a reasoning model is
+        still thinking (its reasoning itself is never shown or stored)."""
         if self.provider == "stub":
             for word in _stub_completion(messages, False).split(" "):
-                yield word + " "
+                yield "content", word + " "
             return
-        body = {
-            "model": self.model,
-            "temperature": self.temperature,
-            "max_tokens": self.max_tokens,
-            "stream": True,
-            "messages": [m.__dict__ for m in messages],
-        }
-        in_think = False
-        async with self._client().stream("POST", "chat/completions", json=body) as r:
-            r.raise_for_status()
-            async for line in r.aiter_lines():
-                if not line.startswith("data:") or line.strip().endswith("[DONE]"):
+        body = self._body(messages, max_tokens, stream=True)
+        for _attempt in range(3):
+            async with self._client().stream("POST", "chat/completions", json=body) as r:
+                if r.status_code == 400 and self._drop_optional(body):
                     continue
-                choices = json.loads(line[5:].strip()).get("choices") or [{}]
-                # Reasoning models (GLM-5.x, Qwen3) may send `reasoning_content` (ignored) or inline <think>.
-                delta = choices[0].get("delta", {}).get("content")
-                if not delta:
-                    continue
-                if "<think>" in delta:
-                    in_think = True
-                    delta = delta.split("<think>", 1)[0]
-                if in_think and "</think>" in delta:
-                    in_think = False
-                    delta = delta.split("</think>", 1)[1].lstrip()
-                elif in_think:
-                    continue
-                if delta:
-                    yield delta
+                r.raise_for_status()
+                in_think = False
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:") or line.strip().endswith("[DONE]"):
+                        continue
+                    choices = json.loads(line[5:].strip()).get("choices") or [{}]
+                    d = choices[0].get("delta", {})
+                    # Reasoning models (GLM-5.x, Qwen3) send `reasoning_content` or inline <think>.
+                    if d.get("reasoning_content") or d.get("reasoning"):
+                        yield "thinking", ""
+                    delta = d.get("content")
+                    if not delta:
+                        continue
+                    out = ""
+                    while delta:  # a chunk may open and close a <think> block, or both
+                        if in_think:
+                            if "</think>" not in delta:
+                                yield "thinking", ""
+                                break
+                            in_think, delta = False, delta.split("</think>", 1)[1].lstrip()
+                        elif "<think>" in delta:
+                            before, delta = delta.split("<think>", 1)
+                            out, in_think = out + before, True
+                        else:
+                            out, delta = out + delta, ""
+                    if out:
+                        yield "content", out
+                return
 
 
 def strip_reasoning(text: str) -> str:
@@ -328,6 +382,7 @@ def get_llm() -> LLMClient:
         temperature=s.llm_temperature,
         timeout_s=s.llm_timeout_s,
         max_tokens=s.llm_max_tokens,
+        reasoning_effort=s.llm_reasoning_effort,
         api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", "")) if s.llm_provider != "stub" else "",
         verify=s.tls_verify(),
     )

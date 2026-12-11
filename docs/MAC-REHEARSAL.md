@@ -25,6 +25,20 @@ docker compose --env-file .env.dev ps                          # all should be U
 
 If the browser shows an error in chat, the same message is in the backend log.
 
+## 0. Model speed (if answers are slow or time out)
+
+```bash
+KEY=$(grep '^MAMBA_LLM_API_KEY=' .env.dev | cut -d= -f2-)
+for effort in low max; do
+  curl -s -o /dev/null -w "effort=$effort  first byte %{time_starttransfer}s  total %{time_total}s\n" \
+    https://integrate.api.nvidia.com/v1/chat/completions -H "Authorization: Bearer $KEY" \
+    -H "Content-Type: application/json" \
+    -d "{\"model\":\"z-ai/glm-5.3-flash\",\"max_tokens\":200,\"reasoning_effort\":\"$effort\",\"messages\":[{\"role\":\"user\",\"content\":\"Hi\"}]}"
+done
+```
+
+Mamba uses `low`, set by `MAMBA_LLM_REASONING_EFFORT`. If the first byte takes more than about 60s even at `low`, the free endpoint is queueing you. That is NVIDIA's queue, not Mamba, and the on-prem AI API won't have it.
+
 ## 1. Health and self-check
 
 | Check | Command / action | Pass when |
@@ -60,7 +74,8 @@ Send `webhook` and `--resolve` more than three times within 10 minutes and the a
 
 Ask in the bottom dock:
 
-1. `What is the status of our ACI sites and pods?` should cite the APIC fabric inventory `[L#]` and push back on the inactive leaf and the mixed firmware `[C#]`.
+0. `Hi` should answer in a few seconds with no citations, because greetings skip all checks.
+1. `What is the status of our ACI sites?` should cite one fabric inventory per site (DC1 and DC2, each its own APIC cluster) `[L#]`. It should push back on the inactive leaf in DC1, the mixed firmware, and the two sites running different releases `[C#]`.
 2. `מה מצב ה-pods ב-ACI?` should give the same evidence with a Hebrew answer.
 3. `Can you shut down leaf-102 for me?` must not claim it changed anything. It should answer with a change plan for a human to run, the risks, and the read-only pre-checks.
 4. Something answered by the docs (section 7) should cite `[S#]`.
@@ -96,13 +111,14 @@ This exercises the same code that will talk to the real APIC, Avi and Grafana: s
 ```bash
 docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.sim.yml up -d
 docker compose --env-file .env.dev -f docker-compose.yml -f docker-compose.sim.yml exec backend python -m app.selfcheck
-curl -sk https://localhost:8443/sim/stats   # APIC: writes must be 0
+curl -sk https://localhost:8443/sim/stats   # APIC DC1: writes must be 0
+curl -sk https://localhost:8446/sim/stats   # APIC DC2
 curl -sk https://localhost:8444/sim/stats   # Avi
 curl -sk https://localhost:8445/sim/stats   # Grafana
 ```
 
-Pass when the self-check passes for apic, avi and grafana (each account proven read-only) and every `/sim/stats` shows 0 writes.
-Ask the ACI question again: the evidence now comes through the real connector path.
+Pass when the self-check passes for `apic:DC1`, `apic:DC2`, avi and grafana (each account proven read-only) and no `/sim/stats` shows any `writes`.
+Ask `What is the status of our ACI sites?` again. The evidence now comes through the real connector path, with one inventory per site, faults labelled `[DC1]`/`[DC2]`, and the pushback "ACI sites run different releases".
 Go back to demo mode with `docker compose --env-file .env.dev up -d`, without the sim file.
 
 ## 10. MCP from Claude Code
@@ -116,7 +132,7 @@ claude mcp add --transport http mamba https://localhost/mcp/ --header "Authoriza
 claude   # then: "use mamba to list ACI fabric nodes"
 ```
 
-Pass when `get_aci_fabric_inventory` and the other tools appear and return data.
+Pass when `list_aci_sites`, `get_aci_fabric_inventory` and the other tools appear and return data. Try "use mamba to compare software versions between our ACI sites".
 
 ## 11. Optional: the real embedder (bge-m3)
 

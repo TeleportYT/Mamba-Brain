@@ -43,7 +43,8 @@ docker compose -f docker-compose.yml -f docker-compose.sim.yml exec backend pyth
 curl --cacert tls/ca.pem https://localhost:8443/sim/stats     # "writes" must never appear
 ```
 
-The simulator (`backend/app/sim`) serves APIC (`:8443`), Avi (`:8444`) and Grafana (`:8445`) using the
+The simulator (`backend/app/sim`) serves two ACI sites, APIC DC1 (`:8443`) and APIC DC2 (`:8446`), plus Avi
+(`:8444`) and Grafana (`:8445`), using the
 documented response shapes (APIC `imdata`/`totalCount` MOs, Avi inventory with absolute `next` paging,
 Grafana Alertmanager v2). It verifies APIC X.509 request signatures, Avi Basic auth + `X-Avi-Version`, and
 the Grafana bearer token, and refuses and counts any non-GET.
@@ -164,6 +165,30 @@ secret to `secret/mamba/platform:grafana_webhook_secret` (timestamp header enabl
 
 **APIC cert auth:** create a local user `mamba-ro` with `read-all`, attach an X.509 cert named `mamba`
 (`aaaUserCert`), keep the private key in OpenBao.
+
+**Several ACI sites (one APIC cluster each):** list them in `.env`:
+
+```bash
+MAMBA_APIC_SITES=DC1=https://apic-dc1.dc.local,DC2=https://apic-dc2.dc.local
+```
+
+Each site uses `secret/mamba/apic/<NAME>` if it exists, otherwise the shared `secret/mamba/apic`. Create
+the same `mamba-ro` user and certificate on every APIC to share one secret, or load one per site:
+
+```bash
+bao kv put secret/mamba/apic/DC2 username=mamba-ro cert_name=mamba private_key_pem=@mamba-ro-dc2.key
+```
+
+Chat evidence, MCP tools (`list_aci_sites`, and a `site` filter on the other ACI tools), alerts and the nightly
+audit all cover every site, with each result labelled by site. The audit also flags sites on different
+releases. When a site can't be reached, the answer and the audit say so instead of silently leaving it out. The
+self-check prints one `apic:<NAME>` row per site.
+
+**LLM latency:** GLM-5.x reasons at `max` effort by default, which is slow. Mamba sends
+`reasoning_effort=low` (`MAMBA_LLM_REASONING_EFFORT`, dropped automatically if the endpoint rejects it),
+answers greetings without any checks, gives the planning call 25 s before falling back to regex, and
+allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
+in the trace while it waits.
 
 ## Teammates' PCs (Claude Code / Claude Desktop)
 
