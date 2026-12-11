@@ -1,7 +1,7 @@
 "use client";
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, Send, Square } from "lucide-react";
+import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
 import { api, streamChat, type Citation, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -64,26 +64,33 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
       if (mode === "ask") void ask(q); else void assign(q);
     }
 
+    const examples = [
+      "Can I remove a member from pool-payments tonight?",
+      "What EPGs do we have per site?",
+      "האם EPG_WEB יכול להגיע ל-EPG_DB?",
+    ];
+
     return (
-      <div className="rounded-xl border border-edge bg-panel/95 shadow-[0_-10px_40px_-20px_rgba(46,230,166,.35)]">
-        <div className="flex items-center justify-between border-b border-edge px-4 py-2">
-          <span className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">Chat, Ask, and Assign Tasks</span>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-[10px] text-muted">עברית / English · read-only</span>
-            <Button variant="ghost" size="icon" onClick={() => setOpen(!open)}>{open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}</Button>
+      <div className="shrink-0 rounded-xl border border-edge bg-panel/95 shadow-[0_-12px_40px_-24px_rgba(46,230,166,.35)]">
+        {msgs.length > 0 && (
+          <div className="flex items-center gap-2 border-b border-edge px-3.5 py-1.5">
+            <span className="label">Conversation</span>
+            <span className="font-mono text-[10px] text-muted">{Math.ceil(msgs.length / 2)} question{msgs.length > 2 ? "s" : ""}</span>
+            <div className="ms-auto flex items-center gap-0.5">
+              <Button variant="ghost" size="sm" disabled={busy} title="Start a new conversation"
+                      onClick={() => { setMsgs([]); conv.current = null; }}><RotateCcw size={12} />New</Button>
+              <Button variant="ghost" size="icon" className="h-7 w-7" title={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)}>
+                {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+              </Button>
+            </div>
           </div>
-        </div>
-        {open && (
-          <div ref={scroller} className="max-h-[38vh] space-y-3 overflow-y-auto px-4 py-3">
-            {msgs.length === 0 && (
-              <p className="text-xs text-muted">
-                Try: <em>&quot;Can I remove a member from pool-payments tonight?&quot;</em> or <em dir="rtl">&quot;האם EPG_WEB יכול להגיע ל-EPG_DB?&quot;</em>
-              </p>
-            )}
+        )}
+        {open && msgs.length > 0 && (
+          <div ref={scroller} className="max-h-[min(30vh,360px)] space-y-2.5 overflow-y-auto px-3.5 py-3">
             {msgs.map((m, i) => (
               <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cn("max-w-[85%] rounded-lg px-3 py-2 text-sm",
-                  m.role === "user" ? "bg-accent-2/15 text-text" : "border border-edge bg-panel-2")} dir="auto">
+                <div className={cn("max-w-[min(85%,900px)] rounded-lg px-3 py-2 text-[13px] leading-relaxed",
+                  m.role === "user" ? "bg-accent-2/12 text-text" : "border border-edge bg-panel-2")} dir="auto">
                   {m.role === "assistant" && m.pending && (m.trace?.length ?? 0) > 0 && (
                     <p className="mb-1 flex items-center gap-1.5 font-mono text-[10px] text-accent">
                       <Loader2 size={10} className="animate-spin" />{m.trace![m.trace!.length - 1].detail}
@@ -109,8 +116,20 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
             ))}
           </div>
         )}
-        <form onSubmit={submit} className="flex items-end gap-2 border-t border-edge p-3">
-          <div className="flex rounded-md border border-edge p-0.5">
+        {msgs.length === 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5">
+            <span className="label me-1">Try</span>
+            {examples.map((q) => (
+              <button key={q} type="button" dir="auto" onClick={() => setInput(q)}
+                      className="rounded-full border border-edge px-2.5 py-0.5 text-[11.5px] text-muted transition-colors hover:border-accent/50 hover:text-text">
+                {q}
+              </button>
+            ))}
+            <span className="ms-auto font-mono text-[10px] text-muted">עברית / English · read-only</span>
+          </div>
+        )}
+        <form onSubmit={submit} className="flex items-end gap-2 p-2.5">
+          <div className="flex h-9 shrink-0 items-center rounded-md border border-edge p-0.5">
             <button type="button" onClick={() => setMode("ask")} className={cn("flex items-center gap-1 rounded px-2 py-1 text-[11px]", mode === "ask" ? "bg-panel-2 text-accent" : "text-muted")}>
               <MessageSquare size={12} />Ask
             </button>
@@ -122,7 +141,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
             value={input} onChange={(e) => setInput(e.target.value)} dir="auto" rows={1}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
             placeholder={mode === "ask" ? "Ask Mamba… it will verify your premise before answering" : "Describe a read-only investigation for Mamba…"}
-            className="max-h-32 min-h-9 flex-1 resize-none rounded-md border border-edge bg-bg px-3 py-2 text-sm outline-none placeholder:text-muted/60 focus:border-accent"
+            className="max-h-32 min-h-9 flex-1 resize-none rounded-md border border-edge bg-bg px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-muted/60 focus:border-accent/70"
           />
           {busy ? (
             <Button type="button" variant="danger" onClick={() => abort.current?.abort()}><Square size={12} />Stop</Button>

@@ -46,7 +46,7 @@ export default function MissionControl() {
       if (ev.kind === "brain.trace") setTrace((t) => [...t.slice(-30), ev.data as unknown as TraceEvent]);
       if (!pending) pending = setTimeout(() => { pending = null; void refresh(); }, 800);  // coalesce bursts
     });
-    const tick = setInterval(() => setClock(new Date().toLocaleTimeString()), 1000);
+    const tick = setInterval(() => setClock(new Date().toLocaleTimeString([], { hour12: false })), 1000);
     return () => { clearInterval(poll); clearInterval(tick); unsub(); };
   }, [refresh, router]);
 
@@ -59,33 +59,36 @@ export default function MissionControl() {
   const isAdmin = user?.role === "admin";
 
   return (
-    <main className="grid-bg flex h-screen flex-col gap-3 overflow-hidden p-3">
-      <header className="flex items-center gap-3 rounded-xl border border-edge bg-panel/80 px-4 py-2">
-        <div className="h-3 w-3 rounded-full bg-accent shadow-[0_0_12px_var(--color-accent)]" />
-        <h1 className="text-sm font-semibold tracking-[0.35em] text-accent">MAMBA · MISSION CONTROL</h1>
-        <Badge className="ml-2"><ShieldCheck size={10} className="mr-1" />read-only</Badge>
-        {brain?.demo_mode && <Badge severity="warning">demo mode</Badge>}
-        <nav className="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="sm" onClick={() => setDrawer("tasks")}><ClipboardList size={13} />Tasks</Button>
-          <Button variant="ghost" size="sm" onClick={() => setDrawer("kb")}><BookOpen size={13} />Knowledge Base</Button>
-          <Button variant="ghost" size="sm" onClick={() => setDrawer("memory")}>
-            <Inbox size={13} />Memory Approvals{brain?.pending_memory ? <Badge severity="major" className="ml-1">{brain.pending_memory}</Badge> : null}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setDrawer("watchers")}><CalendarClock size={13} />Watchers</Button>
-          <Button variant="ghost" size="sm" onClick={() => setDrawer("connect")}><Laptop size={13} />Connect PC</Button>
+    <main className="grid-bg flex h-dvh flex-col gap-2.5 overflow-hidden p-2.5 max-lg:h-auto max-lg:min-h-dvh max-lg:overflow-visible">
+      <header className="flex h-12 shrink-0 items-center gap-3 rounded-xl border border-edge bg-panel/85 px-3.5">
+        <div className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent shadow-[0_0_10px_var(--color-accent)]" />
+        <h1 className="truncate text-[13px] font-semibold tracking-[0.28em] text-accent">
+          MAMBA<span className="text-muted"> · </span><span className="text-text/90">MISSION CONTROL</span>
+        </h1>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Badge><ShieldCheck size={10} className="mr-1" />read-only</Badge>
+          {brain?.demo_mode && <Badge severity="warning">demo</Badge>}
+        </div>
+        <nav className="ml-auto flex shrink-0 items-center gap-0.5">
+          <NavButton icon={ClipboardList} label="Tasks" onClick={() => setDrawer("tasks")} />
+          <NavButton icon={BookOpen} label="Knowledge" onClick={() => setDrawer("kb")} />
+          <NavButton icon={Inbox} label="Memory" count={brain?.pending_memory} onClick={() => setDrawer("memory")} />
+          <NavButton icon={CalendarClock} label="Watchers" onClick={() => setDrawer("watchers")} />
+          <NavButton icon={Laptop} label="Connect PC" onClick={() => setDrawer("connect")} />
         </nav>
-        <span className="font-mono text-xs text-muted">{clock}</span>
-        <span className="text-xs text-text">{user?.display_name} <span className="text-muted">({user?.role})</span></span>
+        <div className="h-6 w-px shrink-0 bg-edge" />
+        <span className="w-[72px] shrink-0 text-end font-mono text-xs tabular-nums text-muted" suppressHydrationWarning>{clock}</span>
+        <span className="hidden max-w-40 truncate text-xs text-text lg:inline" title={`${user?.display_name ?? ""} (${user?.role ?? ""})`}>
+          {user?.display_name} <span className="text-muted">· {user?.role}</span>
+        </span>
         <Button variant="ghost" size="icon" title="Sign out" onClick={async () => { await api.logout().catch(() => {}); setToken(null); router.replace("/login"); }}>
           <LogOut size={14} />
         </Button>
       </header>
 
-      <section className="grid min-h-0 flex-1 grid-cols-[minmax(300px,1fr)_minmax(420px,1.4fr)_minmax(300px,1fr)] gap-3">
+      <section className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(280px,1fr)_minmax(360px,1.2fr)_minmax(280px,1fr)] max-lg:[&>*]:h-[70vh]">
         <CriticalEnvPanel alerts={alerts} counts={counts} />
-        <div className="flex min-h-0 flex-col rounded-xl border border-edge bg-panel/60 p-3">
-          <MambaCoreOrb status={brain} trace={trace} thinking={thinking} />
-        </div>
+        <MambaCoreOrb status={brain} trace={trace} thinking={thinking} />
         <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} />
       </section>
 
@@ -98,5 +101,17 @@ export default function MissionControl() {
       <TasksDrawer open={drawer === "tasks"} onOpenChange={(b) => setDrawer(b ? "tasks" : null)} />
       <ConnectPcDialog open={drawer === "connect"} onOpenChange={(b) => setDrawer(b ? "connect" : null)} />
     </main>
+  );
+}
+
+function NavButton({ icon: Icon, label, count, onClick }: { icon: typeof BookOpen; label: string; count?: number; onClick: () => void }) {
+  return (
+    <Button variant="ghost" size="sm" onClick={onClick} title={label} aria-label={label} className="relative">
+      <Icon size={14} />
+      <span className="hidden xl:inline">{label}</span>
+      {count ? (
+        <span className="absolute -top-0.5 -end-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black xl:static xl:ms-0.5">{count}</span>
+      ) : null}
+    </Button>
   );
 }
