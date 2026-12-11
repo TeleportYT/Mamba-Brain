@@ -101,7 +101,7 @@ async def test_avi_pagination_and_auth(sim):
 async def test_grafana_token(sim):
     creds, ports = sim
     c = grafana(creds, ports["grafana"])
-    assert len(await c.active_alerts()) == 2
+    assert len(await c.active_alerts()) == 3
     await c.aclose()
     bad = grafana(creds, ports["grafana"], token="nope")
     with pytest.raises(httpx.HTTPStatusError):

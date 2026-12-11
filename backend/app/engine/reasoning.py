@@ -273,6 +273,10 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      _p("", contains=_S)),
     ("critical_alerts_panel", "Verified critical/major alerts shown on the team's Critical Environment "
      "panel right now (flaps filtered), with how long each has been open.", _p("")),
+    ("correlated_incidents", "Open alerts grouped into incidents: alerts on the same node, interface, tenant "
+     "object, virtual service or pool that started close together, plus APIC configuration changes made shortly "
+     "before on those objects (possible triggers). Use for 'what is going on', root cause and 'is this related'.",
+     _p("")),
     ("audit_findings", "Open findings from the nightly deep audit: drift, expiring certs, single-member pools, "
      "unused or shadowed contracts, undocumented objects, fabric consistency.",
      _p("", category={**_S, "description": "optional category substring"})),
@@ -577,6 +581,27 @@ class Reasoner:
         return [self._add("live", "Critical Environment panel (verified alerts)",
                           "\n".join(lines) or "no verified critical/major alerts", system="mamba")]
 
+    async def add_incidents(self) -> list[Evidence]:
+        from app.engine.correlate import correlate
+
+        incidents = await correlate(self.session, self.apic, self.avi)
+        if not incidents:
+            return [self._add("live", "Correlated incidents", "no verified alerts open", system="mamba")]
+        lines = []
+        for n, inc in enumerate(incidents[:MAX_ROWS // 2], 1):
+            head = (f"incident {n}: {len(inc.alerts)} alert(s)" + (f" sharing {', '.join(inc.anchors)}"
+                    if len(inc.alerts) > 1 else "") + f", {_when(inc.started)}")
+            lines.append(head)
+            lines += [f"  {a['severity']} [{a['source']}] {a['title']} ({a['object']}) {_when(a['started'])}"
+                      for a in inc.alerts]
+            lines += [f"  possible trigger: {'[' + t['site'] + '] ' if t['site'] else ''}{t['user']} {t['action']} "
+                      f"{t['object']} {t['minutes_before']} min before ({t['what']}"
+                      + (f" | {t['change']}" if t["change"] else "") + ")" for t in inc.triggers[:3]]
+        alone = sum(not i.correlated for i in incidents)
+        if alone:
+            lines.append(f"({alone} alert(s) have no related alert or change)")
+        return [self._add("live", "Correlated incidents (open alerts)", "\n".join(lines), system="mamba")]
+
     async def add_findings(self, category: str = "") -> list[Evidence]:
         from app.models import Suggestion, SuggestionStatus
 
@@ -767,6 +792,8 @@ class Reasoner:
                 return await self.add_grafana(str(a.get("contains", "")))
             case "critical_alerts_panel":
                 return await self.add_alert_panel()
+            case "correlated_incidents":
+                return await self.add_incidents()
             case "audit_findings":
                 return await self.add_findings(str(a.get("category", "")))
         raise ValueError(f"unknown tool {name!r}")

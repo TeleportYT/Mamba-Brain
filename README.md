@@ -268,6 +268,17 @@ a login, put `username` and `password` in OpenBao `secret/mamba/smtp`. Admins ca
 it at `GET /api/handover/preview` and send one now with `POST /api/handover/send`. It also appears as the
 `shift_handover` job in the Jobs drawer. The preflight probes the relay's port.
 
+## Alert correlation
+
+Open alerts are grouped into incidents so the shift sees one problem instead of five alerts. Two alerts join
+when they share an anchor (the same fabric node, interface, BD/EPG/application profile, Avi virtual service or
+pool, or an EPG where that pool's members are learned) and started within `MAMBA_CORRELATION_WINDOW_H` (6) hours
+of each other. APIC configuration changes made up to `MAMBA_CORRELATION_CHANGE_LEAD_MIN` (120) minutes before an
+incident started, on one of its objects, are listed as possible triggers. The grouping is deterministic, and
+every link names the shared object, so an engineer can check it. The model only explains it: The Watcher
+reads it with the `correlated_incidents` tool. It is also served at `GET /api/incidents`, in the MCP tool
+`get_correlated_incidents`, and in the handover email.
+
 ## Backup, restore and upgrades
 
 ```bash
@@ -293,7 +304,7 @@ head`; see `backend/alembic/README.md` for the rule every schema change follows)
    `claude-settings-hook.json` into `~/.claude/settings.json`. It extracts network insights from the session,
    drops anything secret-looking, and stages them as **pending** proposals for an admin to approve.
 
-MCP tools: `ask_the_watcher`, `get_aci_recent_changes`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
+MCP tools: `ask_the_watcher`, `get_aci_recent_changes`, `get_correlated_incidents`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
 `find_aci_endpoint`, `get_avi_virtual_services`, `get_avi_pools`, `get_avi_certificates`, `get_suggestions`
 (all `readOnlyHint`), and `stage_insight` (writes a pending proposal only).
 

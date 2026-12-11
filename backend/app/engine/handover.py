@@ -51,6 +51,7 @@ class ShiftFacts:
     new_findings: list[dict] = field(default_factory=list)
     open_findings: int = 0
     certs: list[dict] = field(default_factory=list)
+    incidents: list[dict] = field(default_factory=list)  # related open alerts and their possible triggers
     unchecked: list[str] = field(default_factory=list)  # sources that could not be read
 
 
@@ -128,6 +129,17 @@ async def collect(session: AsyncSession, start: datetime, end: datetime,
             log.warning("handover: APIC audit log unreadable: %s", exc)
             f.unchecked.append("APIC audit log")
         try:
+            from app.engine.correlate import correlate
+
+            for inc in await correlate(session, apic, avi):
+                if inc.correlated:
+                    f.incidents.append({"alerts": [a["title"] for a in inc.alerts], "shared": inc.anchors,
+                                        "triggers": [f"{t['user']} {t['action']} {t['object']} "
+                                                     f"({t['minutes_before']} min before): {t['change'] or t['what']}"
+                                                     for t in inc.triggers[:3]]})
+        except Exception as exc:
+            log.warning("handover: correlation failed: %s", exc)
+        try:
             limit = get_settings().handover_cert_days
             f.certs = [{"name": c.name, "cn": c.common_name, "days_left": c.days_left}
                        for c in await avi.certificates() if c.days_left is not None and c.days_left <= limit]
@@ -159,6 +171,9 @@ def fallback_summary(f: ShiftFacts) -> str:
         lines.append(f"- {len(f.resolved)} התראות נסגרו במשמרת.")
     if f.changes:
         lines.append(f"- {len(f.changes)} שינויי תצורה ב-APIC במשמרת.")
+    for inc in f.incidents[:2]:
+        if inc["triggers"]:
+            lines.append(f"- ייתכן ש-{inc['alerts'][0]} נגרם משינוי: {inc['triggers'][0]}.")
     if f.certs:
         c = f.certs[0]
         lines.append(f"- תעודה {c['name']} פגה בעוד {c['days_left']} ימים.")
@@ -188,7 +203,7 @@ async def summarize(f: ShiftFacts) -> tuple[str, str]:
 def _facts_json(f: ShiftFacts) -> str:
     d = asdict(f)
     d["start"], d["end"] = _local(f.start), _local(f.end)
-    for k in ("open_alerts", "resolved", "changes", "new_findings", "certs"):
+    for k in ("open_alerts", "resolved", "changes", "new_findings", "certs", "incidents"):
         d[k] = d[k][:MAX_ITEMS]
     return json.dumps(d, ensure_ascii=False)
 
@@ -229,6 +244,12 @@ def _plain(f: ShiftFacts, summary: str) -> str:
         out.append("שינויי תצורה ב-APIC:")
         out += [f"  {'[' + c['site'] + '] ' if c['site'] else ''}{c['at']} {c['user']} {c['action']} {c['object']}"
                 + (f" | {c['change']}" if c["change"] else "") for c in f.changes[:MAX_ITEMS]]
+    if f.incidents:
+        out.append("התראות קשורות ושינויים שאולי גרמו להן:")
+        for inc in f.incidents[:MAX_ITEMS]:
+            out.append("  " + " + ".join(inc["alerts"]) + (f" (משותף: {', '.join(inc['shared'])})" if inc["shared"]
+                                                           else ""))
+            out += [f"    שינוי אפשרי: {t}" for t in inc["triggers"]]
     if f.new_findings:
         out.append(f"ממצאי ביקורת חדשים (סה\"כ פתוחים: {f.open_findings}):")
         out += [f"  {x['severity']} {x['category']}: {x['title']}" for x in f.new_findings[:MAX_ITEMS]]
@@ -258,6 +279,9 @@ def _html(f: ShiftFacts, summary: str) -> str:
         _table("התראות פתוחות", ["חומרה", "מקור", "התראה", "אובייקט", "מאז"],
                [[a["severity"] + (" (חדש)" if a["new_this_shift"] else ""), a["source"], a["title"], a["object"],
                  a["since"]] for a in f.open_alerts[:MAX_ITEMS]]),
+        _table("התראות קשורות ושינויים שאולי גרמו להן", ["התראות", "משותף", "שינוי אפשרי"],
+               [[" + ".join(i["alerts"]), ", ".join(i["shared"]), "; ".join(i["triggers"]) or "-"]
+                for i in f.incidents[:MAX_ITEMS]]),
         _table("נסגרו במשמרת", ["התראה", "אובייקט", "נסגר"],
                [[a["title"], a["object"], a["cleared"]] for a in f.resolved[:MAX_ITEMS]]),
         _table("שינויי תצורה ב-APIC", ["אתר", "זמן", "משתמש", "פעולה", "אובייקט", "שינוי"],
