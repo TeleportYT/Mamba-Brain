@@ -63,6 +63,22 @@ echo "==> UI and MCP reachable"
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' \
   https://localhost/mcp/
 
+echo "==> contract test against the simulator (report must hold no fabric data)"
+"${DC[@]}" exec -T backend python -m app.contract | tee "$OUT/contract.txt"
+grep -q " 0 fail" "$OUT/contract.txt"
+! grep -Eq "EPG_|uni/|tn-|10\.0\." "$OUT/contract.txt"
+
+echo "==> preflight network probes (DNS, TCP, TLS verified against tls/ca.pem) against the simulator"
+PF_ENV="$(mktemp)"
+printf '%s\n' "MAMBA_APIC_SITES=DC1=https://localhost:8443,DC2=https://localhost:8446" \
+  "MAMBA_AVI_URL=https://localhost:8444" "MAMBA_GRAFANA_URL=https://localhost:8445" \
+  "MAMBA_LLM_BASE_URL=https://localhost/api" > "$PF_ENV"
+offline/preflight.sh --env "$PF_ENV" --ca tls/ca.pem | tee "$OUT/preflight.txt" || true
+rm -f "$PF_ENV"
+for l in apic:DC1 apic:DC2 avi grafana ai-api; do
+  grep -Eq "PASS +$l +DNS, TCP [0-9]+ and TLS" "$OUT/preflight.txt" || { echo "preflight probe failed for $l"; exit 1; }
+done
+
 echo "==> read-only proof: the simulator must have seen zero write attempts"
 STATS=$(curl -sS -k --noproxy '*' https://127.0.0.1:8443/sim/stats)
 echo "$STATS" | tee "$OUT/sim-stats.json"

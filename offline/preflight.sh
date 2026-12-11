@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Preflight for the air-gapped host. Run it BEFORE installing (it changes nothing):
+#
+#   ./preflight.sh [--env /opt/mamba-brain/.env] [--ca tls/ca.pem]
+#
+# Checks the host (CPU arch, OS, CPU, RAM, disk, Docker, ports, SELinux, clock) and, from the
+# filled-in .env, that every system Mamba talks to resolves, accepts a TCP connection and presents
+# a TLS certificate that the internal CA (tls/ca.pem) trusts.
+#
+# The report names systems by their ROLE only (apic:DC1, avi, ai-api, ldap ...): no hostnames,
+# IPs or certificate details are printed, so it can be read out of the closed network.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE=""
+CA=""
+for c in "$HERE/.env" "$HERE/mamba-brain/.env" /opt/mamba-brain/.env; do [[ -f "$c" ]] && { ENV_FILE="$c"; break; }; done
+for c in "$HERE/tls/ca.pem" /opt/mamba-brain/tls/ca.pem; do [[ -f "$c" ]] && { CA="$c"; break; }; done
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --env) ENV_FILE="$2"; shift 2 ;;
+    --ca) CA="$2"; shift 2 ;;
+    *) echo "unknown arg $1"; exit 2 ;;
+  esac
+done
+
+PASS=0; WARN=0; FAIL=0
+row() {  # status label detail
+  case "$1" in PASS) PASS=$((PASS+1)) ;; WARN) WARN=$((WARN+1)) ;; FAIL) FAIL=$((FAIL+1)) ;; esac
+  printf "  %-4s %-16s %s\n" "$1" "$2" "$3"
+}
+have() { command -v "$1" >/dev/null 2>&1; }
+
+echo "Mamba Brain preflight ($(date -u +%Y-%m-%dT%H:%MZ))"
+echo
+echo "Host"
+case "$(uname -m)" in
+  x86_64|amd64) row PASS arch "x86_64 (matches the linux/amd64 bundle)" ;;
+  *) row FAIL arch "$(uname -m): the bundle is built for linux/amd64" ;;
+esac
+if [[ -r /etc/os-release ]]; then . /etc/os-release; row PASS os "${PRETTY_NAME:-unknown}"; else row WARN os "unknown"; fi
+CPUS=$(nproc 2>/dev/null || echo 0)
+(( CPUS >= 8 )) && row PASS cpu "$CPUS cores" || { (( CPUS >= 4 )) && row WARN cpu "$CPUS cores (8+ recommended)" || row FAIL cpu "$CPUS cores (min 4)"; }
+MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo 2>/dev/null || echo 0)
+(( MEM_GB >= 30 )) && row PASS ram "${MEM_GB} GB" || { (( MEM_GB >= 15 )) && row WARN ram "${MEM_GB} GB (32 GB recommended with bge-m3)" || row FAIL ram "${MEM_GB} GB (min 16)"; }
+disk_check() {  # label path min_gb
+  local p="$2"; while [[ ! -d "$p" ]]; do p="$(dirname "$p")"; done
+  local gb; gb=$(df -Pk "$p" | awk 'NR==2 {printf "%d", $4/1024/1024}')
+  (( gb >= $3 )) && row PASS "$1" "${gb} GB free" || row FAIL "$1" "${gb} GB free (need ${3}+)"
+}
+disk_check "disk:/opt" /opt/mamba-brain 20
+DOCKER_ROOT=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)
+disk_check "disk:docker" "$DOCKER_ROOT" 40
+if have docker; then
+  row PASS docker "$(docker version --format '{{.Server.Version}}' 2>/dev/null || echo 'client only - is the daemon running?')"
+  if docker compose version >/dev/null 2>&1; then row PASS compose "$(docker compose version --short)"
+  else row FAIL compose "docker compose v2 plugin missing"; fi
+  docker info >/dev/null 2>&1 || row FAIL docker-daemon "not reachable (run as root or a docker-group user)"
+elif have podman; then row WARN docker "only podman found: compose needs docker (or podman-compose, untested)"
+else row FAIL docker "not installed"; fi
+for port in 443 80; do
+  if { have ss && ss -ltnH "sport = :$port" 2>/dev/null | grep -q .; } \
+     || timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
+    row FAIL "port:$port" "already in use (a previous Mamba install counts too)"
+  else row PASS "port:$port" "free"; fi
+done
+if have getenforce; then
+  m=$(getenforce); [[ "$m" == Enforcing ]] && row WARN selinux "Enforcing (bind mounts may need :z labels)" || row PASS selinux "$m"
+fi
+if have timedatectl; then
+  [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == yes ]] && row PASS clock "NTP synchronised" \
+    || row WARN clock "not NTP synchronised (TLS and APIC signatures need a correct clock)"
+fi
+
+echo
+echo "Certificates"
+if [[ -n "$CA" && -f "$CA" ]]; then
+  n=$(grep -c "BEGIN CERTIFICATE" "$CA"); row PASS ca-bundle "$n CA certificate(s)"
+else row FAIL ca-bundle "tls/ca.pem not found (internal CA chain, see tls/README.md)"; CA=""; fi
+
+echo
+echo "Network (from ${ENV_FILE:-NO .env found: pass --env})"
+[[ -n "$ENV_FILE" ]] || { echo; echo "$PASS pass, $WARN warn, $((FAIL+1)) fail"; exit 1; }
+getv() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/^"//' -e 's/"$//'; }
+
+probe() {  # label url-or-host default_port tls(yes/no)
+  local label="$1" target="$2" port="$3" tls="$4" hostport host
+  hostport="${target#*://}"; hostport="${hostport%%/*}"; host="${hostport%%:*}"
+  [[ "$hostport" == *:* ]] && port="${hostport##*:}"
+  if [[ -z "$host" ]]; then row WARN "$label" "not configured"; return; fi
+  if ! getent hosts "$host" >/dev/null 2>&1; then row FAIL "$label" "DNS does not resolve"; return; fi
+  if ! timeout 5 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
+    row FAIL "$label" "DNS ok, TCP $port refused or filtered"; return; fi
+  if [[ "$tls" == yes ]]; then
+    if [[ -z "$CA" ]]; then row WARN "$label" "TCP $port ok, TLS not checked (no CA bundle)"; return; fi
+    local out code
+    out=$(timeout 10 openssl s_client -connect "$host:$port" -servername "$host" -CAfile "$CA" \
+          -verify_hostname "$host" </dev/null 2>/dev/null)
+    code=$(sed -n 's/.*Verify return code: \([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+    case "$code" in
+      0) row PASS "$label" "DNS, TCP $port and TLS (trusted by tls/ca.pem) ok" ;;
+      "") row FAIL "$label" "TCP $port ok but no TLS handshake" ;;
+      62) row FAIL "$label" "TLS cert does not match the hostname in .env" ;;
+      10) row FAIL "$label" "TLS cert expired" ;;
+      *) row FAIL "$label" "TLS cert not trusted by tls/ca.pem (openssl code $code: add the issuing CA)" ;;
+    esac
+  else
+    row PASS "$label" "DNS and TCP $port ok"
+  fi
+}
+
+SITES=$(getv MAMBA_APIC_SITES)
+if [[ -n "$SITES" ]]; then
+  IFS=',' read -ra parts <<<"$SITES"
+  for p in "${parts[@]}"; do probe "apic:${p%%=*}" "${p#*=}" 443 yes; done
+else
+  probe apic "$(getv MAMBA_APIC_URL)" 443 yes
+fi
+probe avi "$(getv MAMBA_AVI_URL)" 443 yes
+probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes
+LLM=$(getv MAMBA_LLM_BASE_URL)
+[[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes
+LDAP=$(getv MAMBA_LDAP_URL)
+[[ "$LDAP" == ldaps://* ]] && probe ldap "$LDAP" 636 yes || probe ldap "$LDAP" 389 no
+probe smb "$(getv MAMBA_SMB_SERVER)" 445 no
+SMTP=$(getv MAMBA_SMTP_HOST)
+[[ -n "$SMTP" ]] && probe smtp "$SMTP" 25 no
+
+echo
+echo "$PASS pass, $WARN warn, $FAIL fail"
+(( FAIL == 0 ))

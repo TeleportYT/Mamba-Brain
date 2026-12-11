@@ -40,6 +40,7 @@ jobs:
         env: { MAMBA_VERSION: ci, INSTALL_ML: "false" }
         run: |
           docker compose -f docker-compose.yml build backend frontend
+          docker compose -f docker-compose.yml config --images | grep -v '^mamba-brain/' | xargs -n1 docker pull -q
           ci/e2e.sh
           E2E_OUT=ci/out/large SIM_APIC_SCALE=large ci/e2e.sh
           docker image rm mamba-brain/backend:ci mamba-brain/frontend:ci

@@ -71,8 +71,10 @@ jobs:
         run: |
           docker compose --env-file .env.example config -q
           docker compose --env-file .env.dev.example -f docker-compose.yml -f docker-compose.sim.yml config -q
-      - name: build images
-        run: docker compose -f docker-compose.yml build backend frontend
+      - name: build images, pull third-party images
+        run: |
+          docker compose -f docker-compose.yml build backend frontend
+          docker compose -f docker-compose.yml config --images | grep -v '^mamba-brain/' | xargs -n1 docker pull -q
       - name: end-to-end
         run: ci/e2e.sh
       - name: end-to-end, production-sized fabric (10k EPGs, 5k faults, 400 leaves)
