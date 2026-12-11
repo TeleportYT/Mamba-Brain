@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Preflight for the air-gapped host. Run it BEFORE installing (it changes nothing):
 #
-#   ./preflight.sh [--env /opt/mamba-brain/.env] [--ca tls/ca.pem]
+#   ./preflight.sh [--env /opt/mamba-brain/.env] [--ca tls/ca.pem] [--upgrade]
 #
 # Checks the host (CPU arch, OS, CPU, RAM, disk, Docker, ports, SELinux, clock) and, from the
 # filled-in .env, that every system Mamba talks to resolves, accepts a TCP connection and presents
@@ -13,12 +13,14 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE=""
 CA=""
+UPGRADE=0
 for c in "$HERE/.env" "$HERE/mamba-brain/.env" /opt/mamba-brain/.env; do [[ -f "$c" ]] && { ENV_FILE="$c"; break; }; done
 for c in "$HERE/tls/ca.pem" /opt/mamba-brain/tls/ca.pem; do [[ -f "$c" ]] && { CA="$c"; break; }; done
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --env) ENV_FILE="$2"; shift 2 ;;
     --ca) CA="$2"; shift 2 ;;
+    --upgrade) UPGRADE=1; shift ;;   # Mamba already runs here: its own ports are expected to be in use
     *) echo "unknown arg $1"; exit 2 ;;
   esac
 done
@@ -60,7 +62,8 @@ else row FAIL docker "not installed"; fi
 for port in 443 80; do
   if { have ss && ss -ltnH "sport = :$port" 2>/dev/null | grep -q .; } \
      || timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
-    row FAIL "port:$port" "already in use (a previous Mamba install counts too)"
+    if (( UPGRADE )); then row PASS "port:$port" "in use by the running Mamba (upgrade)"
+    else row FAIL "port:$port" "already in use"; fi
   else row PASS "port:$port" "free"; fi
 done
 if have getenforce; then

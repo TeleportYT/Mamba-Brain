@@ -5,9 +5,9 @@ Later revisions should be generated with `alembic revision --autogenerate`.
 Revision ID: 0001
 """
 
-from alembic import op
 from sqlmodel import SQLModel
 
+from alembic import op
 from app import models  # noqa: F401
 
 revision = "0001"

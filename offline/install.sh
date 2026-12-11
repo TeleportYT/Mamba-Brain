@@ -57,7 +57,9 @@ if [[ ! -f .env ]]; then
 fi
 
 echo "==> preflight (host, DNS, TCP and TLS to every system; nothing is changed)"
-if ! offline/preflight.sh --env .env --ca tls/ca.pem; then
+PF_ARGS=(--env .env --ca tls/ca.pem)
+[[ -n "$(docker compose "${FILES[@]}" ps -q proxy 2>/dev/null)" ]] && { PF_ARGS+=(--upgrade); echo "   existing install found: upgrading (data, .env and tls/ are kept)"; }
+if ! offline/preflight.sh "${PF_ARGS[@]}"; then
   if [[ "$FORCE" != 1 ]]; then
     echo "Preflight found problems (above). Fix them, or re-run with --force to install anyway." >&2
     exit 1
