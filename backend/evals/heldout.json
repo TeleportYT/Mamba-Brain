@@ -128,6 +128,21 @@
    "q": "thanks, that's all for today",
    "facts": [],
    "live": false
+  },
+  {
+   "q": "Did anyone touch the config right before the BD_APP fault?",
+   "facts": [
+    [
+     "admin"
+    ],
+    [
+     "unicastRoute",
+     "unicast routing"
+    ],
+    [
+     "subnet"
+    ]
+   ]
   }
  ]
 }

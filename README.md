@@ -202,8 +202,9 @@ self-check prints one `apic:<NAME>` row per site.
 
 There are no canned answers, and no keyword lists decide what it looks at. For every question the model
 gets the **read-only tools** (fabric inventory, faults, tenants/EPGs/BDs, contracts, endpoint lookup, Avi
-virtual services, pools and certificates, Grafana alerts, the Critical Environment panel, the audit findings
-and the document search). It decides which to call, reads the results, follows leads (a fault on a node, a VS
+virtual services, pools and certificates, Grafana alerts, the Critical Environment panel, the audit findings,
+the document search, and **recent configuration changes** from the APIC audit log: who changed what, when, and
+old -> new values, so "what changed?" and "did a change cause this fault?" get real answers). It decides which to call, reads the results, follows leads (a fault on a node, a VS
 with a down pool) for up to `MAMBA_LLM_TOOL_ROUNDS` rounds, and then answers. Filters are substrings, so any
 phrasing, either language and any object naming convention work. Each answer reads live state again, and the
 prompt carries the current local time, the configured sites and how many alerts and findings are open.
@@ -277,7 +278,7 @@ head`; see `backend/alembic/README.md` for the rule every schema change follows)
    `claude-settings-hook.json` into `~/.claude/settings.json`. It extracts network insights from the session,
    drops anything secret-looking, and stages them as **pending** proposals for an admin to approve.
 
-MCP tools: `ask_the_watcher`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
+MCP tools: `ask_the_watcher`, `get_aci_recent_changes`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
 `find_aci_endpoint`, `get_avi_virtual_services`, `get_avi_pools`, `get_avi_certificates`, `get_suggestions`
 (all `readOnlyHint`), and `stage_insight` (writes a pending proposal only).
 

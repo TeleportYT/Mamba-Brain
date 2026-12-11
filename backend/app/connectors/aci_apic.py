@@ -34,6 +34,17 @@ from app.connectors.readonly import ReadOnlyClient
 log = logging.getLogger("mamba.apic")
 
 
+def _ts(value: str) -> float:
+    """APIC timestamps carry the controller's UTC offset; compare them as instants."""
+    from datetime import UTC, datetime
+
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
+
+
 class ApicSignatureAuth(httpx.Auth):
     """Signs each request: RSA-SHA256 over METHOD + path?query + body."""
 
@@ -215,6 +226,18 @@ class ApicClient:
                     getattr(c, attr).append(_epg_of(r["dn"]))
         return list(out.values())
 
+    async def audit_log(self, since: str, limit: int = 300) -> list[dict]:
+        """Configuration changes (aaaModLR) since an APIC timestamp, newest first: who, when, what
+        object, created/modified/deleted and the attribute changes. One page: `limit` newest."""
+        data = await self._c.get_json("/api/node/class/aaaModLR.json", {
+            "query-target-filter": f'gt(aaaModLR.created,"{since}")', "order-by": "aaaModLR.created|desc",
+            "page": 0, "page-size": limit})
+        keep = ("created", "user", "ind", "affected", "descr", "changeSet", "trig", "id")
+        rows = [{k: a.get(k, "") for k in keep} for a in _attrs(data.get("imdata", []), "aaaModLR")]
+        floor = _ts(since)
+        rows = [r for r in rows if _ts(r["created"]) > floor]  # also if the filter was ignored
+        return sorted(rows, key=lambda r: _ts(r["created"]), reverse=True)[:limit]
+
     async def find_endpoint(self, ip_or_mac: str) -> list[dict]:
         key = "mac" if ":" in ip_or_mac and ip_or_mac.count(":") == 5 else "ip"
         items = await self._class("fvCEp", **{"query-target-filter": f'eq(fvCEp.{key},"{ip_or_mac}")'})
@@ -311,6 +334,10 @@ class ApicFabric:
                 c.site = site
                 out.append(c)
         return out
+
+    async def audit_log(self, since: str, limit: int = 300) -> list[dict]:
+        rows = [{**r, "site": site} for site, rs in await self._each(lambda c: c.audit_log(since, limit)) for r in rs]
+        return sorted(rows, key=lambda r: _ts(r["created"]), reverse=True)  # one timeline across sites
 
     async def find_endpoint(self, ip_or_mac: str) -> list[dict]:
         return [{**e, "site": site} for site, es in await self._each(lambda c: c.find_endpoint(ip_or_mac)) for e in es]

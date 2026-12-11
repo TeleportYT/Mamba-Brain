@@ -248,3 +248,46 @@ async def test_eval_counts_endpoint_failures_apart(tmp_path, monkeypatch):
     out = tmp_path / "r.json"
     assert await evals.main(["--set", str(q), "--json", str(out), "--quiet"]) == 1  # nothing answered
     assert json.loads(out.read_text())[0]["status"] == "ENDPOINT"
+
+
+async def test_audit_log_per_site_and_window():
+    from app.connectors.aci_apic import ApicFabric
+    from app.engine.reasoning import _since
+
+    fab = ApicFabric.from_settings()
+    try:
+        day = await fab.audit_log(_since(24))
+        hour = await fab.audit_log(_since(1))
+    finally:
+        await fab.aclose()
+    assert {r["site"] for r in day} == {"DC1", "DC2"} and len(day) == 5  # older ones are out
+    assert [r["user"] for r in hour] == ["netops-dana"] and "100G" in hour[0]["changeSet"]
+    assert [r["created"] for r in day] == sorted((r["created"] for r in day), reverse=True)
+
+
+@respx.mock
+async def test_what_changed_tool_links_changes_to_faults():
+    script = Script(sse(calls(("aci_recent_changes", {"hours": 8}), ("aci_faults", {}))), sse(text("ok")))
+    _, events = await ask(script, "did someone break something today?")
+    tool = {m["tool_call_id"]: m["content"] for m in script.bodies[1]["messages"] if m["role"] == "tool"}
+    assert "APIC configuration changes (last 8h)" in tool["c0"]
+    assert "netops-dana modification uni/infra/hpaths-101_eth1_49" in tool["c0"] and "ago)" in tool["c0"]
+    assert "unicastRoute (Old: no, New: yes)" in tool["c0"] and "[DC2]" in tool["c0"]
+    assert "F0532" in tool["c1"]  # the model sees the link-down right after the speed change
+
+
+async def test_guided_mode_answers_what_changed():
+    async with session_scope() as s:
+        r = Reasoner(s)
+        events = [ev async for ev in r.run("What changed on the fabric in the last day?")]
+        await close_clients(r)
+    cites = [c["title"] for c in [e for e in events if e["type"] == "citations"][-1]["citations"]]
+    assert "APIC configuration changes (last 24h)" in cites
+
+
+async def test_mcp_recent_changes_tool():
+    from app.mcp.server import get_aci_recent_changes
+
+    fn = getattr(get_aci_recent_changes, "fn", get_aci_recent_changes)
+    rows = await fn(hours=24, contains="BD_APP")
+    assert rows and all("BD_APP" in r["affected"] for r in rows) and {r["site"] for r in rows} == {"DC1"}

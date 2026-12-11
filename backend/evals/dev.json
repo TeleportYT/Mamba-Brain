@@ -95,6 +95,18 @@
      "outage"
     ]
    ]
+  },
+  {
+   "q": "What changed on DC1 in the last hour?",
+   "facts": [
+    [
+     "netops-dana"
+    ],
+    [
+     "eth1/49",
+     "hpaths-101"
+    ]
+   ]
   }
  ]
 }
