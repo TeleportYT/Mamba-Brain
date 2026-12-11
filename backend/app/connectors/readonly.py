@@ -25,9 +25,9 @@ class ReadOnlyTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.method.upper() not in ALLOWED_METHODS:
             log.error("BLOCKED %s %s", request.method, request.url)
-            raise ReadOnlyViolation(f"Mamba is read-only: refused {request.method} {request.url.path}")
+            raise ReadOnlyViolation(f"Mamba Brain is read-only: refused {request.method} {request.url.path}")
         if request.content:
-            raise ReadOnlyViolation("Mamba is read-only: GET requests may not carry a body")
+            raise ReadOnlyViolation("Mamba Brain is read-only: GET requests may not carry a body")
         return await self._inner.handle_async_request(request)
 
     async def aclose(self) -> None:

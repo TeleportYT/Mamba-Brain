@@ -1,8 +1,9 @@
 # Mamba Brain
 
 On-prem, **strictly read-only** AI teammate and NOC portal for a data-center network team running
-Cisco ACI, VMware Avi (NSX ALB) and Grafana alerting. Mamba verifies premises against your standards
-documents and live state, and pushes back like a senior engineer instead of agreeing.
+Cisco ACI, VMware Avi (NSX ALB) and Grafana alerting. The assistant is called **The Watcher** (the team is
+Mamba). It verifies premises against your standards documents and live state, and pushes back like a senior
+engineer instead of agreeing.
 
 ```
 ┌──────────────── Critical Environment ─┬──── Mamba Brain (status, trace) ────┬── Suggestions to Improve ──┐
@@ -70,7 +71,7 @@ build.nvidia.com key in it, then `set -a; . ./.env.dev; set +a` before starting 
    - DNS, TCP and TLS to every system, verified against `tls/ca.pem`
 
    It then starts the stack and runs the **self-check** and the **contract test**. The contract test runs
-   every read Mamba relies on against the real APIC sites, Avi, Grafana and the AI API. It reports only
+   every read The Watcher relies on against the real APIC sites, Avi, Grafana and the AI API. It reports only
    pass/fail, counts, timings and the names of fields that came back empty, so the report holds no fabric
    data and you can read it out of the closed network. Reports are written to `selfcheck.json` and
    `contract.json`.
@@ -152,7 +153,7 @@ from GLM and Qwen3 output and falls back automatically when an endpoint rejects 
 5. **Device-side least privilege** (you configure): APIC user with `read-all`, Avi `Read-Only` role,
    Grafana `Viewer`, SMB share Read. Belt and braces.
 
-The only writes Mamba makes are to its **own** database (alerts, suggestions, chat history, pending memory
+The only writes The Watcher makes are to its **own** database (alerts, suggestions, chat history, pending memory
 proposals, audit log).
 
 ## Loading real credentials (production)
@@ -197,9 +198,33 @@ audit all cover every site, with each result labelled by site. The audit also fl
 releases. When a site can't be reached, the answer and the audit say so instead of silently leaving it out. The
 self-check prints one `apic:<NAME>` row per site.
 
-**LLM latency:** GLM-5.x reasons at `max` effort by default, which is slow. Mamba sends
-`reasoning_effort=low` (`MAMBA_LLM_REASONING_EFFORT`, dropped automatically if the endpoint rejects it),
-answers greetings without any checks, gives the planning call 25 s before falling back to regex, and
+## How The Watcher answers
+
+There are no canned answers, and no keyword lists decide what it looks at. For every question the model
+gets the **read-only tools** (fabric inventory, faults, tenants/EPGs/BDs, contracts, endpoint lookup, Avi
+virtual services, pools and certificates, Grafana alerts, the Critical Environment panel, the audit findings
+and the document search). It decides which to call, reads the results, follows leads (a fault on a node, a VS
+with a down pool) for up to `MAMBA_LLM_TOOL_ROUNDS` rounds, and then answers. Filters are substrings, so any
+phrasing, either language and any object naming convention work. Each answer reads live state again, and the
+prompt carries the current local time, the configured sites and how many alerts and findings are open.
+
+Every tool result becomes numbered evidence ([L#] live, [S#] documents), and the deterministic pre-flight
+checks ([C#]: inactive nodes, mixed or different releases, contracts with no provider or consumer, permit-any
+filters, single-member pools, unreachable sites) run on it as it arrives. The model must cite them, and the
+trace panel shows each tool call.
+
+If the AI API can't do OpenAI tool calling (served without a tool-call parser), The Watcher notices the
+rejection and falls back to a guided pipeline that picks the checks from the question. `python -m app.contract`
+reports `ai-api / tool calling` so you know which one you will get before go-live. `MAMBA_LLM_TOOLS=off` forces
+the guided pipeline.
+
+**Evals with held-out questions:** `python -m app.evals` asks the dev set (`backend/evals/dev.json`) and
+checks each answer for the facts the simulator holds. `--set heldout` asks questions that must never be used
+for tuning, to show whether answers generalise. Run it in demo mode or against the simulator only: it prints
+answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
+
+**LLM latency:** GLM-5.x reasons at `max` effort by default, which is slow. The Watcher sends
+`reasoning_effort=low` (`MAMBA_LLM_REASONING_EFFORT`, dropped automatically if the endpoint rejects it) and
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
 in the trace while it waits.
 
@@ -228,7 +253,7 @@ head`; see `backend/alembic/README.md` for the rule every schema change follows)
    `claude-settings-hook.json` into `~/.claude/settings.json`. It extracts network insights from the session,
    drops anything secret-looking, and stages them as **pending** proposals for an admin to approve.
 
-MCP tools: `ask_mamba`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
+MCP tools: `ask_the_watcher`, `search_knowledge`, `get_critical_alerts`, `get_aci_faults`, `get_aci_contracts`,
 `find_aci_endpoint`, `get_avi_virtual_services`, `get_avi_pools`, `get_avi_certificates`, `get_suggestions`
 (all `readOnlyHint`), and `stage_insight` (writes a pending proposal only).
 

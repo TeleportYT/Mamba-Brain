@@ -1,7 +1,7 @@
 """Remote MCP server (Streamable HTTP) for teammates' Claude Code / Claude Desktop.
 
 Every tool is read-only against infrastructure (annotated readOnlyHint). The
-only write is `stage_insight`, which writes a *pending* proposal into Mamba's
+only write is `stage_insight`, which writes a *pending* proposal into the Watcher's
 own DB; an admin must approve it before it reaches the knowledge base.
 
 Auth: `Authorization: Bearer <token>` from POST /api/auth/mcp-token.
@@ -31,11 +31,12 @@ current_principal: contextvars.ContextVar[Principal | None] = contextvars.Contex
 RO = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 
 mcp = FastMCP(
-    "Mamba Brain",
+    "The Watcher (Mamba Brain)",
     instructions=(
-        "Mamba is the DC network team's read-only senior engineer (Cisco ACI, Avi LB, Grafana). Use ask_mamba for "
+        "The Watcher is the Mamba DC network team's read-only senior engineer (Cisco ACI, Avi LB, Grafana). "
+        "Use ask_the_watcher for "
         "questions that need verification against team standards and live state; use the specific tools for raw "
-        "facts. Mamba cannot change infrastructure. Use stage_insight to propose durable team knowledge "
+        "facts. The Watcher cannot change infrastructure. Use stage_insight to propose durable team knowledge "
         "(an admin reviews it)."
     ),
 )
@@ -52,11 +53,11 @@ async def _log(tool: str, **detail: Any) -> None:
 
 
 @mcp.tool(annotations=RO)
-async def ask_mamba(question: str) -> dict:
-    """Ask Mamba a question. It verifies your premises against indexed standards/HLDs/runbooks and live
+async def ask_the_watcher(question: str) -> dict:
+    """Ask The Watcher a question. It verifies your premises against indexed standards/HLDs/runbooks and live
     read-only APIC/Avi/Grafana state, pushes back on risks, and returns an answer with citations.
     Works in Hebrew and English."""
-    await _log("ask_mamba", question=question[:500])
+    await _log("ask_the_watcher", question=question[:500])
     async with session_scope() as s:
         r = Reasoner(s)
         answer, cites = [], []
@@ -238,8 +239,8 @@ async def stage_insight(content: str, tags: list[str] | None = None) -> dict:
 
 @mcp.resource("mamba://about")
 def about() -> str:
-    return ("Mamba Brain: on-prem, strictly read-only AI teammate. Infrastructure connectors issue HTTP GET only; "
-            "credentials are read-only service accounts held in OpenBao.")
+    return ("The Watcher (Mamba Brain): on-prem, strictly read-only AI teammate. Infrastructure connectors "
+            "issue HTTP GET only; credentials are read-only service accounts held in OpenBao.")
 
 
 class McpAuth:
