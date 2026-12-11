@@ -37,7 +37,7 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 
 
 async def init_db() -> None:
-    """Dev convenience: create extension + tables. Production runs `alembic upgrade head`."""
+    """Create the extension, any missing tables and indexes (idempotent; never alters a table)."""
     engine = get_engine()
     async with engine.begin() as conn:
         if engine.dialect.name == "postgresql":
@@ -50,3 +50,38 @@ async def init_db() -> None:
                     "USING hnsw (embedding vector_cosine_ops)"
                 )
             )
+
+
+async def migrate() -> None:
+    """Bring the schema to the version this release expects, on every start.
+
+    Postgres: `alembic upgrade head`. A database made before migrations ran at startup (tables, no
+    alembic_version) is stamped at 0001 first. Then init_db() adds any new table or index (it never
+    alters existing ones; column changes are explicit migrations). Other databases (tests): init_db().
+    """
+    from pathlib import Path
+
+    from sqlalchemy import inspect
+
+    engine = get_engine()
+    if engine.dialect.name != "postgresql":
+        await init_db()
+        return
+    from alembic.config import Config
+
+    from alembic import command
+
+    root = Path(__file__).resolve().parent.parent
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "alembic"))
+
+    def run(sync_conn) -> None:
+        insp = inspect(sync_conn)
+        cfg.attributes["connection"] = sync_conn
+        if insp.has_table("alert") and not insp.has_table("alembic_version"):
+            command.stamp(cfg, "0001")
+        command.upgrade(cfg, "head")
+
+    async with engine.begin() as conn:
+        await conn.run_sync(run)
+    await init_db()
