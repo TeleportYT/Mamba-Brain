@@ -203,6 +203,22 @@ answers greetings without any checks, gives the planning call 25 s before fallin
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
 in the trace while it waits.
 
+## Backup, restore and upgrades
+
+```bash
+offline/backup.sh                    # -> backups/mamba-<date>/ ; about a minute of downtime
+offline/restore.sh backups/mamba-2026...  [--config] [--yes]
+```
+
+A backup holds a Postgres dump, cold copies of the OpenBao data, unseal material and AppRole, the Postgres
+data and its secret, and `.env` + `tls/`. **It contains the OpenBao unseal key and root token**, so keep it
+admin-only. Restore was tested here: wipe everything, recreate, restore, and the users, alerts and secrets
+come back. OpenBao unseals itself with the restored key, and the self-check passes.
+
+**Upgrading** is installing the next bundle over the old one: `./install.sh` with the same `--dir`. `.env`,
+`tls/`, the models and all data are kept. The backend migrates the database on start (`alembic upgrade
+head`; see `backend/alembic/README.md` for the rule every schema change follows). Take a backup first.
+
 ## Teammates' PCs (Claude Code / Claude Desktop)
 
 1. In the UI: **Connect PC** → *Generate token* (90-day JWT tied to the AD user).
