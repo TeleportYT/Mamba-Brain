@@ -186,7 +186,37 @@ async def llm_rows() -> list[Row]:
                         f"{'accepted' if llm._effort_supported else 'not supported (dropped)'}"))
     except Exception as exc:
         rows.append(Row("ai-api", "streamed answer", FAIL, note=_safe_error(exc)))
+    rows.append(await tool_calling_row(llm))
     return rows
+
+
+async def tool_calling_row(llm) -> Row:
+    """Can the model call tools? The Watcher's agent mode needs it; without it, it falls back to guided checks."""
+    from app.config import ToolsUnsupported
+    from app.engine.reasoning import TOOLS
+
+    msgs = [ChatMessage("system", "You are a network assistant. Use the tools to answer; never guess."),
+            ChatMessage("user", "Are any Avi virtual services down right now?")]
+    t = time.perf_counter()
+    names: list[str] = []
+    try:
+        async for kind, val in llm.stream_chat(msgs, TOOLS, max_tokens=400):
+            if kind == "tool_calls":
+                names = [c["name"] for c in val]
+    except ToolsUnsupported:
+        return Row("ai-api", "tool calling", FAIL, ms=int((time.perf_counter() - t) * 1000),
+                   note="endpoint rejects `tools`: The Watcher falls back to guided checks. Enable the tool-call "
+                        "parser on the AI API, or set MAMBA_LLM_TOOLS=off")
+    except Exception as exc:
+        return Row("ai-api", "tool calling", FAIL, note=_safe_error(exc))
+    ms = int((time.perf_counter() - t) * 1000)
+    known = {x["function"]["name"] for x in TOOLS}
+    if not names:
+        return Row("ai-api", "tool calling", WARN, 0, ms, "model answered without calling a tool: if this repeats, "
+                   "the server may lack a tool-call parser for this model (answers would not be checked live)")
+    bad = [n for n in names if n not in known]
+    return Row("ai-api", "tool calling", OK if not bad else WARN, len(names), ms,
+               "called: " + ", ".join(names) + (f"; unknown tool names: {len(bad)}" if bad else ""))
 
 
 async def run() -> list[Row]:

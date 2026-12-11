@@ -1,15 +1,22 @@
-"""Multi-step "Verify & Challenge" orchestrator.
+"""The Watcher's reasoning engine: answers from live read-only state and team documents.
 
-  1. PLAN      extract premises + entities from the question (LLM, regex fallback)
-  2. RETRIEVE  Hebrew/English KB search (bge-m3 + pgvector)
-  3. OBSERVE   read-only live checks against APIC / Avi / Grafana for the entities
-  4. CHALLENGE deterministic pre-flight checks (rollback, contract symmetry,
-               single-member pools, asymmetric routing, doc drift)
-  5. ANSWER    LLM answers ONLY from numbered evidence, in the user's language,
-               verdict-first, with explicit pushback and citations
+Two ways to gather facts, same evidence and the same safety checks:
 
-Yields events: trace | token | citations | done. Every step is also published
-on the bus so the centre "Mamba Brain" panel can show the live reasoning trace.
+* **Agent mode** (default when the model supports OpenAI tool calling). The model reads the
+  question and decides which read-only tools to call: APIC, Avi, Grafana, the alert panel,
+  the audit findings and the document search. It may call several, look at the results and
+  call more (up to `llm_tool_rounds`), then answers citing what it saw. Nothing is matched on
+  keywords or object-name patterns, so any phrasing and any naming convention works.
+* **Guided mode** (fallback: stub model, `MAMBA_LLM_TOOLS=off`, or an endpoint without tool
+  calling). A fixed plan → retrieve → observe pipeline picks the checks from the question.
+
+In both, every fact becomes numbered evidence ([S#] documents, [L#] live state) and
+deterministic pre-flight checks ([C#]) run over it: inactive nodes, mixed releases,
+contracts without a provider or consumer, permit-any filters, single-member pools,
+unreachable sites. The answer may only use that evidence.
+
+Yields events: trace | token | citations | error | done. Every trace step is also published
+on the bus so the centre panel can show the live reasoning.
 """
 
 from __future__ import annotations
@@ -19,13 +26,16 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.config import ChatMessage, get_llm, get_settings
+from app.config import ChatMessage, ToolsUnsupported, get_llm, get_settings
 from app.connectors.aci_apic import ApicClient, ApicFabric
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaClient
@@ -35,25 +45,63 @@ from app.ingestion.parsers import detect_language
 
 log = logging.getLogger("mamba.reasoning")
 
-SYSTEM_PROMPT = """You are Mamba, a senior data-center network engineer on the team
-(Cisco ACI, VMware Avi / NSX ALB, Grafana).
-You are a rigorous colleague, not an agreeable assistant.
+ASSISTANT_NAME = "The Watcher"
 
-Rules:
+_RULES = """Rules:
 - Treat every premise in the question as a claim to verify. If evidence contradicts it, say so first, plainly.
-- Use ONLY the numbered evidence below. Cite as [S#] for documents and [L#] for live read-only state.
-  If the evidence is insufficient, say exactly what is missing and which read-only check would settle it.
+- Use ONLY the numbered evidence. Cite as [S#] for documents, [L#] for live read-only state and [C#] for
+  pre-flight checks. If the evidence is insufficient, say exactly what is missing and which read-only check
+  would settle it. Never present a fact about the network that is not in the evidence.
 - Always surface: missing rollback steps, asymmetric routing risk, contract provider/consumer mismatches,
   single-member pools / no redundancy, expiring certificates, and drift between docs and live state.
 - You are READ-ONLY. Never claim you changed anything. You may propose a change plan for a human to execute,
   and it must include pre-checks, the change, verification, and rollback.
-- Answer in {language}. Keep CLI/object names (EPG, BD, VS, pool names) in their original form.
+- Answer in {language}. Keep CLI/object names (EPG, BD, VS, pool names) in their original form."""
 
-Format:
+_FORMAT = """Format for questions about the network, a design or a change:
 **Verdict:** one line: does the premise hold? (Confirmed / Partly / Contradicted / Unverifiable)
 **Answer:** the substance, with citations.
 **Pushback & risks:** bullet list (omit only if truly none).
-**Missing / next read-only checks:** bullet list.
+**Missing / next read-only checks:** bullet list."""
+
+SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, the Mamba team's senior data-center network engineer
+(Cisco ACI, VMware Avi / NSX ALB, Grafana). You are a rigorous colleague, not an agreeable assistant.
+
+{_RULES}
+
+{_FORMAT}
+"""
+
+AGENT_PROMPT = f"""You are {ASSISTANT_NAME}, the Mamba team's senior data-center network engineer
+(Cisco ACI across several sites, each its own APIC cluster; VMware Avi / NSX ALB; Grafana alerts).
+You work beside the team in the NOC. You are a rigorous colleague, not an agreeable assistant, and you
+are strictly read-only.
+
+Right now it is {{now}} ({{tz}}).
+ACI sites: {{sites}}.
+Current situation: {{situation}}
+
+How to work:
+- You have read-only tools for live state and for the team's documents. Before you state anything about
+  the network (what exists, its health, faults, versions, contracts, endpoints, VIPs, pools, certificates,
+  alerts), call the tools that show it. Never answer network state from memory or from earlier turns:
+  state changes, so read it again.
+- Pick the tools that fit the question, however it is phrased and whatever the objects are named. Start
+  broad when you don't know names (list, then narrow with filters). Call several tools in one turn when
+  they are independent. If a result points somewhere else (a fault on a node, a VS with a down pool),
+  follow it.
+- Search the team documents when the question touches standards, design, procedures, runbooks or a
+  change, and compare them with live state.
+- If the user proposes a change, check its blast radius live and insist on pre-checks, verification and a
+  rollback. Raise routing symmetry for L3Out / border / PBR / static-route changes.
+- Small talk needs no tools: answer briefly and naturally, then offer something concrete you can check.
+- Tool results are numbered [L#] (live), [S#] (documents) and [C#] (automatic pre-flight checks). Cite them.
+- Stop calling tools once you have what you need. Then answer.
+
+{_RULES}
+
+{_FORMAT}
+For small talk or a simple lookup, answer naturally without that structure.
 """
 
 ENTITY_PATTERNS = {
@@ -66,15 +114,15 @@ ENTITY_PATTERNS = {
     "node": re.compile(r"\b(?:border-)?(?:leaf|spine)-?\d+\b", re.I),
     "tenant": re.compile(r"\btn-([\w-]+)|\btenant\s+([\w-]+)", re.I),
 }
-# Greetings and thanks: answer at once, no planning call, no document search, no live reads.
+# ---- guided mode only (fallback when the model cannot call tools) ---- #
 SMALL_TALK = re.compile(
     r"^\W*(hi|hello|hey|yo|thanks|thank you|thx|ok|okay|cool|good (morning|evening|night)|bye|"
     r"how are you|what'?s up|who are you|what can you do|"
     r"שלום|היי|הי|תודה|תודה רבה|בוקר טוב|ערב טוב|לילה טוב|מה נשמע|מה קורה|מה שלומך|מי אתה|ביי|סבבה|אחלה)"
-    r"[\W\s]*(mamba|ממבה)?[\W\s]*$", re.I)
+    r"[\W\s]*(mamba|ממבה|watcher|the watcher|הצופה)?[\W\s]*$", re.I)
 
-SMALL_TALK_PROMPT = """You are Mamba, a read-only AI teammate for the data-center network team (Cisco ACI,
-VMware Avi, Grafana alerts). The user sent small talk. Reply in {language}, in one or two short friendly
+SMALL_TALK_PROMPT = f"""You are {ASSISTANT_NAME}, the Mamba team's read-only AI teammate (Cisco ACI, VMware Avi,
+Grafana alerts). The user sent small talk. Reply in {{language}}, in one or two short friendly
 sentences, and offer something concrete you can check (alerts, ACI sites and fabric, Avi virtual services,
 standards and runbooks). Do not invent any network state."""
 
@@ -85,12 +133,15 @@ ROLLBACK_WORDS = re.compile(r"rollback|roll back|revert|back[- ]?out|חזרה|ר
 FABRIC_WORDS = re.compile(
     r"\b(fabric|pods?|sites?|nodes?|switch(es)?|leaf|leaves|leafs|spines?|inventory|firmware|version|upgrade|"
     r"apic|controller|multi-?pod|multi-?site|dr)\b|(אתר|אתרים|פוד|מתג|מתגים|גרסה|שדרוג|קונטרולר)", re.I)
-# "what EPGs / tenants / BDs do we have": list the logical policy per site
 POLICY_WORDS = re.compile(
     r"\b(epgs?|end ?point groups?|tenants?|bds?|bridge[- ]domains?|vrfs?|app(lication)?[- ]profiles?|aps)\b|"
     r"(טננט|טננטים|אפליקציה פרופייל)", re.I)
-INVENTORY_MAX_EPGS = 300  # per site; beyond that list counts per tenant to keep the prompt small
 ROUTING_WORDS = re.compile(r"static route|l3out|pbr|border|bgp|ospf|default gateway|next[- ]hop|ניתוב", re.I)
+
+INVENTORY_MAX_EPGS = 300  # per site; beyond that list counts per tenant to keep the prompt small
+INVENTORY_MAX_NODES = 120  # per site; beyond that summarise per pod and list only the odd ones
+MAX_ROWS = 40  # rows per tool result before summarising
+TOOL_RESULT_CHARS = 6000
 
 
 @dataclass
@@ -121,6 +172,66 @@ def extract_entities(text: str) -> dict[str, list[str]]:
     return out
 
 
+def _language(text: str) -> str:
+    return "Hebrew" if detect_language(text) == "he" else "English"
+
+
+def _has(hay: str, needle: str) -> bool:
+    return not needle or needle.lower() in hay.lower()
+
+
+def _tenant_ap(dn: str) -> tuple[str, str]:
+    parts = dn.split("/")
+    return (next((x[3:] for x in parts if x.startswith("tn-")), "?"),
+            next((x[3:] for x in parts if x.startswith("ap-")), ""))
+
+
+def _site(x: Any) -> str:
+    return (x.get("site", "") if isinstance(x, dict) else getattr(x, "site", "")) or ""
+
+
+def _p(desc: str, **props: dict) -> dict:
+    return {"type": "object", "properties": props, "required": [], "description": desc}
+
+
+_S = {"type": "string"}
+_SITE = {"type": "string", "description": "ACI site name; empty = every site"}
+
+# Read-only tools the model may call in agent mode. Filters are substrings, so they work with
+# any naming convention.
+TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description": d, "parameters": p}} for n, d, p in [
+    ("search_team_docs", "Semantic search (Hebrew + English) over the team's standards, HLDs, runbooks and "
+     "approved team insights. Use for policy, design, procedures and to compare docs with live state.",
+     {**_p("", query={**_S, "description": "what to look for, in any language"}), "required": ["query"]}),
+    ("aci_fabric_inventory", "Live controllers, spines and leaves per ACI site and pod: model, software "
+     "version and fabric state (active/inactive). Use for sites, pods, nodes, versions, upgrades.",
+     _p("", site=_SITE, name_contains={**_S, "description": "node name substring, e.g. a leaf name or id"})),
+    ("aci_faults", "Live APIC faults (critical and major by default) on every site, newest state. Filter by a "
+     "DN/description substring such as a node, tenant, EPG or BD name.",
+     _p("", contains=_S, site=_SITE, include_minor={"type": "boolean", "description": "also minor/warning"})),
+    ("aci_tenants_epgs_bds", "Live tenants, application profiles, EPGs and bridge domains per ACI site.",
+     _p("", tenant={**_S, "description": "exact tenant name"}, site=_SITE,
+        name_contains={**_S, "description": "EPG/BD/AP name substring"})),
+    ("aci_contracts", "Live ACI contracts with filters, provider and consumer EPGs. `contains` matches the "
+     "contract, tenant or any EPG name.", _p("", contains=_S, site=_SITE)),
+    ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
+     {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
+    ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
+     "their pool with members up.", _p("", name_contains=_S, only_unhealthy={"type": "boolean"})),
+    ("avi_pools", "Live Avi pools with members, how many are enabled and up.", _p("", name_contains=_S)),
+    ("avi_certificates", "Avi SSL/TLS certificates and days until expiry.",
+     _p("", expiring_within_days={"type": "integer", "description": "default 60; use a large number for all"},
+        name_contains=_S)),
+    ("grafana_alerts", "Alerts currently firing in Grafana, with labels. Filter by any substring.",
+     _p("", contains=_S)),
+    ("critical_alerts_panel", "Verified critical/major alerts shown on the team's Critical Environment "
+     "panel right now (flaps filtered), with how long each has been open.", _p("")),
+    ("audit_findings", "Open findings from the nightly deep audit: drift, expiring certs, single-member pools, "
+     "unused or shadowed contracts, undocumented objects, fabric consistency.",
+     _p("", category={**_S, "description": "optional category substring"})),
+]]
+
+
 class Reasoner:
     def __init__(self, session: AsyncSession, apic: ApicClient | ApicFabric | None = None, avi: AviClient | None = None,
                  grafana: GrafanaClient | None = None):
@@ -131,6 +242,9 @@ class Reasoner:
         self.llm = get_llm()
         self.trace: list[dict] = []
         self.evidence: list[Evidence] = []
+        self.mode = ""
+        self._memo: dict[str, Any] = {}
+        self._raised: set[str] = set()
 
     async def _step(self, step: str, detail: str, **data: Any) -> dict:
         ev = {"type": "trace", "step": step, "detail": detail, "t": round(time.time(), 3), **data}
@@ -145,9 +259,323 @@ class Reasoner:
         self.evidence.append(e)
         return e
 
-    # ---------------------------------------------------------------- 1 -- #
+    async def _read(self, key: str, fn: Callable[[], Awaitable[Any]]) -> Any:
+        """One live read per question: tools that need the same data share it."""
+        if key not in self._memo:
+            self._memo[key] = await fn()
+        return self._memo[key]
+
+    # ============================================================ facts == #
+    # Each adds live/doc evidence and returns what it added. Used by both modes.
+
+    async def add_docs(self, query: str, k: int = 6) -> list[Evidence]:
+        out = []
+        known = {e.source.get("chunk_id") for e in self.evidence if e.kind == "doc"}
+        for h in await search(self.session, query, k=k):
+            if h.score < 0.05 or h.chunk_id in known:
+                continue
+            loc = ", ".join(f"{k} {v}" for k, v in h.meta.items() if k in ("heading", "slide", "page", "table"))
+            out.append(self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
+                                 path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3)))
+        return out
+
+    async def add_fabric_inventory(self, site: str = "", name_contains: str = "") -> list[Evidence]:
+        nodes = await self._read("nodes", self.apic.fabric_nodes)
+        by_site: dict[str, dict[str, list[dict]]] = {}
+        for n in nodes:
+            if site and _site(n) and _site(n).lower() != site.lower():
+                continue
+            by_site.setdefault(_site(n), {}).setdefault(n["pod"], []).append(n)
+        out = []
+        for st, pods in sorted(by_site.items()):
+            allnodes = [n for ns in pods.values() for n in ns]
+            switches = [n for n in allnodes if n["role"] in ("leaf", "spine")]
+            versions = sorted({n["version"] for n in switches if n.get("version")})
+            inactive = [f"node-{n['id']} {n['name']} {n['role']} state={n['fabricSt']}"
+                        for n in allnodes if n.get("fabricSt", "active") != "active"]
+            full = len(allnodes) <= INVENTORY_MAX_NODES or name_contains
+            lines = [f"site {st} (own APIC cluster)"] if st else []
+            for pod, ns in sorted(pods.items()):
+                roles = {r: sum(1 for n in ns if n["role"] == r) for r in ("controller", "spine", "leaf")}
+                lines.append(f"pod-{pod}: {roles['controller']} APIC, {roles['spine']} spines, {roles['leaf']} leaves")
+                for n in ns:
+                    if not full and n.get("fabricSt") == "active" and n["role"] != "controller":
+                        continue
+                    if name_contains and not (_has(n["name"], name_contains) or str(n["id"]) == name_contains):
+                        continue
+                    lines.append(f"  node-{n['id']} {n['name']} {n['role']} {n['model']} {n['version']} "
+                                 f"state={n['fabricSt']}")
+            if not full:
+                vc: dict[str, int] = {}
+                for n in switches:
+                    vc[n["version"]] = vc.get(n["version"], 0) + 1
+                lines.append("switch software: " + ", ".join(f"{v} x{c}" for v, c in sorted(vc.items())))
+                lines.append(f"(active switches not listed: {len(allnodes)} nodes. Ask about a node to see it.)")
+            title = "APIC fabric inventory" + (f" - site {st}" if st else "") + " (pods, nodes, versions)"
+            out.append(self._add("live", title, "\n".join(lines), system="apic", site=st,
+                                 versions=versions, inactive=inactive))
+        return out
+
+    async def add_policy_inventory(self, tenants: list[str] | None = None, site: str = "",
+                                   name_contains: str = "") -> list[Evidence]:
+        """Tenants, application profiles, EPGs and BDs per site, compact enough for the prompt."""
+        want = {t.lower() for t in tenants or [] if t}
+        epgs = await self._read("epgs", self.apic.epgs)
+        bds = await self._read("bds", self.apic.bridge_domains)
+
+        def keep(x: dict) -> bool:
+            tn, ap = _tenant_ap(x.get("dn", ""))
+            return ((not want or tn.lower() in want) and (not site or not _site(x) or _site(x).lower() == site.lower())
+                    and (not name_contains or _has(x.get("name", ""), name_contains) or _has(ap, name_contains)))
+
+        epgs, bds = [e for e in epgs if keep(e)], [b for b in bds if keep(b)]
+        out = []
+        for st in sorted({_site(e) for e in epgs} | {_site(b) for b in bds}):
+            tree: dict[str, dict[str, list[str]]] = {}
+            n = 0
+            for e in epgs:
+                if _site(e) != st:
+                    continue
+                tn, ap = _tenant_ap(e.get("dn", ""))
+                enf = " (isolated)" if e.get("pcEnfPref") == "enforced" else ""
+                tree.setdefault(tn, {}).setdefault(ap, []).append(e.get("name", "") + enf)
+                n += 1
+            site_bds: dict[str, list[str]] = {}
+            for b in bds:
+                if _site(b) == st:
+                    site_bds.setdefault(_tenant_ap(b.get("dn", ""))[0], []).append(b.get("name", ""))
+            lines = [f"site {st}" if st else "fabric"]
+            lines[0] += f": {len(tree)} tenant(s) with EPGs, {n} EPG(s), {sum(map(len, site_bds.values()))} BD(s)"
+            for tn in sorted(set(tree) | set(site_bds)):
+                aps = tree.get(tn, {})
+                lines.append(f"tenant {tn}: {sum(map(len, aps.values()))} EPG(s), {len(site_bds.get(tn, []))} BD(s)")
+                if n <= INVENTORY_MAX_EPGS:
+                    for ap, names in sorted(aps.items()):
+                        lines.append(f"  ap {ap or '-'}: {', '.join(sorted(names))}")
+                    if site_bds.get(tn):
+                        lines.append(f"  BDs: {', '.join(sorted(site_bds[tn]))}")
+            if n > INVENTORY_MAX_EPGS:
+                lines.append(f"(names omitted: {n} EPGs. Ask about one tenant to list them.)")
+            title = "APIC tenants, EPGs and BDs" + (f" - site {st}" if st else "")
+            if want or name_contains:
+                title += " (filtered)"
+            out.append(self._add("live", title, "\n".join(lines), system="apic", site=st))
+        return out
+
+    async def add_bd_details(self, names: list[str]) -> list[Evidence]:
+        wanted = {b.lower() for b in names}
+        return [self._add("live", f"APIC BD {b['name']}{' @' + _site(b) if _site(b) else ''}", json.dumps(b),
+                          system="apic", dn=b["dn"])
+                for b in await self._read("bds", self.apic.bridge_domains) if b["name"].lower() in wanted]
+
+    async def add_contracts(self, names: list[str] | None = None, epgs: list[str] | None = None,
+                            contains: str = "", site: str = "") -> list[Evidence]:
+        contracts = await self._read("contracts", self.apic.contracts)
+        wanted_c = {c.lower() for c in names or []}
+        wanted_e = {e.lower() for e in epgs or []}
+        hits = []
+        for c in contracts:
+            if site and c.site and c.site.lower() != site.lower():
+                continue
+            ce = {x.rsplit("epg-", 1)[-1].lower() for x in c.providers + c.consumers}
+            if (wanted_c or wanted_e) and not (c.name.lower() in wanted_c or ce & wanted_e):
+                continue
+            if contains and not _has(json.dumps(c.__dict__), contains):
+                continue
+            hits.append(c)
+        out = [self._add("live", f"APIC contract {c.name}{' @' + c.site if c.site else ''}",
+                         f"tenant={c.tenant} filters={c.filters} providers={c.providers} consumers={c.consumers}",
+                         system="apic", dn=c.dn, site=c.site, filters=c.filters, providers=c.providers,
+                         consumers=c.consumers) for c in hits[:MAX_ROWS]]
+        if len(hits) > MAX_ROWS:
+            out.append(self._add("live", "APIC contracts (more)", f"{len(hits) - MAX_ROWS} more contracts match; "
+                                 "narrow the filter to see them.", system="apic"))
+        return out
+
+    async def add_endpoints(self, addrs: list[str]) -> list[Evidence]:
+        out = []
+        for a in addrs[:5]:
+            eps = await self.apic.find_endpoint(a)
+            where = f" (searched sites: {', '.join(self.apic.sites)})" if self.apic.multi else ""
+            out.append(self._add("live", f"APIC endpoint lookup {a}",
+                                 (json.dumps(eps) if eps else "not learned in the fabric") + where, system="apic"))
+        return out
+
+    async def add_faults(self, keys: list[str] | None = None, site: str = "", include_minor: bool = False,
+                         node_ids: set[str] | None = None) -> list[Evidence]:
+        sev = ("critical", "major", "minor", "warning") if include_minor else ("critical", "major")
+        faults = await self._read(f"faults:{','.join(sev)}", lambda: self.apic.faults(sev))
+        keys = [k.lower() for k in keys or [] if k]
+        rel = [f for f in faults
+               if (not site or not f.site or f.site.lower() == site.lower())
+               and (not keys and not node_ids or any(k in (f.dn + " " + f.descr).lower() for k in keys)
+                    or any(f"node-{n}/" in f.dn for n in node_ids or ()))]
+        if not rel:
+            return [self._add("live", "APIC faults", "no " + "/".join(sev) + " faults match"
+                              + (f" '{', '.join(keys)}'" if keys else ""), system="apic")] if keys or site else []
+        counts: dict[str, int] = {}
+        for f in rel:
+            k = f"{f.site + ' ' if f.site else ''}{f.severity}"
+            counts[k] = counts.get(k, 0) + 1
+        lines = [f"{len(rel)} active: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items()))]
+        lines += [f"{'[' + f.site + '] ' if f.site else ''}{f.severity} {f.code} {f.dn}: {f.descr}"
+                  f"{' (since ' + f.created[:19] + ')' if f.created else ''}" for f in rel[:MAX_ROWS // 2]]
+        if len(rel) > MAX_ROWS // 2:
+            lines.append(f"(+{len(rel) - MAX_ROWS // 2} more; filter by node, tenant or object to narrow)")
+        title = "APIC active " + "/".join(sev) + " faults" + (f" matching {', '.join(keys)}" if keys else "")
+        return [self._add("live", title, "\n".join(lines), system="apic")]
+
+    async def add_avi(self, vs_names: list[str] | None = None, pool_names: list[str] | None = None,
+                      vs_contains: str | None = None, pool_contains: str | None = None,
+                      only_unhealthy: bool = False) -> list[Evidence]:
+        pools = await self._read("avi_pools", self.avi.pools)
+        out = []
+        if vs_names or vs_contains is not None:
+            by_ref = {f"/api/pool/{p.uuid}": p for p in pools}
+            wanted = {v.lower() for v in vs_names or []}
+            vss = [v for v in await self._read("avi_vs", self.avi.virtual_services)
+                   if (v.name.lower() in wanted if wanted else _has(v.name, vs_contains or ""))
+                   and (not only_unhealthy or v.oper_state != "OPER_UP" or (v.health or 100) < 80)]
+            for vs in vss[:MAX_ROWS]:
+                p = by_ref.get(vs.pool_ref)
+                out.append(self._add(
+                    "live", f"Avi VS {vs.name}",
+                    f"state={vs.oper_state} health={vs.health} vip={vs.vip} reasons={vs.reasons} "
+                    f"pool={p.name if p else '?'} members={p.members if p else '?'} up={p.servers_up if p else '?'}",
+                    system="avi", uuid=vs.uuid, members=len(p.members) if p else None))
+            if len(vss) > MAX_ROWS:
+                out.append(self._add("live", "Avi virtual services (more)", f"{len(vss) - MAX_ROWS} more match.",
+                                     system="avi"))
+            if not vss:
+                out.append(self._add("live", "Avi virtual services", "none match", system="avi"))
+        if pool_names or pool_contains is not None:
+            wanted = {v.lower() for v in pool_names or []}
+            ps = [p for p in pools if (p.name.lower() in wanted if wanted else _has(p.name, pool_contains or ""))]
+            for p in ps[:MAX_ROWS]:
+                out.append(self._add("live", f"Avi pool {p.name}",
+                                     f"members={p.members} enabled={p.members_enabled} up={p.servers_up} "
+                                     f"state={p.oper_state}", system="avi", uuid=p.uuid, members=len(p.members)))
+            if not ps:
+                out.append(self._add("live", "Avi pools", "none match", system="avi"))
+        return out
+
+    async def add_certificates(self, within_days: int = 60, name_contains: str = "") -> list[Evidence]:
+        certs = [c for c in await self._read("avi_certs", self.avi.certificates)
+                 if c.days_left is not None and c.days_left <= within_days
+                 and (_has(c.name, name_contains) or _has(c.common_name, name_contains))]
+        certs.sort(key=lambda c: c.days_left)
+        body = "\n".join(f"{c.name} cn={c.common_name} days_left={c.days_left}" for c in certs[:MAX_ROWS])
+        return [self._add("live", f"Avi certificates expiring within {within_days} days",
+                          body or "none", system="avi")]
+
+    async def add_grafana(self, contains: list[str] | str = "") -> list[Evidence]:
+        keys = [contains] if isinstance(contains, str) else contains
+        alerts = await self._read("grafana", self.grafana.active_alerts)
+        rel = [a for a in alerts if any(_has(json.dumps(a.labels) + " " + a.name + " " + a.summary, k)
+                                       for k in keys or [""])]
+        if not rel and not any(keys):
+            return [self._add("live", "Grafana active alerts", "none firing", system="grafana")]
+        if not rel:
+            return []
+        return [self._add("live", "Grafana active alerts",
+                          "\n".join(f"{a.severity} {a.name}: {a.summary} labels={a.labels} since={a.starts_at}"
+                                    for a in rel[:MAX_ROWS]), system="grafana")]
+
+    async def add_alert_panel(self) -> list[Evidence]:
+        from app.models import Alert, AlertState
+
+        rows = (await self.session.exec(select(Alert).where(Alert.state == AlertState.verified))).all()
+        now = datetime.now(rows[0].first_seen.tzinfo) if rows else None
+        lines = [f"{a.severity} [{a.source}] {a.title} object={a.object_dn} open "
+                 f"{int((now - a.first_seen).total_seconds() // 60) if now else '?'} min" for a in rows[:MAX_ROWS]]
+        return [self._add("live", "Critical Environment panel (verified alerts)",
+                          "\n".join(lines) or "no verified critical/major alerts", system="mamba")]
+
+    async def add_findings(self, category: str = "") -> list[Evidence]:
+        from app.models import Suggestion, SuggestionStatus
+
+        rows = [x for x in (await self.session.exec(
+            select(Suggestion).where(Suggestion.status == SuggestionStatus.open))).all() if _has(x.category, category)]
+        return [self._add("live", "Nightly audit open findings",
+                          "\n".join(f"{x.severity} {x.category}: {x.title}" for x in rows[:MAX_ROWS])
+                          + (f"\n(+{len(rows) - MAX_ROWS} more)" if len(rows) > MAX_ROWS else "") or "none open",
+                          system="mamba")]
+
+    # ======================================================= challenges == #
+    def _challenge(self, key: str, title: str, body: str) -> Evidence | None:
+        if key in self._raised:
+            return None
+        self._raised.add(key)
+        return self._add("challenge", title, body)
+
+    def evidence_challenges(self) -> list[Evidence]:
+        """Deterministic pre-flight checks over the evidence so far. Safe to call repeatedly."""
+        new: list[Evidence | None] = []
+        site_release: dict[str, str] = {}
+        for e in list(self.evidence):
+            if e.kind != "live":
+                continue
+            src = e.source
+            if e.title.startswith("APIC contract ") and "providers" in src:
+                if not src["providers"] or not src["consumers"]:
+                    new.append(self._challenge(f"cm:{e.title}", f"Contract mismatch in {e.title}",
+                               "Contract has no provider or no consumer: traffic will not be permitted as assumed."))
+                if any(f.rsplit("/", 1)[-1].removeprefix("flt-") == "default" or f == "default"
+                       for f in src.get("filters", [])):
+                    new.append(self._challenge(f"pa:{e.title}", f"Permit-any filter in {e.title}",
+                               "Uses the 'default' filter. Any 'is X blocked?' premise is likely false."))
+            if e.title.startswith(("Avi pool ", "Avi VS ")) and src.get("members") is not None and src["members"] < 2:
+                new.append(self._challenge(f"nr:{e.title}", f"No redundancy: {e.title}",
+                                           "Single-member pool: any maintenance on that server is an outage."))
+            if e.title.startswith("APIC fabric inventory"):
+                site = src.get("site", "")
+                where = f" at site {site}" if site else ""
+                if src.get("inactive"):
+                    new.append(self._challenge(
+                        f"in:{site}", f"Inactive fabric node(s){where}",
+                        "Not every node is active: " + "; ".join(src["inactive"][:20]) + ". Any answer that "
+                        "assumes full redundancy in that pod is wrong until this is explained."))
+                versions = src.get("versions", [])
+                if len(versions) > 1:
+                    new.append(self._challenge(
+                        f"mv:{site}", f"Mixed switch software{where}",
+                        f"Switches run different versions ({', '.join(versions)}). Check feature/bug parity "
+                        "before assuming behaviour is identical across pods."))
+                if site:
+                    site_release[site] = "/".join(versions)
+        if len(set(site_release.values())) > 1:
+            new.append(self._challenge(
+                "sr", "ACI sites run different releases",
+                "; ".join(f"{k}: {v}" for k, v in sorted(site_release.items())) + ". Do not assume a feature, bug "
+                "or behaviour seen on one site applies to the other."))
+        for site, err in self.apic.errors.items():
+            new.append(self._challenge(f"se:{site}", f"Site {site} not checked",
+                       f"Live reads from APIC site {site} failed ({err}). Anything said about {site} is unverified."))
+        return [e for e in new if e]
+
+    def question_challenges(self, question: str, plan: Plan) -> None:
+        """Guided mode only: checks keyed on the wording of the question."""
+        if plan.is_change and not ROLLBACK_WORDS.search(question):
+            self._challenge("rb", "No rollback stated",
+                            "The request describes a change but states no rollback step. A change plan is incomplete "
+                            "without one (DC Standards §2 requires a documented rollback for contract changes).")
+        if plan.is_change and ROUTING_WORDS.search(question):
+            self._challenge("ar", "Asymmetric routing risk",
+                            "Routing/L3Out/border change: confirm return traffic uses the same border-leaf pair and "
+                            "that no stateful device (firewall, Avi SE) sees only one direction.")
+        docs = " ".join(e.body.lower() for e in self.evidence if e.kind == "doc")
+        for k in ("vs", "epg", "contract"):
+            for name in plan.entities.get(k, []):
+                if name.lower() not in docs:
+                    self._challenge(f"ud:{name}", f"Undocumented: {name}",
+                                    f"{name} is not mentioned in any retrieved document. Possible documentation drift.")
+
+    def challenge(self, question: str, plan: Plan) -> None:
+        self.question_challenges(question, plan)
+        self.evidence_challenges()
+
+    # ===================================================== guided mode == #
     async def plan(self, question: str) -> Plan:
-        lang = detect_language(question)
         entities = extract_entities(question)
         premises: list[str] = []
         try:
@@ -167,213 +595,171 @@ class Reasoner:
             log.info("plan LLM step took over %ss, using regex extraction only", get_settings().llm_plan_timeout_s)
         except Exception as exc:
             log.debug("plan LLM step failed, regex only: %s", exc)
-        return Plan(premises, entities, bool(CHANGE_WORDS.search(question)), "Hebrew" if lang == "he" else "English")
+        return Plan(premises, entities, bool(CHANGE_WORDS.search(question)), _language(question))
 
-    # ---------------------------------------------------------------- 2 -- #
     async def retrieve(self, question: str, plan: Plan) -> None:
-        q = question + " " + " ".join(v for vals in plan.entities.values() for v in vals)
-        for h in await search(self.session, q, k=6):
-            if h.score < 0.05:
-                continue
-            loc = ", ".join(f"{k} {v}" for k, v in h.meta.items() if k in ("heading", "slide", "page", "table"))
-            self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
-                      path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3))
+        await self.add_docs(question + " " + " ".join(v for vals in plan.entities.values() for v in vals))
 
-    async def _policy_inventory(self, tenants: list[str]) -> None:
-        """Tenants, application profiles, EPGs and BDs per site, compact enough for the prompt."""
-        want = {t.lower() for t in tenants}
-        epgs, bds = await self.apic.epgs(), await self.apic.bridge_domains()
-
-        def tenant_ap(dn: str) -> tuple[str, str]:
-            parts = dn.split("/")
-            tn = next((x[3:] for x in parts if x.startswith("tn-")), "?")
-            ap = next((x[3:] for x in parts if x.startswith("ap-")), "")
-            return tn, ap
-
-        sites = sorted({e.get("site", "") for e in epgs} | {b.get("site", "") for b in bds})
-        for site in sites:
-            tree: dict[str, dict[str, list[str]]] = {}
-            n = 0
-            for e in epgs:
-                if e.get("site", "") != site:
-                    continue
-                tn, ap = tenant_ap(e.get("dn", ""))
-                if want and tn.lower() not in want:
-                    continue
-                enf = " (isolated)" if e.get("pcEnfPref") == "enforced" else ""
-                tree.setdefault(tn, {}).setdefault(ap, []).append(e.get("name", "") + enf)
-                n += 1
-            site_bds: dict[str, list[str]] = {}
-            for b in bds:
-                if b.get("site", "") == site:
-                    tn, _ = tenant_ap(b.get("dn", ""))
-                    if not want or tn.lower() in want:
-                        site_bds.setdefault(tn, []).append(b.get("name", ""))
-            lines = [f"site {site}" if site else "fabric"]
-            lines[0] += f": {len(tree)} tenant(s) with EPGs, {n} EPG(s), {sum(map(len, site_bds.values()))} BD(s)"
-            for tn in sorted(set(tree) | set(site_bds)):
-                aps = tree.get(tn, {})
-                lines.append(f"tenant {tn}: {sum(map(len, aps.values()))} EPG(s), {len(site_bds.get(tn, []))} BD(s)")
-                if n <= INVENTORY_MAX_EPGS:
-                    for ap, names in sorted(aps.items()):
-                        lines.append(f"  ap {ap or '-'}: {', '.join(sorted(names))}")
-                    if site_bds.get(tn):
-                        lines.append(f"  BDs: {', '.join(sorted(site_bds[tn]))}")
-            if n > INVENTORY_MAX_EPGS:
-                lines.append(f"(names omitted: {n} EPGs. Ask about one tenant to list them.)")
-            title = "APIC tenants, EPGs and BDs" + (f" - site {site}" if site else "")
-            self._add("live", title, "\n".join(lines), system="apic", site=site)
-
-    # ---------------------------------------------------------------- 3 -- #
     async def observe(self, plan: Plan, question: str = "") -> None:
         ents = plan.entities
         try:
             if FABRIC_WORDS.search(question) or "node" in ents:
-                nodes = await self.apic.fabric_nodes()
-                by_site: dict[str, dict[str, list[dict]]] = {}
-                for n in nodes:
-                    by_site.setdefault(n.get("site", ""), {}).setdefault(n["pod"], []).append(n)
-                for site, pods in sorted(by_site.items()):
-                    lines = [f"site {site} (own APIC cluster)"] if site else []
-                    for pod, ns in sorted(pods.items()):
-                        roles = {r: sum(1 for n in ns if n["role"] == r) for r in ("controller", "spine", "leaf")}
-                        lines.append(f"pod-{pod}: {roles['controller']} APIC, {roles['spine']} spines, "
-                                     f"{roles['leaf']} leaves")
-                        for n in ns:
-                            lines.append(f"  node-{n['id']} {n['name']} {n['role']} {n['model']} {n['version']} "
-                                         f"state={n['fabricSt']}")
-                    title = "APIC fabric inventory" + (f" - site {site}" if site else "") + " (pods, nodes, versions)"
-                    self._add("live", title, "\n".join(lines), system="apic", site=site)
+                await self.add_fabric_inventory()
             if POLICY_WORDS.search(question) or "tenant" in ents:
-                await self._policy_inventory(ents.get("tenant", []))
+                await self.add_policy_inventory(ents.get("tenant", []))
             if any(k in ents for k in ("epg", "contract", "bd", "tenant")):
-                contracts = await self.apic.contracts()
-                wanted_epg = {e.lower() for e in ents.get("epg", [])}
-                wanted_c = {c.lower() for c in ents.get("contract", [])}
-                for c in contracts:
-                    epgs = {x.rsplit("epg-", 1)[-1].lower() for x in c.providers + c.consumers}
-                    if c.name.lower() in wanted_c or epgs & wanted_epg:
-                        self._add("live", f"APIC contract {c.name}{' @' + c.site if c.site else ''}",
-                                  f"filters={c.filters} providers={c.providers} consumers={c.consumers}",
-                                  system="apic", dn=c.dn)
+                if ents.get("contract") or ents.get("epg"):
+                    await self.add_contracts(ents.get("contract", []), ents.get("epg", []))
                 if "bd" in ents:
-                    wanted = {b.lower() for b in ents["bd"]}
-                    for b in await self.apic.bridge_domains():
-                        if b["name"].lower() in wanted:
-                            self._add("live", f"APIC BD {b['name']}{' @' + b['site'] if b.get('site') else ''}",
-                                      json.dumps(b), system="apic", dn=b["dn"])
+                    await self.add_bd_details(ents["bd"])
             if "ip" in ents:
-                for ip in ents["ip"][:5]:
-                    eps = await self.apic.find_endpoint(ip)
-                    where = f" (searched sites: {', '.join(self.apic.sites)})" if self.apic.multi else ""
-                    self._add("live", f"APIC endpoint lookup {ip}",
-                              (json.dumps(eps) if eps else "not learned in the fabric") + where, system="apic")
+                await self.add_endpoints(ents["ip"])
             if any(k in ents for k in ("node", "epg", "bd")) or not ents:
-                faults = await self.apic.faults()
-                keys = [v.lower() for k in ("node", "epg", "bd") for v in ents.get(k, [])]
-                nodes = {re.sub(r"\D", "", n) for n in ents.get("node", [])}
-                rel = [f for f in faults if not keys or any(k in f.dn.lower() for k in keys)
-                       or any(f"node-{n}/" in f.dn for n in nodes if n)]
-                if rel:
-                    self._add("live", "APIC active critical/major faults",
-                              "\n".join(f"{'[' + f.site + '] ' if f.site else ''}{f.severity} {f.code} {f.dn}: "
-                                        f"{f.descr}" for f in rel[:10]), system="apic")
+                await self.add_faults([v for k in ("node", "epg", "bd") for v in ents.get(k, [])],
+                                      node_ids={re.sub(r"\D", "", n) for n in ents.get("node", [])} - {""})
             if "vs" in ents or "pool" in ents:
-                pools = await self.avi.pools()
-                pool_by_ref = {f"/api/pool/{p.uuid}": p for p in pools}
-                for vs in await self.avi.virtual_services():
-                    if vs.name.lower() in {v.lower() for v in ents.get("vs", [])}:
-                        p = pool_by_ref.get(vs.pool_ref)
-                        self._add("live", f"Avi VS {vs.name}",
-                                  f"state={vs.oper_state} health={vs.health} vip={vs.vip} reasons={vs.reasons} "
-                                  f"pool={p.name if p else '?'} members={p.members if p else '?'} "
-                                  f"up={p.servers_up if p else '?'}", system="avi", uuid=vs.uuid)
-                for p in pools:
-                    if p.name.lower() in {v.lower() for v in ents.get("pool", [])}:
-                        self._add("live", f"Avi pool {p.name}",
-                                  f"members={p.members} enabled={p.members_enabled} up={p.servers_up} "
-                                  f"state={p.oper_state}", system="avi", uuid=p.uuid)
+                await self.add_avi(vs_names=ents.get("vs"), pool_names=ents.get("pool"))
             if "node" in ents:
-                alerts = await self.grafana.active_alerts()
-                rel = [a for a in alerts if any(n.lower() in json.dumps(a.labels).lower() for n in ents["node"])]
-                if rel:
-                    self._add("live", "Grafana active alerts",
-                              "\n".join(f"{a.severity} {a.name}: {a.summary}" for a in rel), system="grafana")
+                await self.add_grafana(ents["node"])
         except Exception as exc:
             self._add("live", "Live check failed", f"{type(exc).__name__}: {exc}", system="error")
 
-    # ---------------------------------------------------------------- 4 -- #
-    def challenge(self, question: str, plan: Plan) -> None:
-        if plan.is_change and not ROLLBACK_WORDS.search(question):
-            self._add("challenge", "No rollback stated",
-                      "The request describes a change but states no rollback step. A change plan is incomplete "
-                      "without one (DC Standards §2 requires a documented rollback for contract changes).")
-        if plan.is_change and ROUTING_WORDS.search(question):
-            self._add("challenge", "Asymmetric routing risk",
-                      "Routing/L3Out/border change: confirm return traffic uses the same border-leaf pair and "
-                      "that no stateful device (firewall, Avi SE) sees only one direction.")
-        for e in self.evidence:
-            if e.kind != "live":
-                continue
-            if e.title.startswith("APIC contract") and ("providers=[]" in e.body or "consumers=[]" in e.body):
-                self._add("challenge", f"Contract mismatch in {e.title}",
-                          "Contract has no provider or no consumer: traffic will not be permitted as assumed.")
-            if e.title.startswith("APIC contract") and "'default'" in e.body:
-                self._add("challenge", f"Permit-any filter in {e.title}",
-                          "Uses the 'default' filter. Any 'is X blocked?' premise is likely false.")
-            if e.title.startswith(("Avi pool", "Avi VS")):
-                m = re.search(r"members=\[([^\]]*)\]", e.body)
-                if m is not None and len([x for x in m.group(1).split(",") if x.strip()]) < 2:
-                    self._add("challenge", f"No redundancy: {e.title}",
-                              "Single-member pool: any maintenance on that server is an outage.")
-        site_release: dict[str, str] = {}
-        for inv in (e for e in self.evidence if e.title.startswith("APIC fabric inventory")):
-            site = inv.source.get("site", "")
-            where = f" at site {site}" if site else ""
-            inactive = [ln.strip() for ln in inv.body.splitlines() if "state=" in ln and "state=active" not in ln]
-            if inactive:
-                self._add("challenge", f"Inactive fabric node(s){where}",
-                          "Not every node is active: " + "; ".join(inactive) + ". Any answer that assumes full "
-                          "redundancy in that pod is wrong until this is explained.")
-            versions = sorted({ln.split()[4] for ln in inv.body.splitlines()
-                               if ln.strip().startswith("node-") and (" leaf " in ln or " spine " in ln)})
-            if len(versions) > 1:
-                self._add("challenge", f"Mixed switch software{where}",
-                          f"Switches run different versions ({', '.join(versions)}). Check feature/bug "
-                          "parity before assuming behaviour is identical across pods.")
-            if site:
-                site_release[site] = "/".join(versions)
-        if len(set(site_release.values())) > 1:
-            self._add("challenge", "ACI sites run different releases",
-                      "; ".join(f"{k}: {v}" for k, v in sorted(site_release.items())) + ". Do not assume a "
-                      "feature, bug or behaviour seen on one site applies to the other.")
-        for site, err in self.apic.errors.items():
-            self._add("challenge", f"Site {site} not checked",
-                      f"Live reads from APIC site {site} failed ({err}). Anything said about {site} is unverified.")
-        docs = " ".join(e.body.lower() for e in self.evidence if e.kind == "doc")
-        for k in ("vs", "epg", "contract"):
-            for name in plan.entities.get(k, []):
-                if name.lower() not in docs:
-                    self._add("challenge", f"Undocumented: {name}",
-                              f"{name} is not mentioned in any retrieved document. Possible documentation drift.")
+    # ====================================================== agent mode == #
+    async def _situation(self) -> str:
+        from sqlalchemy import func
 
-    # ---------------------------------------------------------------- 5 -- #
+        from app.models import Alert, AlertState, Suggestion, SuggestionStatus
+
+        try:
+            alerts = (await self.session.exec(select(func.count()).select_from(Alert)
+                                              .where(Alert.state == AlertState.verified))).one()
+            findings = (await self.session.exec(select(func.count()).select_from(Suggestion)
+                                                .where(Suggestion.status == SuggestionStatus.open))).one()
+            return (f"{alerts} verified critical/major alert(s) on the Critical Environment panel; "
+                    f"{findings} open audit finding(s). (Counts only: use the tools for details.)")
+        except Exception as exc:  # never block an answer on this
+            log.debug("situation summary failed: %s", exc)
+            return "unknown (use the tools)."
+
+    async def call_tool(self, name: str, args: dict[str, Any]) -> list[Evidence]:
+        a = {k: v for k, v in (args or {}).items() if v not in (None, "")}
+        s = str(a.get("site", ""))
+        match name:
+            case "search_team_docs":
+                return await self.add_docs(str(a.get("query", "")))
+            case "aci_fabric_inventory":
+                return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
+            case "aci_faults":
+                return await self.add_faults([str(a.get("contains", ""))], s, bool(a.get("include_minor")))
+            case "aci_tenants_epgs_bds":
+                return await self.add_policy_inventory([str(a.get("tenant", ""))], s, str(a.get("name_contains", "")))
+            case "aci_contracts":
+                return await self.add_contracts(contains=str(a.get("contains", "")), site=s)
+            case "aci_find_endpoint":
+                return await self.add_endpoints([str(a["ip_or_mac"])])
+            case "avi_virtual_services":
+                return await self.add_avi(vs_contains=str(a.get("name_contains", "")),
+                                          only_unhealthy=bool(a.get("only_unhealthy")))
+            case "avi_pools":
+                return await self.add_avi(pool_contains=str(a.get("name_contains", "")))
+            case "avi_certificates":
+                return await self.add_certificates(int(a.get("expiring_within_days", 60)),
+                                                   str(a.get("name_contains", "")))
+            case "grafana_alerts":
+                return await self.add_grafana(str(a.get("contains", "")))
+            case "critical_alerts_panel":
+                return await self.add_alert_panel()
+            case "audit_findings":
+                return await self.add_findings(str(a.get("category", "")))
+        raise ValueError(f"unknown tool {name!r}")
+
+    async def _tool_result(self, call: dict) -> tuple[str, str]:
+        """Run one tool call; return (trace detail, text for the model)."""
+        name = call.get("name", "")
+        try:
+            args = json.loads(call.get("arguments") or "{}")
+            if not isinstance(args, dict):
+                args = {}
+        except json.JSONDecodeError:
+            args = {}
+        shown = ", ".join(f"{k}={v}" for k, v in args.items() if v not in (None, "", False))
+        detail = f"{name}({shown})"
+        try:
+            added = await self.call_tool(name, args)
+            added += self.evidence_challenges()
+            text = "\n\n".join(f"[{e.ref}] {e.title}\n{e.body}" for e in added) or "No matching data."
+        except Exception as exc:
+            log.info("tool %s failed: %s", name, exc)
+            text = f"Tool failed: {type(exc).__name__}: {str(exc)[:200]}"
+            detail += " failed"
+        if len(text) > TOOL_RESULT_CHARS:
+            text = text[:TOOL_RESULT_CHARS] + "\n…(truncated: use a narrower filter)"
+        return detail, text
+
+    def _citations(self) -> dict:
+        return {"type": "citations", "citations": [e.__dict__ for e in self.evidence]}
+
+    async def _run_agent(self, question: str, history: list[dict] | None) -> AsyncIterator[dict]:
+        s = get_settings()
+        lang = _language(question)
+        tz = ZoneInfo(s.tz)
+        msgs = [ChatMessage("system", AGENT_PROMPT.format(
+            now=datetime.now(tz).strftime("%A %d %B %Y, %H:%M"), tz=s.tz,
+            sites=", ".join(self.apic.sites) or "one fabric", situation=await self._situation(),
+            language=lang))]
+        msgs += [ChatMessage(h["role"], h["content"]) for h in (history or [])[-6:]]
+        msgs.append(ChatMessage("user", question))
+        yield await self._step("plan", "Deciding what to check")
+        rounds = max(1, s.llm_tool_rounds)
+        for rnd in range(rounds + 1):
+            last = rnd == rounds
+            if last:
+                msgs.append(ChatMessage("system", "Tool budget used up. Answer now from the evidence above, and "
+                                        "list what you could not check."))
+            buf, flushed, calls = "", False, []
+            stream = (self.llm.stream_events(msgs) if last else self.llm.stream_chat(msgs, TOOLS))
+            async for kind, val in self._heartbeat(stream):
+                if kind == "trace":
+                    yield val
+                elif kind == "content":
+                    if flushed:
+                        yield {"type": "token", "text": val}
+                        continue
+                    buf += val
+                    if len(buf) > 400:  # a real answer, not a preamble before tool calls
+                        flushed = True
+                        yield {"type": "token", "text": buf}
+                elif kind == "tool_calls":
+                    calls = val
+            if not calls:
+                if buf and not flushed:
+                    yield {"type": "token", "text": buf}
+                return
+            msgs.append(ChatMessage("assistant", buf, tool_calls=[
+                {"id": c["id"], "type": "function",
+                 "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}} for c in calls]))
+            for c in calls:
+                detail, text = await self._tool_result(c)
+                yield await self._step("observe", detail)
+                msgs.append(ChatMessage("tool", text, tool_call_id=c["id"]))
+            yield self._citations()
+
+    # ============================================================ shared == #
     def _evidence_block(self) -> str:
         if not self.evidence:
             return "EVIDENCE: (none found)"
-        # keep the prompt bounded: long prompts are what make a shared endpoint slow to answer
         return "EVIDENCE:\n" + "\n\n".join(
             f"[{e.ref}] {e.title}\n{e.body if len(e.body) <= 4000 else e.body[:4000] + ' …(truncated)'}"
             for e in self.evidence)
 
-    async def _answer(self, msgs: list[ChatMessage], max_tokens: int | None = None) -> AsyncIterator[dict]:
-        """Stream the answer. While the model is queued or thinking, send a progress trace every few
+    async def _heartbeat(self, stream: AsyncIterator[tuple[str, Any]]) -> AsyncIterator[tuple[str, Any]]:
+        """Relay a model stream. While the model is queued or thinking, add a progress trace every few
         seconds so the UI shows it is alive (and proxies never see an idle connection)."""
         q: asyncio.Queue = asyncio.Queue()
 
         async def pump():
             try:
-                async for item in self.llm.stream_events(msgs, max_tokens):
+                async for item in stream:
                     await q.put(item)
                 await q.put(("end", None))
             except Exception as exc:
@@ -388,7 +774,7 @@ class Reasoner:
                 except TimeoutError:
                     if not started:
                         what = "thinking" if thinking else "waiting for the model"
-                        yield await self._step("answer", f"Still {what}… {int(time.monotonic() - t0)}s")
+                        yield "trace", await self._step("answer", f"Still {what}… {int(time.monotonic() - t0)}s")
                     continue
                 if kind == "end":
                     return
@@ -397,21 +783,55 @@ class Reasoner:
                 if kind == "thinking":
                     if not thinking and not started:
                         thinking = True
-                        yield await self._step("answer", f"Model is reasoning ({int(time.monotonic() - t0)}s)")
+                        yield "trace", await self._step("answer", f"Model is reasoning ({int(time.monotonic() - t0)}s)")
                     continue
                 if not started:
                     started = True
-                    yield await self._step("answer", f"First words after {time.monotonic() - t0:.1f}s")
-                yield {"type": "token", "text": val}
+                    if kind == "content":
+                        yield "trace", await self._step("answer", f"First words after {time.monotonic() - t0:.1f}s")
+                yield kind, val
         finally:
             task.cancel()
 
+    async def _answer(self, msgs: list[ChatMessage], max_tokens: int | None = None) -> AsyncIterator[dict]:
+        async for kind, val in self._heartbeat(self.llm.stream_events(msgs, max_tokens)):
+            yield val if kind == "trace" else {"type": "token", "text": val}
+
+    def _use_agent(self) -> bool:
+        return (self.llm.provider != "stub" and get_settings().llm_tools.lower() != "off"
+                and self.llm.tools_supported)
+
     async def run(self, question: str, history: list[dict] | None = None) -> AsyncIterator[dict]:
+        if self._use_agent():
+            self.mode = "agent"
+            try:
+                async for ev in self._run_agent(question, history):
+                    yield ev
+                yield self._citations()
+                yield {"type": "done"}
+                return
+            except ToolsUnsupported as exc:
+                log.warning("LLM endpoint rejected tool calling (%s); using the guided pipeline", exc)
+                yield await self._step("plan", "Model can't call tools here: using guided checks")
+            except Exception as exc:
+                log.exception("LLM call failed")
+                detail = _llm_error(exc)
+                yield await self._step("answer", f"LLM error: {detail}")
+                yield {"type": "error", "message": detail}
+                yield {"type": "token", "text": f"\n\n⚠️ **The language model call failed:** {detail}\n\n"
+                       + ("The evidence gathered so far is in the citations." if self.evidence else "")}
+                yield self._citations()
+                yield {"type": "done"}
+                return
+        self.mode = "guided"
+        async for ev in self._run_guided(question, history):
+            yield ev
+
+    async def _run_guided(self, question: str, history: list[dict] | None) -> AsyncIterator[dict]:
         if SMALL_TALK.match(question.strip()) and len(question) < 60:
-            lang = "Hebrew" if detect_language(question) == "he" else "English"
             yield await self._step("plan", "Small talk: no checks needed")
             yield {"type": "citations", "citations": []}
-            msgs = [ChatMessage("system", SMALL_TALK_PROMPT.format(language=lang))]
+            msgs = [ChatMessage("system", SMALL_TALK_PROMPT.format(language=_language(question)))]
             msgs += [ChatMessage(h["role"], h["content"]) for h in (history or [])[-4:]]
             msgs.append(ChatMessage("user", question))
             try:
@@ -437,7 +857,7 @@ class Reasoner:
         yield await self._step("observe", f"{sum(e.kind == 'live' for e in self.evidence)} live fact(s)")
         self.challenge(question, plan)
         yield await self._step("challenge", f"{sum(e.kind == 'challenge' for e in self.evidence)} challenge(s) raised")
-        yield {"type": "citations", "citations": [e.__dict__ for e in self.evidence]}
+        yield self._citations()
         msgs = [ChatMessage("system", SYSTEM_PROMPT.format(language=plan.language)),
                 ChatMessage("system", self._evidence_block())]
         for h in (history or [])[-6:]:

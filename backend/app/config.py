@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     llm_reasoning_effort: str = "low"
     # The premise/entity extraction call before each answer: give up quickly and fall back to regex.
     llm_plan_timeout_s: float = 25.0
+    # How the assistant gathers facts. "auto": the model decides which read-only tools to call
+    # (OpenAI tool calling), falling back to the guided pipeline if the endpoint rejects tools.
+    # "off": always use the guided pipeline (for endpoints served without a tool-call parser).
+    llm_tools: str = "auto"
+    llm_tool_rounds: int = 6  # most tool-calling rounds per question before it must answer
     # DEV ONLY (e.g. NVIDIA build.nvidia.com trial API from the connected PC). On-prem the
     # key, if any, comes from OpenBao secret/mamba/llm:api_key. Never commit it.
     llm_api_key: str = ""
@@ -209,6 +214,20 @@ def get_secrets() -> SecretStore:
 class ChatMessage:
     role: str
     content: str
+    tool_calls: list[dict] | None = None  # assistant turn that asked for tools
+    tool_call_id: str | None = None  # tool turn: which call this answers
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"role": self.role, "content": self.content}
+        if self.tool_calls:
+            d["tool_calls"] = self.tool_calls
+        if self.tool_call_id:
+            d["tool_call_id"] = self.tool_call_id
+        return d
+
+
+class ToolsUnsupported(RuntimeError):
+    """The endpoint rejected a request carrying `tools` (served without a tool-call parser)."""
 
 
 JSON_ONLY_HINT = {"role": "system", "content": "Reply with a single JSON object only."}
@@ -232,6 +251,7 @@ class LLMClient:
     _http: httpx.AsyncClient | None = field(default=None, repr=False)
     _json_mode_supported: bool = field(default=True, repr=False)
     _effort_supported: bool = field(default=True, repr=False)
+    tools_supported: bool = field(default=True)
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
@@ -258,7 +278,7 @@ class LLMClient:
             "model": self.model,
             "temperature": self.temperature,
             "max_tokens": max_tokens or self.max_tokens,
-            "messages": [m.__dict__ for m in messages],
+            "messages": [m.to_dict() for m in messages],
         }
         if stream:
             body["stream"] = True
@@ -345,6 +365,60 @@ class LLMClient:
                         yield "content", out
                 return
 
+    async def stream_chat(self, messages: list[ChatMessage], tools: list[dict],
+                          max_tokens: int | None = None) -> AsyncIterator[tuple[str, Any]]:
+        """One streamed turn that may call tools. Yields ("content", text), ("thinking", "") and,
+        at the end, ("tool_calls", [{"id", "name", "arguments"}]) if the model asked for tools.
+        Raises ToolsUnsupported if the endpoint rejects `tools`."""
+        body = self._body(messages, max_tokens, stream=True)
+        body["tools"], body["tool_choice"] = tools, "auto"
+        for _attempt in range(3):
+            async with self._client().stream("POST", "chat/completions", json=body) as r:
+                if r.status_code == 400:
+                    await r.aread()
+                    if self._drop_optional(body):
+                        continue
+                    self.tools_supported = False
+                    raise ToolsUnsupported(r.text[:300])
+                r.raise_for_status()
+                calls: dict[int, dict] = {}
+                in_think = False
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:") or line.strip().endswith("[DONE]"):
+                        continue
+                    choices = json.loads(line[5:].strip()).get("choices") or [{}]
+                    d = choices[0].get("delta") or choices[0].get("message") or {}
+                    if d.get("reasoning_content") or d.get("reasoning"):
+                        yield "thinking", ""
+                    for tc in d.get("tool_calls") or []:
+                        slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "name": "", "arguments": ""})
+                        slot["id"] = tc.get("id") or slot["id"]
+                        fn = tc.get("function") or {}
+                        slot["name"] += fn.get("name") or ""
+                        args = fn.get("arguments")
+                        slot["arguments"] += args if isinstance(args, str) else json.dumps(args) if args else ""
+                    delta = d.get("content")
+                    out = ""
+                    while delta:
+                        if in_think:
+                            if "</think>" not in delta:
+                                yield "thinking", ""
+                                break
+                            in_think, delta = False, delta.split("</think>", 1)[1].lstrip()
+                        elif "<think>" in delta:
+                            before, delta = delta.split("<think>", 1)
+                            out, in_think = out + before, True
+                        else:
+                            out, delta = out + delta, ""
+                    if out:
+                        yield "content", out
+                if calls:
+                    out_calls = []
+                    for i, c in sorted(calls.items()):
+                        out_calls.append({**c, "id": c["id"] or f"call_{i}"})
+                    yield "tool_calls", out_calls
+                return
+
 
 def strip_reasoning(text: str) -> str:
     """Drop <think>...</think> blocks some reasoning models emit inline."""
@@ -389,4 +463,5 @@ def get_llm() -> LLMClient:
         reasoning_effort=s.llm_reasoning_effort,
         api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", "")) if s.llm_provider != "stub" else "",
         verify=s.tls_verify(),
+        tools_supported=s.llm_tools.lower() != "off",
     )

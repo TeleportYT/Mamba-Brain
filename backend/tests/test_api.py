@@ -93,4 +93,4 @@ def test_mcp_requires_token_and_lists_tools():
             hdr["mcp-session-id"] = sid
         c.post("/mcp/", headers=hdr, json={"jsonrpc": "2.0", "method": "notifications/initialized"})
         r = c.post("/mcp/", headers=hdr, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        assert "ask_mamba" in r.text and "get_aci_contracts" in r.text and "stage_insight" in r.text
+        assert "ask_the_watcher" in r.text and "get_aci_contracts" in r.text and "stage_insight" in r.text

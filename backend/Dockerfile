@@ -16,6 +16,7 @@ RUN if [ "$INSTALL_ML" = "true" ]; then \
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY sample_docs ./sample_docs
+COPY evals ./evals
 
 RUN useradd -r -u 10001 mamba && mkdir -p /models /sim-data && chown -R mamba /app /models /sim-data
 USER mamba

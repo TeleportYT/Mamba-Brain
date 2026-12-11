@@ -1,0 +1,13 @@
+{
+  "about": "DEV set: use these while changing prompts or tools. Facts come from the demo simulator fixtures. Each `facts` item is a list of alternatives; every item must appear in the answer (case-insensitive).",
+  "questions": [
+    {"q": "Are all the leaves up in DC1?", "facts": [["leaf-102"], ["inactive", "down", "not active"]]},
+    {"q": "Which virtual service is down?", "facts": [["vs-payments"]]},
+    {"q": "Where is 10.10.20.15 connected?", "facts": [["EPG_APP"], ["DC1"]]},
+    {"q": "Do DC1 and DC2 run the same ACI release?", "facts": [["6.0(7e)", "16.0(7e)"], ["6.0(3e)", "16.0(3e)"]]},
+    {"q": "Which certificates expire this month?", "facts": [["payments.corp.local"], ["26", "intranet-wildcard"]]},
+    {"q": "Hi, who are you?", "facts": [["Watcher"]], "live": false},
+    {"q": "מה מצב ה-BGP בבורדר ליפים?", "facts": [["border-leaf-201"], ["172.16.0.1", "BGP"]]},
+    {"q": "Can I take a server out of the payments pool tonight for patching?", "facts": [["pool-payments"], ["single", "one member", "only one", "outage"]]}
+  ]
+}
