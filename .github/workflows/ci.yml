@@ -32,6 +32,33 @@ jobs:
       - run: ruff check app tests
       - run: pytest -q
 
+  # Docling with its real models (CPU), as the INSTALL_ML=true image runs it on-prem.
+  docling:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - name: checkout (this repo uses SHA-256 objects, which actions/checkout cannot fetch)
+        working-directory: .
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH=$(printf 'x-access-token:%s' "${{ github.token }}" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "+${{ github.ref }}:refs/ci/head"
+          git checkout -q refs/ci/head
+          git log --oneline -1
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/pyproject.toml }
+      - run: pip install --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision && pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[ml,dev]"
+      - uses: actions/cache@v4
+        with: { path: /tmp/docling-models, key: "docling-models-${{ hashFiles('backend/pyproject.toml', 'backend/app/ingestion/docling_parser.py') }}" }
+      - name: download the offline model set (what build-bundle.sh puts in models/docling)
+        run: "[ -d /tmp/docling-models ] && [ -n \"$(ls -A /tmp/docling-models)\" ] || python -m app.ingestion.docling_parser --download /tmp/docling-models"
+      - name: parse PDFs offline with Docling
+        run: |
+          du -sh /tmp/docling-models
+          HF_HUB_OFFLINE=1 MAMBA_DOCLING_MODELS=/tmp/docling-models pytest -q tests/test_docling.py tests/test_parsers.py -rs
+          HF_HUB_OFFLINE=1 MAMBA_DOCLING_MODELS=/tmp/docling-models python -m app.ingestion.docling_parser --status
+
   # Real Active Directory login (LDAPS and StartTLS, nested groups) against a Samba AD DC.
   ad-login:
     runs-on: ubuntu-latest

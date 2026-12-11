@@ -1,4 +1,8 @@
-"""Document parsers: .docx, .pptx, .vsdx (Visio topology graph), .txt (UTF-8 / Windows-1255).
+"""Document parsers: .docx, .pptx, .vsdx (Visio topology graph), .pdf, .txt (UTF-8 / Windows-1255).
+
+PDFs (and, if configured, .docx/.pptx) go through Docling when it and its offline models are installed
+(app.ingestion.docling_parser): tables, headings and reading order survive. Otherwise, or if Docling fails
+on a file, the built-in parsers below are used, so a document is never dropped for lack of a model.
 
 All parsers take bytes (never a path) so they work identically on SMB and local
 sources, and never write anything back.
@@ -7,6 +11,7 @@ sources, and never write anything back.
 from __future__ import annotations
 
 import io
+import logging
 import re
 import zipfile
 from dataclasses import dataclass, field
@@ -14,8 +19,9 @@ from typing import Any
 
 from lxml import etree
 
-SUPPORTED = {".docx", ".pptx", ".vsdx", ".txt"}
+SUPPORTED = {".docx", ".pptx", ".vsdx", ".pdf", ".txt"}
 HEBREW = re.compile(r"[֐-׿]")
+log = logging.getLogger("mamba.parsers")
 
 
 @dataclass
@@ -49,10 +55,20 @@ def detect_language(text: str) -> str:
 
 def parse(filename: str, data: bytes) -> ParsedDoc:
     ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-    fn = {".docx": parse_docx, ".pptx": parse_pptx, ".vsdx": parse_vsdx, ".txt": parse_txt}.get(ext)
+    fn = {".docx": parse_docx, ".pptx": parse_pptx, ".vsdx": parse_vsdx, ".pdf": parse_pdf,
+          ".txt": parse_txt}.get(ext)
     if fn is None:
         raise ValueError(f"unsupported file type: {ext}")
-    doc = fn(data, filename)
+    doc = None
+    from app.ingestion import docling_parser
+
+    if docling_parser.handles(ext):
+        try:
+            doc = docling_parser.parse(data, filename)
+        except Exception as exc:  # a bad file must not stop the sync; fall back to the built-in parser
+            log.warning("docling failed on %s (%s); using the built-in parser", filename, exc)
+    if doc is None or not doc.full_text.strip():
+        doc = fn(data, filename)
     doc.language = detect_language(doc.full_text[:20000])
     return doc
 
@@ -197,6 +213,31 @@ def _vsdx_masters(z: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
 
 def _label(shape: dict) -> str:
     return shape["text"] or shape["props"].get("Name") or shape["props"].get("Hostname") or ""
+
+
+# ------------------------------------------------------------------- pdf --- #
+def parse_pdf(data: bytes, filename: str = "") -> ParsedDoc:
+    """Text layer only, one section per page (no layout model, no OCR): the fallback when Docling isn't
+    available. A scanned PDF yields no text here and is reported as such."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        title = (pdf.get_metadata_dict().get("Title") or "").strip() or _stem(filename)
+        sections = []
+        for i in range(len(pdf)):
+            page = pdf[i]
+            tp = page.get_textpage()
+            text = re.sub(r"[ \t]+\n", "\n", tp.get_text_range().replace("\r\n", "\n")).strip()
+            tp.close()
+            page.close()
+            if text:
+                sections.append(Section(text, {"page": i + 1}))
+    finally:
+        pdf.close()
+    if not sections:
+        raise ValueError("PDF has no text layer (scanned?); enable Docling with OCR (MAMBA_DOCLING_OCR=true)")
+    return ParsedDoc("pdf", title, sections)
 
 
 # ------------------------------------------------------------------- txt --- #

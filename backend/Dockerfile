@@ -10,7 +10,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
 RUN if [ "$INSTALL_ML" = "true" ]; then \
-      pip install --extra-index-url https://download.pytorch.org/whl/cpu torch && pip install -e ".[ml]"; \
+      pip install --extra-index-url https://download.pytorch.org/whl/cpu torch torchvision && pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[ml]"; \
     else pip install -e .; fi
 
 COPY alembic.ini ./

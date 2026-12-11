@@ -44,6 +44,10 @@ x-backend-env: &backend-env
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
   MAMBA_EMBEDDER_PATH: /models/bge-m3
+  MAMBA_DOCLING: ${MAMBA_DOCLING:-auto}
+  MAMBA_DOCLING_MODELS: /models/docling
+  MAMBA_DOCLING_FORMATS: ${MAMBA_DOCLING_FORMATS:-pdf}
+  MAMBA_DOCLING_OCR: ${MAMBA_DOCLING_OCR:-false}
   MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
   MAMBA_APIC_SITES: ${MAMBA_APIC_SITES:-}
   MAMBA_APIC_PAGE_SIZE: ${MAMBA_APIC_PAGE_SIZE:-1000}
