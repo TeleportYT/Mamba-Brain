@@ -168,6 +168,11 @@ async def llm_rows() -> list[Row]:
     except Exception as exc:
         rows.append(Row("ai-api", "model list", FAIL, note=_safe_error(exc)))
         return rows
+    fast = get_llm("fast")
+    if fast.model != llm.model:
+        served = fast.model in h.get("models", [])
+        rows.append(Row("ai-api", "fast model served", OK if served else FAIL,
+                        note="" if served else "MAMBA_LLM_FAST_MODEL is not served by the AI API"))
     msgs = [ChatMessage("system", "Answer in one short sentence."),
             ChatMessage("user", "What does a leaf switch do in Cisco ACI? Answer in Hebrew.")]
     t = time.perf_counter()

@@ -636,7 +636,8 @@ class Reasoner:
         entities = extract_entities(question)
         premises: list[str] = []
         try:
-            raw = await asyncio.wait_for(self.llm.complete([
+            fast = self.llm if self.llm.provider == "stub" else get_llm("fast")
+            raw = await asyncio.wait_for(fast.complete([
                 ChatMessage("system", "Extract from the network-engineering question: the factual premises the "
                             "asker assumes (list of short strings) and object names. Reply JSON: "
                             '{"premises": [...], "entities": {"epg": [], "bd": [], "contract": [], "vs": [], '

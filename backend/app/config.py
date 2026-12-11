@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -46,6 +47,9 @@ class Settings(BaseSettings):
     llm_provider: str = "stub"  # openai_compat | stub
     llm_base_url: str = "https://ai.dc.local/v1"
     llm_model: str = "z-ai/glm-5.3-flash"
+    # Optional second model for short background jobs (premise extraction, summaries). On a LiteLLM
+    # proxy both are just its model aliases, e.g. MAMBA_LLM_MODEL=glm, MAMBA_LLM_FAST_MODEL=qwen.
+    llm_fast_model: str = ""
     # Longest silence allowed while waiting for the next streamed chunk (queues on shared
     # endpoints and long reasoning can delay the first token). Connect timeout is 10s.
     llm_timeout_s: float = 180.0
@@ -418,6 +422,8 @@ class LLMClient:
                     await r.aread()
                     if self._drop_optional(body):
                         continue
+                    if not re.search(r"tool|function", r.text, re.I):  # e.g. prompt too long: not about tools
+                        r.raise_for_status()
                     self.tools_supported = False
                     raise ToolsUnsupported(r.text[:300])
                 r.raise_for_status()
@@ -491,12 +497,16 @@ def _stub_completion(messages: list[ChatMessage], json_mode: bool) -> str:
 
 
 @lru_cache
-def get_llm() -> LLMClient:
+def get_llm(role: str = "main") -> LLMClient:
+    """role "main": the model that answers chat and calls tools (MAMBA_LLM_MODEL).
+    role "fast": short background jobs such as extraction and summaries (MAMBA_LLM_FAST_MODEL,
+    e.g. the Qwen alias on LiteLLM); falls back to the main model when not set."""
     s = get_settings()
+    model = (s.llm_fast_model or s.llm_model) if role == "fast" else s.llm_model
     return LLMClient(
         provider=s.llm_provider,
         base_url=s.llm_base_url,
-        model=s.llm_model,
+        model=model,
         temperature=s.llm_temperature,
         timeout_s=s.llm_timeout_s,
         max_tokens=s.llm_max_tokens,
