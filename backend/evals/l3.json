@@ -145,6 +145,28 @@
    ]
   },
   {
+   "area": "network+security",
+   "q": "Is BGP between the fabric and the Palo Alto firewall up on both border leaves?",
+   "facts": [
+    [
+     "10.255.10.6",
+     "border-leaf-202",
+     "node-202"
+    ],
+    [
+     "idle",
+     "down",
+     "not established"
+    ]
+   ],
+   "wrong": [
+    "(both|all)[^\\n]{0,30}(sessions? )?(are )?(up|established)"
+   ],
+   "tools_any": [
+    "aci_fabric_edge"
+   ]
+  },
+  {
    "area": "compute",
    "q": "Is the Kubernetes cluster healthy?",
    "facts": [

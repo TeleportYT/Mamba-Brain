@@ -118,6 +118,10 @@ async def apic_rows() -> list[Row]:
             # VMware through the VMM integration: counts only (domains, controllers, hosts, adjacencies, VMs,
             # port groups, VMM endpoints). Zero everywhere just means no VMM domain on this site.
             rows.append(await _run(sysname, "VMM / vCenter via APIC (counts)", lambda c=c: _vmm_counts(c)))
+            # L3Outs, BGP peers, L4-L7 devices, service graphs, PBR destinations: counts only
+            rows.append(await _run(sysname, "fabric edge (counts)",
+                                   lambda c=c: _list_counts(c.edge(), ("l3extOut", "bgpPeerEntry", "vnsLDevVip",
+                                                                       "vnsGraphInst", "vnsRedirectDest"))))
             # the read-only account must be allowed to read the audit log for "what changed?"
             since = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S")
             rows.append(await _run(sysname, "audit log (7 days)", lambda c=c, since=since: c.audit_log(since),
@@ -125,6 +129,11 @@ async def apic_rows() -> list[Row]:
         finally:
             await c.aclose()
     return rows
+
+
+async def _list_counts(coro, keys) -> list[int]:
+    raw = await coro
+    return [len(raw[k]) for k in keys]
 
 
 async def _vmm_counts(c) -> list[int]:

@@ -28,6 +28,7 @@ GET-only ReadOnlyClient as every built-in connector, so a file can never make Ma
         fields: [name, site.name, role.name, status.value, primary_ip.address]
         max_items: 50
         contract_params: {limit: 1}    # optional: what the on-prem contract test sends
+        cell_chars: 160                # optional: longest value per field (up to 800), for nested config
 
 Only the fields you list reach the model, and at most max_items rows, so the prompt stays small.
 """
@@ -52,6 +53,7 @@ NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 PARAM = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
 MAX_ITEMS_CAP = 200
 CELL_CHARS = 160
+MAX_CELL_CHARS = 800
 
 
 class SpecError(ValueError):
@@ -79,6 +81,7 @@ class Endpoint:
     fields: list[str] = field(default_factory=list)
     max_items: int = 50
     contract_params: dict[str, Any] = field(default_factory=dict)
+    cell_chars: int = 160
 
 
 @dataclass
@@ -154,7 +157,8 @@ def parse(data: dict, source: str = "") -> RestSpec:
         eps.append(Endpoint(en, str(_need(e, "description", where)), path, params, dict(e.get("fixed_params") or {}),
                             str(e.get("items") or ""), [str(f) for f in e.get("fields") or []],
                             max(1, min(int(e.get("max_items") or 50), MAX_ITEMS_CAP)),
-                            dict(e.get("contract_params") or {})))
+                            dict(e.get("contract_params") or {}),
+                            max(40, min(int(e.get("cell_chars") or CELL_CHARS), MAX_CELL_CHARS))))
     return RestSpec(name, str(data.get("title") or name), str(data.get("description") or ""), base.rstrip("/"),
                     bool(data.get("verify_tls", True)), auth, eps, source)
 
@@ -239,18 +243,20 @@ def dig(obj: Any, dotted: str) -> Any:
     return obj
 
 
-def _cell(v: Any) -> str:
+def _cell(v: Any, limit: int = CELL_CHARS) -> str:
     if v is None:
         return ""
     if isinstance(v, list) and v and all(isinstance(x, dict) and "name" in x for x in v):
         v = ", ".join(str(x["name"]) for x in v)  # [{"name": "port1"}, ...] -> "port1, ..."
+    elif isinstance(v, list) and v and all(isinstance(x, dict) and set(x) == {"@name"} for x in v):
+        v = ", ".join(str(x["@name"]) for x in v)  # PAN-OS: [{"@name": "10.0.0.1/30"}] -> "10.0.0.1/30"
     elif isinstance(v, list) and all(isinstance(x, (str, int, float)) for x in v):
         v = ", ".join(str(x) for x in v)
     if isinstance(v, (dict, list)):
         import json
 
         v = json.dumps(v, ensure_ascii=False, separators=(",", ":"))
-    return str(v).replace("\n", " ")[:CELL_CHARS]
+    return str(v).replace("\n", " ")[:limit]
 
 
 def build_request(ep: Endpoint, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -285,7 +291,7 @@ async def query(client: ReadOnlyClient, ep: Endpoint, args: dict[str, Any]) -> t
     rows = []
     for it in items[:ep.max_items]:
         if ep.fields:
-            rows.append({f: _cell(dig(it, f)) for f in ep.fields})
+            rows.append({f: _cell(dig(it, f), ep.cell_chars) for f in ep.fields})
         elif isinstance(it, dict):
             rows.append({k: _cell(v) for k, v in list(it.items())[:12]})
         else:
