@@ -304,3 +304,23 @@ class ScheduleRun(SQLModel, table=True):
     attention: bool = False
     result: str = Field(default="", sa_column=Column(Text))
     duration_ms: int = 0
+
+
+class PastIncident(SQLModel, table=True):
+    """'Seen this before': every verified alert that cleared, with how long it lasted, what changed on the
+    APIC around the time it cleared, and the fix the team wrote down. Matched against new alerts."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    fingerprint: str = Field(index=True)
+    signature: str = Field(default="", index=True)  # the kind of problem, independent of which object
+    source: str = ""
+    severity: str = ""
+    title: str = ""
+    object_dn: str = ""
+    started_at: datetime = Field(default_factory=utcnow)
+    resolved_at: datetime = Field(default_factory=utcnow, index=True)
+    duration_s: int = 0
+    resolution: str = Field(default="", sa_column=Column(Text))  # what fixed it, in the team's words
+    resolved_by: str = ""
+    changes_near: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # APIC changes before it cleared
+    enriched: bool = False

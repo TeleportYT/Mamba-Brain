@@ -100,10 +100,56 @@ async def health():
 @router.get("/alerts")
 async def alerts(state: AlertState = AlertState.verified, limit: int = 100,
                  _: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    from app.engine import history
+
     rows = (await session.exec(select(Alert).where(Alert.state == state)
                                .order_by(Alert.severity, Alert.last_seen.desc()).limit(limit))).all()  # type: ignore
     counts = dict((await session.exec(select(Alert.state, func.count()).group_by(Alert.state))).all())
-    return {"alerts": rows, "counts": counts}
+    out = []
+    for a in rows:  # "seen this before": the closest past incidents and their fixes, on every open alert
+        d = a.model_dump()
+        d["seen_before"] = [history.as_dict(m) for m in await history.for_alert(session, a)]
+        out.append(d)
+    return {"alerts": out, "counts": counts}
+
+
+@router.get("/history")
+async def incident_history(q: str = "", limit: int = 50, _: Principal = Depends(current_user),
+                           session: AsyncSession = Depends(get_session)):
+    """Past incidents (newest first), or the ones most like `q` (a symptom, object or alert title)."""
+    from app.engine import history
+    from app.models import PastIncident
+
+    if q.strip():
+        matches = await history.similar(session, "", q, q, k=min(limit, 20))
+        return {"incidents": [{**history.as_dict(m), "resolution": m.incident.resolution,
+                               "resolved_by": m.incident.resolved_by, "source": m.incident.source} for m in matches]}
+    rows = (await session.exec(select(PastIncident).order_by(PastIncident.resolved_at.desc())  # type: ignore
+                               .limit(min(limit, 200)))).all()
+    return {"incidents": [{**history.as_dict(history.Match(1.0, "", r, 1, [r.resolution] if r.resolution else [])),
+                           "resolution": r.resolution, "resolved_by": r.resolved_by, "source": r.source}
+                          for r in rows]}
+
+
+class ResolutionIn(BaseModel):
+    text: str
+
+
+@router.post("/history/{incident_id}/resolution")
+async def incident_resolution(incident_id: int, body: ResolutionIn, user: Principal = Depends(current_user),
+                              session: AsyncSession = Depends(get_session)):
+    """The team writes down what fixed it, so next time The Watcher starts from that."""
+    from app.engine import history
+
+    if not 3 <= len(body.text.strip()) <= 2000:
+        raise HTTPException(422, "write the fix in 3 to 2000 characters")
+    try:
+        r = await history.set_resolution(session, incident_id, body.text, user.username)
+    except KeyError:
+        raise HTTPException(404) from None
+    await audit(session, user.username, "history.resolution", str(incident_id))
+    await get_bus().publish("history.resolution", {"id": incident_id})
+    return r
 
 
 @router.post("/webhooks/grafana")

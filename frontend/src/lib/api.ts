@@ -9,6 +9,11 @@ export interface Alert {
   id: number; fingerprint: string; source: "aci" | "avi" | "grafana"; severity: Severity; state: string;
   title: string; detail: string; object_dn: string; first_seen: string; last_seen: string;
   consecutive_seen: number; verification: string;
+  seen_before?: SeenBefore[];
+}
+export interface SeenBefore {
+  incident_id: number; score: number; why: string; times: number; title: string; object_dn: string;
+  resolved_at: string; duration_min: number; fixes: string[]; changes_near: { user: string; ind: string; affected: string }[];
 }
 export interface Suggestion {
   id: number; key: string; category: string; severity: Severity; title: string; detail: string;
@@ -153,6 +158,9 @@ export const api = {
     req<TeamSchedule>(`/api/schedules/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
   deleteSchedule: (id: number) => req(`/api/schedules/${id}`, { method: "DELETE" }),
   runSchedule: (id: number) => req<{ runs_in: "worker" | "api" }>(`/api/schedules/${id}/run`, { method: "POST" }),
+  history: (q = "") => req<{ incidents: (SeenBefore & { resolution: string; resolved_by: string; source: string })[] }>(`/api/history${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  setResolution: (id: number, text: string) =>
+    req(`/api/history/${id}/resolution`, { method: "POST", body: JSON.stringify({ text }) }),
   workerStatus: () => req<{ worker: "up" | "down" | "unknown"; detail?: string; last_seen?: string }>("/api/watchers/status"),
   rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {

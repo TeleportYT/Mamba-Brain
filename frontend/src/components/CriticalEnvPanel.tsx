@@ -1,5 +1,5 @@
 "use client";
-import { BadgeCheck, GitCommitVertical, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
+import { BadgeCheck, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
 import type { Alert, Incident, IncidentTrigger } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -129,6 +129,19 @@ function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
           <BadgeCheck size={11} className="mt-px shrink-0" /><span className="line-clamp-2">{a.verification}</span>
         </p>
       )}
+      {a.seen_before?.[0] && <SeenBeforeLine s={a.seen_before[0]} />}
     </div>
+  );
+}
+
+/** "Seen this before": the closest past incident and how it was fixed, so the team starts from experience. */
+function SeenBeforeLine({ s }: { s: NonNullable<Alert["seen_before"]>[number] }) {
+  const fix = s.fixes[0] ?? (s.changes_near[0] ? `APIC change before it cleared: ${s.changes_near[0].user} ${s.changes_near[0].ind} ${s.changes_near[0].affected}` : "no fix written down yet");
+  return (
+    <p className="mt-1.5 flex items-start gap-1 rounded border border-accent-2/25 bg-accent-2/[.05] px-1.5 py-1 text-[10.5px] leading-snug text-accent-2/90"
+       title={`${s.why}\n${s.title} on ${s.object_dn}\nlast cleared ${s.resolved_at} after ${s.duration_min} min\n${s.fixes.join("\n")}`}>
+      <History size={11} className="mt-px shrink-0" />
+      <span className="line-clamp-2">Seen before {s.times}× · last {timeAgo(s.resolved_at)} · {fix}</span>
+    </p>
   );
 }

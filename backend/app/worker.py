@@ -134,7 +134,12 @@ async def _command_loop() -> None:
 async def _warm_kb_and_audit() -> None:
     from sqlmodel import select
 
+    from app.engine import history
     from app.models import AuditRun
+
+    if get_settings().demo_mode or get_settings().seed_demo_history:
+        async with session_scope() as s:
+            await history.seed_demo(s)
 
     await run_job("smb_index")
     async with session_scope() as s:

@@ -303,6 +303,12 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "cluster); deployed service graphs; PBR redirect destinations; and edge problems (BGP down, graph not "
      "applied, single path). Use for L3Out, BGP to the firewall, PBR, service graph, north-south questions.",
      _p("", name_contains={**_S, "description": "L3Out, device, graph, peer IP or node substring"}, site=_SITE)),
+    ("seen_before", "The team's incident memory: past problems like this one (same object, same kind of problem "
+     "elsewhere, or similar words), how often, how long they lasted, and what fixed them (the team's own notes, "
+     "or the APIC change made just before it cleared). Use for 'has this happened before?', 'how did we fix it?', "
+     "and before recommending a fix for a recurring problem.",
+     {**_p("", symptom={**_S, "description": "alert title, object/DN, device or symptom in plain words"}),
+      "required": ["symptom"]}),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -723,14 +729,27 @@ class Reasoner:
                                     for a in rel[:MAX_ROWS]), system="grafana")]
 
     async def add_alert_panel(self) -> list[Evidence]:
+        from app.engine import history
         from app.models import Alert, AlertState
 
         rows = (await self.session.exec(select(Alert).where(Alert.state == AlertState.verified))).all()
         seen = "since the Watcher first saw it at"
-        lines = [f"{a.severity} [{a.source}] {a.title} object={a.object_dn}; on the panel "
-                 f"{_when(a.first_seen).replace('since', seen)}" for a in rows[:MAX_ROWS]]
+        lines = []
+        for a in rows[:MAX_ROWS]:
+            lines.append(f"{a.severity} [{a.source}] {a.title} object={a.object_dn}; on the panel "
+                         f"{_when(a.first_seen).replace('since', seen)}")
+            lines += [f"  seen before: {history.describe(m)}" for m in await history.for_alert(self.session, a, k=1)]
         return [self._add("live", "Critical Environment panel (verified alerts)",
                           "\n".join(lines) or "no verified critical/major alerts", system="mamba")]
+
+    async def add_seen_before(self, symptom: str) -> list[Evidence]:
+        from app.engine import history
+
+        matches = await history.similar(self.session, "", symptom, symptom, k=4)
+        body = "\n".join(f"- {history.describe(m)}" for m in matches)
+        return [self._add("live", f"Seen this before? ({symptom[:60]})",
+                          body or "no similar past incident in the last 180 days: this looks new to the team",
+                          system="mamba")]
 
     async def add_incidents(self) -> list[Evidence]:
         from app.engine.correlate import correlate
@@ -1048,6 +1067,8 @@ class Reasoner:
                 return await self.add_docs(str(a.get("query", "")))
             case "aci_fabric_inventory":
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
+            case "seen_before":
+                return await self.add_seen_before(str(a.get("symptom", "")))
             case "aci_fabric_edge":
                 return await self.add_edge(str(a.get("name_contains", "")), s)
             case "aci_vmm":

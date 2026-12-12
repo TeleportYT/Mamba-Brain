@@ -41,6 +41,7 @@ Everything runs in Docker Compose on one host inside the closed network: `proxy`
 | **Critical panel** | ACI critical/major faults, Avi VS down/degraded, Grafana alerts. Verified on 2 polls, flapping suppressed, related alerts grouped into incidents. | `engine/critical_triage.py`, `correlate.py` |
 | **Suggestions (nightly audit)** | Drift, expiring certs, 1-member pools, permit-any or orphan contracts, BD settings vs standard, undocumented objects. | `engine/nightly_audit.py` |
 | **Proactive insights** | Notices without being asked: recurring alerts, rising trends, capacity running out, changes outside change windows. | `engine/insights.py` |
+| **Seen this before** | Every real problem that cleared is remembered: how long it lasted, the APIC change made just before it cleared, and the fix the team wrote down. New alerts show the closest past incident and its fix in the Critical panel, and The Watcher asks this memory before recommending a fix. | `engine/history.py` |
 | **Runbook-guided investigations** | Follows the team's runbooks: runs the CHECK steps with read-only tools and returns CHANGE/ESCALATE steps to a person. | `engine/procedures.py` |
 | **Knowledge base** | Indexes the SMB share (docx, pptx, vsdx, PDF via Docling, txt). Only changed files are re-indexed. | `ingestion/` |
 | **Learning loop** | Teach it facts and procedures, correct answers (thumbs down + correction). Everything waits for admin approval before it becomes knowledge. | `engine/learning.py`, `api/feedback.py` |
@@ -172,7 +173,7 @@ chat, worker jobs, the contract test, preflight, and that the simulator saw zero
 ```bash
 python -m app.evals                 # dev set
 python -m app.evals --set heldout   # before a release; never tune on it
-python -m app.evals --set l3        # 21 L3 questions across technologies, scored per area
+python -m app.evals --set l3        # 22 L3 questions across technologies, scored per area
 ```
 
 ## 10. Code map
@@ -207,6 +208,5 @@ the offline bundle (dry run green), preflight, self-check, contract test, backup
   host/sender/recipients, SMB share path.
 * **First real release:** push a `v*` tag and import.
 * OpenBao listener TLS, and per-AD-group scoping of what each group may query.
-* "Seen this before" (past incidents),
-  change review, and knowledge gaps: next, one PR each.
+* Change review and knowledge gaps: next, one PR each.
 * Ongoing UI polish.

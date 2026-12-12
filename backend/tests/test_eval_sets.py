@@ -19,7 +19,8 @@ SET_FILES = sorted(SETS.glob("*.json"))
 
 def corpus() -> str:
     """Everything the simulator and demo mode can show: fixtures, template sim data and sample docs."""
-    parts = [(ROOT / "app/connectors/fixtures.py").read_text(), (ROOT / "app/sim/integrations.py").read_text()]
+    parts = [(ROOT / p).read_text() for p in ("app/connectors/fixtures.py", "app/sim/integrations.py",
+                                              "app/engine/history.py")]
     parts += [p.read_text(errors="ignore") for p in (ROOT / "sample_docs").rglob("*.txt")]
     return "\n".join(parts).lower()
 
@@ -43,7 +44,7 @@ def test_l3_set_covers_many_technologies():
     items = json.loads((SETS / "l3.json").read_text())["questions"]
     areas = {a for i in items for a in i["area"].split("+")}
     assert {"network", "load-balancer", "security", "compute", "monitoring", "itsm", "procedure",
-            "read-only", "honesty"} <= areas
+            "read-only", "honesty", "history", "virtualization"} <= areas
 
 
 def test_l3_facts_exist_in_synthetic_data():
