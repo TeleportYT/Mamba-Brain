@@ -67,6 +67,12 @@ BUILTIN = [
 @lru_cache
 def rest_specs() -> tuple[tuple[RestSpec, ...], tuple[str, ...]]:
     specs, errors = load_dir()
+    sim = get_settings().integrations_sim.strip()
+    if sim:
+        from app.integrations.rest import sim_specs
+
+        taken = {s.name for s in specs}
+        specs += [s for s in sim_specs(sim) if s.name not in taken]  # a real file always wins
     return tuple(specs), tuple(errors)
 
 

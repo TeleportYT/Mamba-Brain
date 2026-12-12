@@ -1,0 +1,28 @@
+# Cisco ISE External RESTful Services (ERS). An ERS Operator (read-only) account.
+name: ise
+title: Cisco ISE
+description: "Network access control: network devices (NADs) and endpoints known to ISE (ERS API)."
+base_url: https://ise.corp.local:9060
+verify_tls: true
+auth:
+  type: basic
+  secret: ise             # OpenBao secret/mamba/integrations/ise  {username, password} (ERS Operator)
+endpoints:
+  - name: network_devices
+    description: Network access devices defined in ISE. Filter by part of the name.
+    path: /ers/config/networkdevice
+    params:
+      name_contains: {description: part of the device name, query: filter, format: "name.CONTAINS.{}"}
+    fixed_params: {size: 100}
+    items: SearchResult.resources
+    fields: [name, id, description]
+    max_items: 60
+  - name: endpoints
+    description: Endpoints (MAC addresses) known to ISE. Filter by MAC.
+    path: /ers/config/endpoint
+    params:
+      mac: {description: "MAC address, e.g. 00:50:56:AA:BB:01", query: filter, format: "mac.EQ.{}"}
+    fixed_params: {size: 100}
+    items: SearchResult.resources
+    fields: [name, id, description]
+    max_items: 40

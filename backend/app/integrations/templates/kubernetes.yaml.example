@@ -1,0 +1,30 @@
+# Kubernetes API with a read-only ServiceAccount token (ClusterRole "view").
+name: k8s
+title: Kubernetes
+description: Cluster nodes and their conditions, pods that are not running, and recent warning events.
+base_url: https://k8s-api.corp.local:6443
+verify_tls: true
+auth:
+  type: bearer
+  secret: k8s             # OpenBao secret/mamba/integrations/k8s  {token: <view-only ServiceAccount token>}
+endpoints:
+  - name: nodes
+    description: Nodes with kubelet version, internal IP and the Ready condition.
+    path: /api/v1/nodes
+    items: items
+    fields: [metadata.name, status.nodeInfo.kubeletVersion, status.addresses.0.address, status.conditions]
+    max_items: 60
+  - name: pods_not_running
+    description: Pods that are not Running or Succeeded, with namespace, node, phase and reason.
+    path: /api/v1/pods
+    fixed_params: {fieldSelector: "status.phase!=Running,status.phase!=Succeeded"}
+    items: items
+    fields: [metadata.namespace, metadata.name, spec.nodeName, status.phase, status.reason]
+    max_items: 60
+  - name: warning_events
+    description: Recent Warning events (what, where, how many times).
+    path: /api/v1/events
+    fixed_params: {fieldSelector: "type=Warning", limit: 100}
+    items: items
+    fields: [involvedObject.kind, involvedObject.namespace, involvedObject.name, reason, message, count, lastTimestamp]
+    max_items: 50

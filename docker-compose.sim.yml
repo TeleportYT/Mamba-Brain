@@ -9,6 +9,9 @@ x-sim-env: &sim-env
   MAMBA_APIC_SITES: DC1=https://sim:8443,DC2=https://sim:8446
   MAMBA_AVI_URL: https://sim:8444
   MAMBA_GRAFANA_URL: https://sim:8445
+  # every shipped integration template (NetBox, F5, PAN-OS, FortiGate, Infoblox, ISE, Prometheus, ServiceNow,
+  # Kubernetes), pointed at the simulator's synthetic data
+  MAMBA_INTEGRATIONS_SIM: https://sim:8447
   MAMBA_LOCAL_DOCS_DIR: /docs
 
 services:
@@ -34,7 +37,7 @@ services:
       - sim-data:/sim-data
       - ./tls/server.crt:/certs/server.crt:ro
       - ./tls/server.key:/certs/server.key:ro
-    ports: ["127.0.0.1:8443:8443", "127.0.0.1:8444:8444", "127.0.0.1:8445:8445", "127.0.0.1:8446:8446"]
+    ports: ["127.0.0.1:8443:8443", "127.0.0.1:8444:8444", "127.0.0.1:8445:8445", "127.0.0.1:8446:8446", "127.0.0.1:8447:8447"]
     depends_on:
       sim-seed: { condition: service_completed_successfully }
 

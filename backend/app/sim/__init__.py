@@ -11,7 +11,8 @@ in-process mocks cannot exercise:
   * a write tripwire: any non-GET is refused and counted. GET /sim/stats
     must always show writes == 0.
 
-Run:  python -m app.sim serve      (ports 8443 apic DC1, 8444 avi, 8445 grafana, 8446 apic DC2)
+Run:  python -m app.sim serve      (ports 8443 apic DC1, 8444 avi, 8445 grafana, 8446 apic DC2,
+                                    8447 integration templates)
       python -m app.sim seed       (generate creds, load them into OpenBao)
 """
 
@@ -141,6 +142,21 @@ def make_grafana(token: str) -> Starlette:
             STATS["grafana.auth_fail"] += 1
             return JSONResponse({"message": "invalid API key"}, 401)
         return _to_starlette(fixtures.grafana_handler(_to_httpx(request, body)))
+
+    return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
+
+
+# ---------------------------------------------- integration templates --- #
+def make_integrations() -> Starlette:
+    """The shipped integration templates (NetBox, F5, PAN-OS, FortiGate, Infoblox, ISE, Prometheus,
+    ServiceNow, Kubernetes) with synthetic data, at /<name>/<real API path>."""
+    from app.sim import integrations as sim_x
+
+    async def handle(request: Request) -> Response:
+        body = await request.body()
+        if (r := await _tripwire("integrations", request)) is not None:
+            return r
+        return _to_starlette(sim_x.handler(_to_httpx(request, body)))
 
     return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
 
