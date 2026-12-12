@@ -3,9 +3,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Activity, ArrowLeft, BookOpen, Database, FileText, Network, Radar, Scale, Search, ShieldCheck, Sparkles, ThumbsUp, Wrench,
+  Activity, ArrowLeft, BookOpen, Database, Globe, Plug, FileText, Network, Radar, Scale, Search, ShieldCheck, Sparkles, ThumbsUp, Wrench,
 } from "lucide-react";
-import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics } from "@/lib/api";
+import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics, type IntegrationsStatus, type Integration } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { KnowledgeMap, docColor } from "@/components/KnowledgeMap";
@@ -20,20 +20,22 @@ const PIPELINE = [
   { step: "answer", label: "Answer", hint: "writes the answer with citations to the evidence" },
 ] as const;
 
-const CONN_ICON: Record<string, typeof Network> = { aci: Network, avi: Scale, grafana: Activity, smb: Database };
+const CONN_ICON: Record<string, typeof Network> = { aci: Network, ndo: Globe, avi: Scale, grafana: Activity, smb: Database };
 
 export default function BrainPage() {
   const router = useRouter();
   const [map, setMap] = useState<BrainMap | null>(null);
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [usage, setUsage] = useState<UsageMetrics | null>(null);
+  const [integ, setInteg] = useState<IntegrationsStatus | null>(null);
   const [trace, setTrace] = useState<TraceEvent[]>([]);
   const [hover, setHover] = useState<number | null>(null);
   const [pulse, setPulse] = useState(0);
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [m, s, u] = await Promise.allSettled([api.brainMap(), api.brain(), api.usage(30)]);
+    const [m, s, u, g] = await Promise.allSettled([api.brainMap(), api.brain(), api.usage(30), api.integrations()]);
+    setInteg(g.status === "fulfilled" && Array.isArray(g.value?.integrations) ? g.value : null);
     // older backends have no /api/metrics/usage: the vital-signs strip just stays hidden
     setUsage(u.status === "fulfilled" && u.value && typeof u.value.questions === "number" ? u.value : null);
     if (m.status === "fulfilled") { setMap(m.value); setErr(null); }
@@ -65,6 +67,19 @@ export default function BrainPage() {
     for (const t of trace.slice(-20)) for (const tool of map?.tools ?? []) if (t.detail.includes(tool.name)) names.add(tool.name);
     return names;
   }, [trace, map]);
+  // Tools grouped by the system they read (core first), sorted by use inside each group.
+  const toolGroups = useMemo(() => {
+    const desc = new Map((map?.tools ?? []).map((t) => [t.name, t.description]));
+    const byUse = (a: { name: string }, b: { name: string }) => (usage?.tools[b.name] ?? 0) - (usage?.tools[a.name] ?? 0);
+    const mk = (names: string[]) => names.map((n) => ({ name: n, description: desc.get(n) ?? "" })).sort(byUse);
+    if (!integ) return [{ title: "All", off: false, tools: [...(map?.tools ?? [])].sort(byUse) }];
+    const listed = new Set([...integ.core_tools, ...integ.integrations.flatMap((i) => i.tools)]);
+    const rest = (map?.tools ?? []).map((t) => t.name).filter((n) => !listed.has(n));
+    return [
+      { title: "Core", off: false, tools: mk([...integ.core_tools, ...rest]) },
+      ...integ.integrations.filter((i) => i.tools.length).map((i) => ({ title: i.title, off: !i.enabled, tools: mk(i.tools) })),
+    ];
+  }, [map, usage, integ]);
   const memoryDocs = (map?.documents ?? []).filter((d) => d.doc_type === "memory").length;
 
   return (
@@ -176,33 +191,41 @@ export default function BrainPage() {
 
         {/* ----------------------------------------------- senses + abilities */}
         <div className="flex min-h-0 flex-col gap-2.5">
-          <Card className="shrink-0">
-            <CardHeader><CardTitle><Radar size={12} className="text-accent" />Senses</CardTitle><span className="font-mono text-[10px] text-muted">read-only</span></CardHeader>
-            <CardContent className="space-y-1.5">
-              {(map?.connectors ?? []).map((c) => {
-                const Icon = CONN_ICON[c.kind] ?? Network;
-                const ok = c.status.startsWith("ok");
-                const unknown = !c.status;
-                return (
-                  <div key={c.name} className="flex items-center gap-2.5 rounded-md border border-edge bg-panel-2/60 px-2.5 py-1.5" title={c.status || "no scheduled job; read on demand"}>
-                    <span className={cn("h-2 w-2 shrink-0 rounded-full", unknown ? "bg-muted/50" : ok ? "bg-accent shadow-[0_0_8px_var(--color-accent)]" : "bg-crit animate-pulse")} />
-                    <Icon size={13} className="shrink-0 text-accent-2" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[12.5px]">{c.name}</div>
-                      <div className="truncate font-mono text-[10px] text-muted">{c.host}</div>
-                    </div>
-                    <span className="shrink-0 font-mono text-[10px] text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
-                  </div>
-                );
-              })}
+          <Card className="flex max-h-[45%] shrink-0 flex-col">
+            <CardHeader>
+              <CardTitle><Radar size={12} className="text-accent" />Senses</CardTitle>
+              <span className="font-mono text-[10px] text-muted">
+                {integ ? `${integ.integrations.filter((i) => i.enabled).length} of ${integ.integrations.length} on · read-only` : "read-only"}
+              </span>
+            </CardHeader>
+            <CardContent className="min-h-0 space-y-1.5 overflow-y-auto">
+              {integ && integ.config_errors.length > 0 && (
+                <div className="rounded-md border border-crit/40 bg-crit/10 px-2.5 py-1.5 text-[11px] text-crit">
+                  <p className="font-semibold">Integration config problems</p>
+                  {integ.config_errors.map((e, i) => (
+                    <p key={i} className="truncate font-mono text-[10px]" title={typeof e === "string" ? e : `${e.file ?? ""} ${e.error ?? ""}`}>
+                      {typeof e === "string" ? e : `${e.file ?? ""}: ${e.error ?? ""}`}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {integ
+                ? integ.integrations.map((it) => (
+                    <IntegrationRow key={it.name} it={it} sites={(map?.connectors ?? []).filter((c) => c.kind === it.name)} />
+                  ))
+                : (map?.connectors ?? []).filter((c) => c.kind !== "smb").map((c) => <ConnectorRow key={c.name} c={c} />)}
+              {(map?.connectors ?? []).filter((c) => c.kind === "smb").map((c) => <ConnectorRow key={c.name} c={c} />)}
             </CardContent>
           </Card>
 
           <Card className="flex min-h-0 flex-1 flex-col">
-            <CardHeader><CardTitle><Wrench size={12} className="text-accent" />Abilities</CardTitle><span className="font-mono text-[10px] text-muted">{map?.tools.length ?? 0} tools</span></CardHeader>
+            <CardHeader><CardTitle><Wrench size={12} className="text-accent" />Abilities</CardTitle><span className="font-mono text-[10px] text-muted">{toolGroups.reduce((n, g) => n + g.tools.length, 0)} tools</span></CardHeader>
             <CardContent className="min-h-0 flex-1 overflow-y-auto">
-              <div className="flex flex-wrap gap-1.5">
-                {[...(map?.tools ?? [])].sort((a, b) => (usage?.tools[b.name] ?? 0) - (usage?.tools[a.name] ?? 0)).map((t) => (
+              {toolGroups.map((g) => (
+              <div key={g.title} className="mb-2.5 last:mb-0">
+              {toolGroups.length > 1 && <div className={cn("label mb-1", g.off && "opacity-50")}>{g.title}{g.off ? " · off" : ""}</div>}
+              <div className={cn("flex flex-wrap gap-1.5", g.off && "opacity-40")}>
+                {g.tools.map((t) => (
                   <span key={t.name} title={`${t.description}${usage ? `\n\nUsed ${usage.tools[t.name] ?? 0}× in the last ${usage.days} days` : ""}`}
                         className={cn("cursor-help rounded-md border px-2 py-1 font-mono text-[10.5px] transition-all",
                           usedTools.has(t.name) ? "border-accent bg-accent/10 text-accent shadow-[0_0_14px_-4px_var(--color-accent)]" : "border-edge text-muted hover:text-text")}>
@@ -211,6 +234,8 @@ export default function BrainPage() {
                   </span>
                 ))}
               </div>
+              </div>
+              ))}
             </CardContent>
           </Card>
 
@@ -236,6 +261,67 @@ export default function BrainPage() {
         </div>
       </section>
     </main>
+  );
+}
+
+type Conn = BrainMap["connectors"][number];
+
+function Dot({ state }: { state: "ok" | "bad" | "off" | "unknown" }) {
+  return <span className={cn("h-2 w-2 shrink-0 rounded-full",
+    state === "ok" ? "bg-accent shadow-[0_0_8px_var(--color-accent)]" : state === "bad" ? "bg-crit animate-pulse" : state === "off" ? "border border-muted/60" : "bg-muted/50")} />;
+}
+const connState = (c: Conn) => (!c.status ? "unknown" : c.status.startsWith("ok") ? "ok" : "bad") as "ok" | "bad" | "unknown";
+
+function ConnectorRow({ c }: { c: Conn }) {
+  const Icon = CONN_ICON[c.kind] ?? Network;
+  return (
+    <div className="flex items-center gap-2.5 rounded-md border border-edge bg-panel-2/60 px-2.5 py-1.5" title={c.status || "no scheduled job; read on demand"}>
+      <Dot state={connState(c)} />
+      <Icon size={13} className="shrink-0 text-accent-2" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[12.5px]">{c.name}</div>
+        <div className="truncate font-mono text-[10px] text-muted">{c.host}</div>
+      </div>
+      <span className="shrink-0 font-mono text-[10px] text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
+    </div>
+  );
+}
+
+/** One system The Watcher can read; ACI lists its sites underneath. */
+function IntegrationRow({ it, sites }: { it: Integration; sites: Conn[] }) {
+  const Icon = CONN_ICON[it.name] ?? Plug;
+  const bad = sites.some((c) => connState(c) === "bad");
+  const state = !it.enabled ? "off" : bad ? "bad" : sites.some((c) => connState(c) === "ok") ? "ok" : "unknown";
+  const one = sites.length === 1 ? sites[0] : null;
+  return (
+    <div className={cn("rounded-md border bg-panel-2/60 px-2.5 py-1.5", it.enabled ? "border-edge" : "border-dashed border-edge opacity-60")}
+         title={!it.enabled ? (it.disabled_by_config ? "turned off in configuration" : "not configured") : one?.status || it.kind}>
+      <div className="flex items-center gap-2.5">
+        <Dot state={state} />
+        <Icon size={13} className="shrink-0 text-accent-2" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 truncate text-[12.5px]">
+            {it.title}
+            {!it.builtin && <span className="rounded border border-accent-2/40 px-1 font-mono text-[9px] uppercase text-accent-2">config</span>}
+          </div>
+          <div className="truncate text-[10.5px] text-muted">{one ? one.host : it.kind}</div>
+        </div>
+        <span className="shrink-0 text-end font-mono text-[10px] text-muted">
+          {!it.enabled ? "off" : one?.last_run ? timeAgo(one.last_run) : `${it.tools.length} tool${it.tools.length === 1 ? "" : "s"}`}
+        </span>
+      </div>
+      {sites.length > 1 && (
+        <div className="mt-1 space-y-0.5 border-t border-edge/70 pt-1 ps-[1.6rem]">
+          {sites.map((c) => (
+            <div key={c.name} className="flex items-center gap-2 text-[10.5px]" title={c.status || ""}>
+              <Dot state={connState(c)} />
+              <span className="min-w-0 flex-1 truncate">{c.name.replace(/^APIC /, "")} <span className="font-mono text-muted">{c.host}</span></span>
+              <span className="font-mono text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
