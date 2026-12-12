@@ -23,7 +23,7 @@ from app.connectors.aci_apic import ApicClient, ApicFabric, site_key
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaAlert, GrafanaClient
 from app.events import get_bus
-from app.models import Alert, AlertSource, AlertState, Severity
+from app.models import Alert, AlertEvent, AlertSource, AlertState, Severity
 
 log = logging.getLogger("mamba.triage")
 
@@ -126,11 +126,15 @@ async def ingest(session: AsyncSession, source: AlertSource, observations: list[
                       consecutive_seen=1, transitions=[{"at": now.isoformat(), "to": "up"}],
                       verification=ob.verification, raw=_jsonable(ob.raw))
             stats["new"] += 1
+            session.add(AlertEvent(at=now, fingerprint=ob.fingerprint, source=str(source), severity=str(ob.severity),
+                                   title=ob.title, object_dn=ob.object_dn))
         else:
             if a.state == AlertState.resolved:
                 a.transitions = [*a.transitions, {"at": now.isoformat(), "to": "up"}]
                 a.consecutive_seen = 1
                 a.first_seen = now  # re-raised: must re-earn verification
+                session.add(AlertEvent(at=now, fingerprint=a.fingerprint, source=str(source), severity=str(ob.severity),
+                                       title=ob.title, object_dn=ob.object_dn))
             else:
                 a.consecutive_seen += 1
             a.last_seen, a.detail, a.severity, a.verification = now, ob.detail, ob.severity, ob.verification

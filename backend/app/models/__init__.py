@@ -192,6 +192,29 @@ class AnswerFeedback(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
+class AlertEvent(SQLModel, table=True):
+    """Append-only: every time an alert is raised (or raised again). Alert.transitions keeps only the flap
+    window; this keeps weeks, so The Watcher can notice faults that keep coming back."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    fingerprint: str = Field(index=True)
+    source: str
+    severity: str
+    title: str
+    object_dn: str = ""
+
+
+class MetricSample(SQLModel, table=True):
+    """Hourly counts per scope (site / controller), for trends and capacity projections. Counts only."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    at: datetime = Field(default_factory=utcnow, index=True)
+    metric: str = Field(index=True)  # e.g. aci.endpoints, aci.faults.critical, avi.vs_down
+    scope: str = ""  # ACI site name, or "" for a single controller
+    value: float = 0
+
+
 class AnswerMetric(SQLModel, table=True):
     """One row per answer, for local usage metrics (nothing leaves the host): who asked from where, how long it
     took, which tools ran and whether it failed. No question or answer text is kept here."""

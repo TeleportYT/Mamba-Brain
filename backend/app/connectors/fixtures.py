@@ -41,6 +41,10 @@ def apic_paged(handler):
     `page-size` slice `imdata`, while `totalCount` stays the full count."""
     def paged(request: httpx.Request) -> httpx.Response:
         resp = handler(request)
+        if resp.status_code == 200 and request.url.params.get("rsp-subtree-include") == "count":
+            n = len(json.loads(resp.content).get("imdata", []))
+            return httpx.Response(200, json={"totalCount": "1", "imdata": [
+                {"moCount": {"attributes": {"count": str(n), "dn": ""}}}]})
         size = request.url.params.get("page-size")
         if resp.status_code != 200 or not size:
             return resp

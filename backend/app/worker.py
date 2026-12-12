@@ -33,6 +33,7 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         "smb_index": (IntervalTrigger(minutes=s.smb_index_minutes), f"every {s.smb_index_minutes} min"),
         "nightly_audit": (CronTrigger.from_crontab(s.nightly_audit_cron, timezone=s.tz),
                           f"cron '{s.nightly_audit_cron}' {s.tz}"),
+        "proactive_insights": (IntervalTrigger(minutes=s.insights_minutes), f"every {s.insights_minutes} min"),
     }
     if s.digest_times.strip():
         from apscheduler.triggers.combining import OrTrigger
