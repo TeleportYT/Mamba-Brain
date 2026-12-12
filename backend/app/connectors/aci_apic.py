@@ -312,8 +312,90 @@ class ApicClient:
         items = await self._class("fvCEp", **{"query-target-filter": f'eq(fvCEp.{key},"{ip_or_mac}")'})
         return _attrs(items, "fvCEp")
 
+    async def vmm(self) -> dict[str, Any]:
+        """VMware VMM integration as APIC sees it (no vCenter credentials, same signed GETs): domains,
+        vCenter controllers, ESXi hosts and the leaf ports they are learned behind (LLDP/CDP), VMs, the
+        port groups pushed for each EPG, and which VM sits in which EPG on which host and leaf path."""
+        out: dict[str, Any] = {k: _attrs(await self._class(k), k)
+                               for k in ("vmmDomP", "compCtrlr", "compHv", "hvsAdj", "compVm", "vmmEpPD")}
+        out["fvRsDomAtt"] = [a for a in _attrs(await self._class(
+            "fvRsDomAtt", **{"query-target-filter": 'wcard(fvRsDomAtt.tDn,"uni/vmmp-")'}), "fvRsDomAtt")
+            if a.get("tDn", "").startswith("uni/vmmp-")]
+        # only endpoints learned through VMM (filtered on the APIC: never a dump of every endpoint)
+        eps = await self._class("fvCEp", **{"query-target-filter": 'wcard(fvCEp.lcC,"vmm")', "rsp-subtree": "children",
+                                            "rsp-subtree-class": "fvRsToVm,fvRsHyper,fvRsCEpToPathEp"})
+        rows = []
+        for item in eps:
+            mo = item.get("fvCEp", {})
+            rel = {k: c[k]["attributes"].get("tDn", "") for c in mo.get("children", []) for k in c}
+            if rel.get("fvRsToVm"):
+                rows.append({**mo.get("attributes", {}), "vm_dn": rel["fvRsToVm"], "hv_dn": rel.get("fvRsHyper", ""),
+                             "path": rel.get("fvRsCEpToPathEp", "")})
+        out["endpoints"] = rows
+        return out
+
     async def aclose(self) -> None:
         await self._c.aclose()
+
+
+def _epg_name(dn: str) -> str:
+    return dn.rsplit("/epg-", 1)[-1] if "/epg-" in dn else dn
+
+
+def vmm_view(raw: dict[str, Any], site: str = "") -> dict[str, Any]:
+    """Join the VMM objects into what an L3 engineer asks: VM -> port group/EPG -> host -> leaf, plus problems."""
+    def parent(dn: str, marker: str) -> str:
+        return dn.split(marker, 1)[0] if marker in dn else dn
+
+    hv_name = {a["dn"]: a.get("name", "") for a in raw.get("compHv", [])}
+    adj: dict[str, list[str]] = {}
+    for a in raw.get("hvsAdj", []):
+        adj.setdefault(parent(a["dn"], "/if-"), []).append(
+            f"{a.get('ifId', '')} -> {a.get('nbrName', '?')} {a.get('nbrDesc', '')} ({a.get('proto', '')})".strip())
+    ep_by_vm = {e["vm_dn"]: e for e in raw.get("endpoints", [])}
+    pgs = {a.get("epgPKey", ""): a for a in raw.get("vmmEpPD", [])}
+    hosts = [{"site": site, "host": a.get("name", ""), "state": a.get("state", ""),
+              "controller": parent(a["dn"], "/hv-").rsplit("/", 1)[-1],
+              "leaf_neighbours": adj.get(a["dn"], [])} for a in raw.get("compHv", [])]
+    vms = []
+    for a in raw.get("compVm", []):
+        ep = ep_by_vm.get(a["dn"], {})
+        epg = ep.get("dn", "").split("/cep-")[0]
+        vms.append({"site": site, "vm": a.get("name", ""), "power": a.get("state", ""),
+                    "host": hv_name.get(ep.get("hv_dn", ""), ""), "ip": ep.get("ip", ""), "mac": ep.get("mac", ""),
+                    "epg": _epg_name(epg) if epg else "", "tenant": _tenant_of(epg) if epg else "",
+                    "encap": ep.get("encap", ""), "leaf_path": ep.get("path", "")})
+    portgroups = [{"site": site, "port_group": a.get("name", ""), "epg": _epg_name(a.get("epgPKey", "")),
+                   "tenant": _tenant_of(a.get("epgPKey", "")),
+                   "encap": a.get("encap", ""), "domain": parent(a["dn"], "/eppd-").rsplit("dom-", 1)[-1]}
+                  for a in raw.get("vmmEpPD", [])]
+    problems: list[str] = []
+    for c in raw.get("compCtrlr", []):
+        if c.get("operSt", "online") != "online":
+            problems.append(f"vCenter {c.get('hostOrIp') or c.get('name')} is {c.get('operSt')} in APIC: "
+                            "VMM inventory and port groups are stale")
+    for h in hosts:
+        if not h["leaf_neighbours"]:
+            on = [v["vm"] for v in vms if v["host"] == h["host"]]
+            problems.append(f"host {h['host']} has no LLDP/CDP leaf neighbour: ACI cannot place it behind a leaf, "
+                            "so EPGs with on-demand (lazy) immediacy never deploy for its VMs"
+                            + (f" ({', '.join(on)})" if on else ""))
+    for d in raw.get("fvRsDomAtt", []):
+        epg = d["dn"].split("/rsdomAtt-")[0]
+        if epg not in pgs:
+            problems.append(f"EPG {_epg_name(epg)} ({_tenant_of(epg)}) is attached to VMM domain "
+                            f"{d['tDn'].rsplit('dom-', 1)[-1]} but no port group exists for it in vCenter")
+    for v in vms:
+        if v["power"] == "poweredOn" and v["epg"] and not v["leaf_path"]:
+            problems.append(f"VM {v['vm']} ({v['ip'] or v['mac']}) in {v['epg']} has no leaf path: "
+                            "not reachable through the fabric")
+    return {"domains": [{"site": site, "domain": a.get("name", ""), "encap_mode": a.get("encapMode", "")}
+                        for a in raw.get("vmmDomP", [])],
+            "controllers": [{"site": site, "vcenter": c.get("hostOrIp", ""), "state": c.get("operSt", ""),
+                             "version": c.get("version", ""), "datacenter": c.get("rootContName", ""),
+                             "domain": c.get("domName", "")} for c in raw.get("compCtrlr", [])],
+            "hosts": hosts, "vms": vms, "port_groups": portgroups,
+            "problems": [f"{site}: {p}" if site else p for p in problems]}
 
 
 class ApicFabric:
@@ -414,6 +496,14 @@ class ApicFabric:
 
     async def find_endpoint(self, ip_or_mac: str) -> list[dict]:
         return [{**e, "site": site} for site, es in await self._each(lambda c: c.find_endpoint(ip_or_mac)) for e in es]
+
+    async def vmm(self) -> dict[str, Any]:
+        """vmm_view() of every site, merged."""
+        out: dict[str, Any] = {k: [] for k in ("domains", "controllers", "hosts", "vms", "port_groups", "problems")}
+        for site, raw in await self._each(lambda c: c.vmm()):
+            for k, v in vmm_view(raw, site).items():
+                out[k].extend(v)
+        return out
 
     async def aclose(self) -> None:
         for c in self.clients:

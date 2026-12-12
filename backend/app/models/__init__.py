@@ -269,3 +269,38 @@ class AuditLog(SQLModel, table=True):
     action: str
     target: str = ""
     detail: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+
+
+class Schedule(SQLModel, table=True):
+    """A schedule the team manages from the UI at runtime (the worker picks changes up without a restart).
+
+    kind "check": The Watcher answers `prompt` read-only on the schedule; the result is kept and can be
+    emailed. kind "job": overrides the default schedule of a built-in job (`job_id`)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str
+    kind: str = "check"  # check | job
+    job_id: str = ""
+    prompt: str = Field(default="", sa_column=Column(Text))
+    every_minutes: int | None = None  # either this ...
+    cron: str = ""  # ... or a 5-field crontab in MAMBA_TZ (the UI builds it for "daily at")
+    enabled: bool = True
+    notify: str = "none"  # none | always | attention (only when the check says something needs attention)
+    notify_to: str = ""  # comma-separated, inside the closed network
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+    last_run: datetime | None = None
+    last_status: str = ""
+    last_attention: bool = False
+    last_result: str = Field(default="", sa_column=Column(Text))
+
+
+class ScheduleRun(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    schedule_id: int = Field(index=True)
+    at: datetime = Field(default_factory=utcnow)
+    status: str = ""
+    attention: bool = False
+    result: str = Field(default="", sa_column=Column(Text))
+    duration_ms: int = 0

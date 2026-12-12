@@ -166,6 +166,23 @@ async def get_aci_fabric_inventory(site: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def get_aci_vmm(name_contains: str = "", site: str = "") -> dict:
+    """VMware vCenter as the ACI VMM integration sees it (read through APIC): VMM domains, vCenter state, ESXi
+    hosts with the leaf ports they sit behind, VMs (IP, MAC, EPG, host, leaf path), port groups, and VMM
+    problems. `name_contains` filters VMs, hosts and port groups by any field (name, IP, EPG)."""
+    apic = ApicFabric.from_settings(site or None)
+    try:
+        v = await apic.vmm()
+    finally:
+        await apic.aclose()
+    if name_contains:
+        n = name_contains.lower()
+        for k in ("hosts", "vms", "port_groups"):
+            v[k] = [r for r in v[k] if any(n in str(x).lower() for x in r.values())]
+    return v
+
+
+@mcp.tool(annotations=RO)
 async def get_aci_epgs_and_bds(tenant: str = "", site: str = "") -> list[dict]:
     """Live tenants, application profiles, EPGs and bridge domains on every ACI site (or one `site`),
     optionally for one `tenant`. One row per EPG or BD, each with its site."""

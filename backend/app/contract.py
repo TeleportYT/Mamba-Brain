@@ -115,6 +115,9 @@ async def apic_rows() -> list[Row]:
             # proactive insights count objects with rsp-subtree-include=count (one small GET per class)
             rows.append(await _run(sysname, "object counts (insights)",
                                    lambda c=c: _counts(c), None, True))
+            # VMware through the VMM integration: counts only (domains, controllers, hosts, adjacencies, VMs,
+            # port groups, VMM endpoints). Zero everywhere just means no VMM domain on this site.
+            rows.append(await _run(sysname, "VMM / vCenter via APIC (counts)", lambda c=c: _vmm_counts(c)))
             # the read-only account must be allowed to read the audit log for "what changed?"
             since = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S")
             rows.append(await _run(sysname, "audit log (7 days)", lambda c=c, since=since: c.audit_log(since),
@@ -122,6 +125,11 @@ async def apic_rows() -> list[Row]:
         finally:
             await c.aclose()
     return rows
+
+
+async def _vmm_counts(c) -> list[int]:
+    raw = await c.vmm()
+    return [len(raw[k]) for k in ("vmmDomP", "compCtrlr", "compHv", "hvsAdj", "compVm", "vmmEpPD", "endpoints")]
 
 
 async def _counts(c) -> list[int]:

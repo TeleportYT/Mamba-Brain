@@ -18,6 +18,13 @@ export interface WatcherJob {
   id: string; description: string; trigger: string; enabled: boolean; last_run: string | null;
   last_status: string; last_duration_ms: number; next_run: string | null;
 }
+export interface TeamSchedule {
+  id: number; name: string; kind: "check" | "job"; job_id: string; prompt: string;
+  every_minutes: number | null; cron: string; enabled: boolean; notify: "none" | "always" | "attention";
+  notify_to: string; created_by: string; last_run: string | null; last_status: string; last_attention: boolean;
+  last_result: string; schedule: string; next_run: string | null;
+}
+export type TeamScheduleIn = Pick<TeamSchedule, "name" | "kind" | "job_id" | "prompt" | "every_minutes" | "cron" | "enabled" | "notify" | "notify_to">;
 export interface BrainStatus {
   running_jobs: string[]; jobs: WatcherJob[]; mcp_clients: { user: string; client: string }[];
   indexed_docs: number; docs_by_type: Record<string, number>; pending_memory: number;
@@ -138,7 +145,15 @@ export const api = {
   watchers: () => req<WatcherJob[]>("/api/watchers"),
   toggleWatcher: (id: string, enabled: boolean) =>
     req<WatcherJob>(`/api/watchers/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
-  runWatcher: (id: string) => req(`/api/watchers/${id}/run`, { method: "POST" }),
+  runWatcher: (id: string) => req<{ queued: string; runs_in: "worker" | "api" }>(`/api/watchers/${id}/run`, { method: "POST" }),
+  schedules: () => req<{ schedules: TeamSchedule[]; jobs: { id: string; description: string }[] }>("/api/schedules"),
+  previewSchedule: (b: TeamScheduleIn) => req<{ next_runs: string[] }>("/api/schedules/preview", { method: "POST", body: JSON.stringify(b) }),
+  createSchedule: (b: TeamScheduleIn) => req<TeamSchedule>("/api/schedules", { method: "POST", body: JSON.stringify(b) }),
+  updateSchedule: (id: number, b: Partial<TeamScheduleIn>) =>
+    req<TeamSchedule>(`/api/schedules/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
+  deleteSchedule: (id: number) => req(`/api/schedules/${id}`, { method: "DELETE" }),
+  runSchedule: (id: number) => req<{ runs_in: "worker" | "api" }>(`/api/schedules/${id}/run`, { method: "POST" }),
+  workerStatus: () => req<{ worker: "up" | "down" | "unknown"; detail?: string; last_seen?: string }>("/api/watchers/status"),
   rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
       method: "POST", body: JSON.stringify({ rating, reason, correction, comment }),

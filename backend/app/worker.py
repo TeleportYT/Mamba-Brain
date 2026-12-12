@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import UTC
+from datetime import UTC, datetime
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -13,6 +13,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import get_settings
 from app.db import init_db, session_scope
+from app.engine import schedules
 from app.events import get_bus
 from app.jobs import JOBS, run_job
 from app.models import WatcherJob
@@ -20,16 +21,35 @@ from app.models import WatcherJob
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("mamba.worker")
 COMMANDS = "mamba:commands"
+HEARTBEAT_S = 30
+_tasks: set[asyncio.Task] = set()  # asyncio keeps only weak references: hold running jobs here
+
+
+def spawn(coro) -> asyncio.Task:
+    t = asyncio.create_task(coro)
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+    return t
+
+
+def _every(seconds: int) -> str:
+    return f"every {seconds // 60} min" if seconds % 60 == 0 else f"every {seconds} s"
+
+
+LABELS: dict[str, str] = {}
+APPLIED = schedules.Applied(sigs={}, defaults={})
+SCHED: list[AsyncIOScheduler] = []  # the running scheduler, for commands that change schedules
 
 
 def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
     s = get_settings()
     sched = AsyncIOScheduler(timezone=s.tz)
     poll = IntervalTrigger(seconds=s.critical_poll_seconds)
+    every = _every(s.critical_poll_seconds)
     triggers = {
-        "aci_critical": (poll, f"every {s.critical_poll_seconds // 60} min"),
-        "avi_critical": (poll, f"every {s.critical_poll_seconds // 60} min"),
-        "grafana_critical": (poll, f"every {s.critical_poll_seconds // 60} min (+ webhook)"),
+        "aci_critical": (poll, every),
+        "avi_critical": (poll, every),
+        "grafana_critical": (poll, every + " (+ webhook)"),
         "smb_index": (IntervalTrigger(minutes=s.smb_index_minutes), f"every {s.smb_index_minutes} min"),
         "nightly_audit": (CronTrigger.from_crontab(s.nightly_audit_cron, timezone=s.tz),
                           f"cron '{s.nightly_audit_cron}' {s.tz}"),
@@ -48,14 +68,30 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         sched.add_job(run_job, trig, args=[job_id], id=job_id, max_instances=1, coalesce=True,
                       misfire_grace_time=300)
         labels[job_id] = label
+    # team schedules (UI) may later replace these defaults; remember them so pausing an override restores them
+    APPLIED.sigs.clear()
+    APPLIED.defaults.clear()
+    for job_id in JOBS:
+        APPLIED.defaults[job_id] = triggers.get(job_id, (None, ""))
+        APPLIED.sigs[job_id] = ("default",)
     return sched, labels
+
+
+async def sync_schedules(sched: AsyncIOScheduler) -> dict[str, int]:
+    """Apply the team's schedules from the database (no restart needed)."""
+    res = schedules.reconcile(sched, await schedules.load(), APPLIED, LABELS)
+    if any(res.values()):
+        log.info("team schedules applied: %s", res)
+    return res
 
 
 async def _sync_rows(sched: AsyncIOScheduler, labels: dict[str, str]) -> None:
     async with session_scope() as s:
         for job_id, (_, desc) in JOBS.items():
             row = await s.get(WatcherJob, job_id) or WatcherJob(id=job_id)
-            row.description, row.trigger = desc, labels.get(job_id, "")
+            row.description = desc
+            row.trigger = labels.get(job_id) or ("off: set MAMBA_DIGEST_TIMES" if job_id == "environment_digest"
+                                                 else "not scheduled")
             j = sched.get_job(job_id)
             row.next_run = j.next_run_time.astimezone(UTC) if j and j.next_run_time else None
             s.add(row)
@@ -69,13 +105,28 @@ async def _command_loop() -> None:
     if r is None:
         return
     while True:
-        item = await r.blpop(COMMANDS, timeout=5)
+        try:
+            # block shorter than the client's socket timeout; a timeout or a Redis blip must not end the loop
+            item = await r.blpop(COMMANDS, timeout=2)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if "Timeout" not in type(exc).__name__:
+                log.warning("run-now queue unavailable (%s); retrying", exc)
+                await asyncio.sleep(2)
+            continue
         if not item:
             continue
         try:
             cmd = json.loads(item[1])
             if cmd.get("run") in JOBS:
-                asyncio.create_task(run_job(cmd["run"], force=True))
+                log.info("run now: %s", cmd["run"])
+                spawn(run_job(cmd["run"], force=True))
+            elif cmd.get("run_schedule"):
+                log.info("run now: schedule %s", cmd["run_schedule"])
+                spawn(schedules.run_check(int(cmd["run_schedule"]), force=True))
+            elif cmd.get("reload_schedules") and SCHED:
+                spawn(sync_schedules(SCHED[0]))
         except Exception:
             log.exception("bad command %r", item)
 
@@ -95,16 +146,30 @@ async def _warm_kb_and_audit() -> None:
 async def main() -> None:
     await init_db()
     sched, labels = build_scheduler()
+    LABELS.update(labels)
+    SCHED[:] = [sched]
     sched.start()
     log.info("scheduler started: %s", labels)
     # warm start: index docs and poll once so the UI has data immediately
     for job_id in ("aci_critical", "avi_critical", "grafana_critical"):
-        asyncio.create_task(run_job(job_id))
-    asyncio.create_task(_warm_kb_and_audit())
-    asyncio.create_task(_command_loop())
+        spawn(run_job(job_id))
+    spawn(_warm_kb_and_audit())
+    spawn(_command_loop())
     while True:
-        await _sync_rows(sched, labels)
-        await asyncio.sleep(30)
+        await heartbeat(sched)
+        await asyncio.sleep(HEARTBEAT_S)
+
+
+async def heartbeat(sched: AsyncIOScheduler) -> None:
+    """Publish 'the worker is alive' (the UI shows it; Run now falls back to the API when it is missing)
+    and refresh next-run times. A failure here must never stop the scheduler."""
+    try:
+        await get_bus().set_state("worker", {"at": datetime.now(UTC).isoformat(), "jobs": len(sched.get_jobs()),
+                                             "running": sched.running}, ttl_s=HEARTBEAT_S * 3)
+        await sync_schedules(sched)
+        await _sync_rows(sched, LABELS)
+    except Exception:
+        log.exception("heartbeat failed")
 
 
 if __name__ == "__main__":

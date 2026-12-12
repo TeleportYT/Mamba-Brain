@@ -174,6 +174,10 @@ class Settings(BaseSettings):
     # e.g. "Sun-Thu 08:00-18:00" or "Mon 22:00-02:00,Wed 22:00-02:00"
     change_windows: str = ""
     insight_retention_days: int = 45
+    schedule_min_minutes: int = 15  # team checks ask the LLM and live systems: never more often than this
+    schedule_job_min_minutes: int = 1  # overrides of built-in jobs (pollers)
+    schedule_max: int = 50
+    schedule_keep_runs: int = 30
 
     @property
     def sqlalchemy_url(self) -> str:
