@@ -239,8 +239,8 @@ sometimes right. Every answer prints when its first words appeared and how long 
 tools took. Run it in demo mode or against the simulator only: it prints
 answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
 
-**L3 eval set:** `python -m app.evals --set l3` asks 19 questions an L3 team asks across technologies:
-fabric, F5, Palo Alto, FortiGate, Infoblox, NetBox, Kubernetes, Prometheus, ServiceNow, runbooks, plus two
+**L3 eval set:** `python -m app.evals --set l3` asks 20 questions an L3 team asks across technologies:
+fabric, VMware (VMM), F5, Palo Alto, FortiGate, Infoblox, NetBox, Kubernetes, Prometheus, ServiceNow, runbooks, plus two
 boundaries (it must say it is read-only when asked to change something, and must say when it has no
 integration, such as vCenter, instead of guessing). It turns on the integration templates' simulator by
 itself (`MAMBA_INTEGRATIONS_SIM=inproc`). Each question names the system the answer must come from

@@ -136,9 +136,59 @@ def _apic_base(request: httpx.Request) -> httpx.Response:
     if p.endswith("/class/aaaModLR.json"):
         return _apic_ok(_changes(_DC1_CHANGES))
     if p.endswith("/class/fvCEp.json"):
-        return _apic_ok([_mo("fvCEp", mac="00:50:56:AA:BB:01", ip="10.10.20.15",
-                             dn="uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP/cep-00:50:56:AA:BB:01", encap="vlan-120")])
+        eps = _VMM_ENDPOINTS if request.url.params.get("rsp-subtree") else [
+            _mo("fvCEp", **next(iter(e.values()))["attributes"]) for e in _VMM_ENDPOINTS]
+        return _apic_ok(apic_filter(eps, request.url.params.get("query-target-filter")))
+    vmm = _VMM.get(p.rsplit("/", 1)[-1].removesuffix(".json")) if "/class/" in p else None
+    if vmm is not None:
+        return _apic_ok(vmm)
     return httpx.Response(404, json={"imdata": [], "totalCount": "0"})
+
+
+# ---- VMM integration (vCenter through APIC): synthetic. One VMware domain DVS-PROD on vCenter vc01 in DC1.
+# esxi-03 has no LLDP/CDP neighbour on its uplinks, so ACI can't tell which leaf it sits behind: EPGs with
+# on-demand immediacy never deploy there, and web02 (the F5 web_pool member that is down) runs on it.
+_VC = "comp/prov-VMware/ctrlr-[DVS-PROD]-vc01"
+_HOSTS = [("host-101", "esxi-01.corp.local", [("vmnic0", "leaf-101", "eth1/5"), ("vmnic1", "leaf-102", "eth1/5")]),
+          ("host-102", "esxi-02.corp.local", [("vmnic0", "leaf-101", "eth1/6"), ("vmnic1", "leaf-102", "eth1/6")]),
+          ("host-103", "esxi-03.corp.local", [])]
+_VMS = [("vm-1001", "web01", "poweredOn", "host-101", "00:50:56:AA:BB:01", "10.10.20.15", "EPG_APP", "vlan-120",
+         "topology/pod-1/protpaths-101-102/pathep-[esxi-01_vpc]"),
+        ("vm-1002", "web02", "poweredOn", "host-103", "00:50:56:AA:BB:02", "10.10.20.16", "EPG_WEB", "vlan-121", ""),
+        ("vm-1003", "app01", "poweredOn", "host-102", "00:50:56:AA:BB:11", "10.10.21.11", "EPG_APP", "vlan-122",
+         "topology/pod-1/protpaths-101-102/pathep-[esxi-02_vpc]"),
+        ("vm-1004", "db01", "poweredOff", "host-102", "00:50:56:AA:BB:21", "", "EPG_DB", "vlan-123", "")]
+_VMM = {
+    "vmmDomP": [_mo("vmmDomP", name="DVS-PROD", dn="uni/vmmp-VMware/dom-DVS-PROD", mode="default",
+                    enfPref="hw", encapMode="vlan")],
+    "compCtrlr": [_mo("compCtrlr", name="vc01", dn=_VC, hostOrIp="vc01.corp.local", operSt="online",
+                      version="VMware vCenter Server 8.0.2", rootContName="DC1-Datacenter", domName="DVS-PROD")],
+    "compHv": [_mo("compHv", name=n, dn=f"{_VC}/hv-{h}", state="connected", status="", countUplink=str(len(up)))
+               for h, n, up in _HOSTS],
+    "hvsAdj": [_mo("hvsAdj", dn=f"{_VC}/hv-{h}/if-[{nic}]/adj-1", ifId=nic, nbrName=leaf, nbrDesc=port, proto="LLDP",
+                   nbrKey=f"{leaf}:{port}")
+               for h, _, up in _HOSTS for nic, leaf, port in up],
+    "compVm": [_mo("compVm", name=n, dn=f"{_VC}/vm-{v}", state=st, os="Rocky Linux 9", cfgdOs="")
+               for v, n, st, *_ in _VMS],
+    "vmmEpPD": [_mo("vmmEpPD", name=f"PROD|AP_SHOP|{e}", dn=f"uni/vmmp-VMware/dom-DVS-PROD/eppd-[uni/tn-PROD/ap-AP_SHOP/epg-{e}]",
+                    encap=v, epgPKey=f"uni/tn-PROD/ap-AP_SHOP/epg-{e}")
+                for e, v in (("EPG_WEB", "vlan-121"), ("EPG_APP", "vlan-122"), ("EPG_DB", "vlan-123"))],
+    "fvRsDomAtt": [_mo("fvRsDomAtt", dn=f"{epg}/rsdomAtt-[uni/vmmp-VMware/dom-DVS-PROD]",
+                       tDn="uni/vmmp-VMware/dom-DVS-PROD", resImedcy=res, instrImedcy=ins)
+                   for epg, res, ins in (("uni/tn-PROD/ap-AP_SHOP/epg-EPG_WEB", "lazy", "lazy"),
+                                         ("uni/tn-PROD/ap-AP_SHOP/epg-EPG_APP", "immediate", "immediate"),
+                                         ("uni/tn-PROD/ap-AP_SHOP/epg-EPG_DB", "lazy", "lazy"),
+                                         # attached to the domain, but no port group was ever pushed to vCenter
+                                         ("uni/tn-PROD/ap-AP_OLD/epg-EPG_LEGACY", "lazy", "lazy"))],
+}
+_VMM_ENDPOINTS = [
+    {"fvCEp": {"attributes": {"mac": mac, "ip": ip, "encap": enc, "lcC": "vmm",
+                              "dn": f"uni/tn-PROD/ap-AP_SHOP/epg-{epg}/cep-{mac}"},
+               "children": [c for c in (
+                   {"fvRsToVm": {"attributes": {"tDn": f"{_VC}/vm-{v}"}}},
+                   {"fvRsHyper": {"attributes": {"tDn": f"{_VC}/hv-{h}"}}},
+                   {"fvRsCEpToPathEp": {"attributes": {"tDn": path}}} if path else None) if c]}}
+    for v, _, st, h, mac, ip, epg, enc, path in _VMS if st == "poweredOn"]
 
 
 def _node(pod: int, nid: int, name: str, role: str, model: str, version: str, st: str = "active") -> dict:
@@ -226,6 +276,8 @@ def _apic_dc2_base(request: httpx.Request) -> httpx.Response:
         return _apic_ok([_mo("fabricHealthTotal", dn="topology/health", cur="97")])
     if p.endswith("/class/fvCEp.json"):
         return _apic_ok([])  # the demo endpoint lives in DC1
+    if any(p.endswith(f"/class/{c}.json") for c in _VMM):
+        return _apic_ok([])  # no VMM domain in DC2
     if p.endswith("/class/aaaModLR.json"):
         return _apic_ok(_changes(_DC2_CHANGES))
     return _apic_base(request)  # tenants, EPGs, BDs and contracts are stretched: same objects on both sites

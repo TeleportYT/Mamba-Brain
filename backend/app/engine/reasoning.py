@@ -291,6 +291,13 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      _p("", hours={"type": "integer", "description": "look back this many hours (default 24, max 168)"},
         contains={**_S, "description": "object DN / description / change substring"},
         user={**_S, "description": "user name substring"}, site=_SITE)),
+    ("aci_vmm", "VMware vCenter as the ACI VMM integration sees it (through APIC, read-only): VMM domains and "
+     "vCenter state, ESXi hosts and the leaf ports they sit behind (LLDP/CDP), VMs with IP/MAC, EPG, port group, "
+     "host and leaf path, and VMM problems (host with no leaf neighbour, EPG with no port group, VM with no leaf "
+     "path). Use for VM / ESXi / port group / vCenter / 'which host or leaf is this VM on' questions.",
+     _p("", name_contains={**_S, "description": "VM, host, port group or EPG name substring, or an IP"},
+        view={"type": "string", "enum": ["summary", "vms", "hosts", "port_groups"],
+              "description": "default summary: problems, controllers, hosts and matching VMs"}, site=_SITE)),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -441,6 +448,45 @@ class Reasoner:
             out.append(self._add("live", title, "\n".join(lines), system="apic", site=st,
                                  versions=versions, inactive=inactive))
         return out
+
+    async def add_vmm(self, name_contains: str = "", view: str = "summary", site: str = "") -> list[Evidence]:
+        v = await self._read("vmm", self.apic.vmm)
+
+        def keep(row: dict) -> bool:
+            if site and row.get("site", "").lower() != site.lower():
+                return False
+            return not name_contains or any(_has(str(x), name_contains) for x in row.values())
+
+        lines: list[str] = []
+        problems = [p for p in v["problems"] if not site or p.lower().startswith(site.lower() + ":")]
+        if view in ("summary", "") and problems:
+            lines += ["VMM problems:"] + [f"- {p}" for p in problems[:MAX_ROWS]]
+        if view in ("summary", ""):
+            lines += [f"vCenter {c['vcenter']} ({c['site']}, domain {c['domain']}, datacenter {c['datacenter']}): "
+                      f"{c['state']}, {c['version']}" for c in v["controllers"] if keep(c) or not name_contains]
+        if view in ("summary", "", "hosts"):
+            hs = [h for h in v["hosts"] if keep(h)]
+            lines += [f"host {h['host']} ({h['site']}) {h['state']}: "
+                      + ("; ".join(h["leaf_neighbours"]) or "NO leaf neighbour") for h in hs[:MAX_ROWS]]
+        if view in ("summary", "", "vms"):
+            vs = [x for x in v["vms"] if keep(x)]
+            if view == "vms" or name_contains:
+                lines += [f"VM {x['vm']} ({x['site']}) {x['power']} ip={x['ip'] or '-'} mac={x['mac'] or '-'} "
+                          f"EPG={x['tenant']}/{x['epg'] or '-'} {x['encap']} host={x['host'] or '-'} "
+                          f"leaf_path={x['leaf_path'] or 'NONE'}" for x in vs[:MAX_ROWS]]
+                if len(vs) > MAX_ROWS:
+                    lines.append(f"(+{len(vs) - MAX_ROWS} more VMs: narrow with name_contains)")
+            else:
+                on = sum(x["power"] == "poweredOn" for x in v["vms"])
+                lines.append(f"{len(v['vms'])} VMs ({on} powered on). Ask with a VM name or IP for details.")
+        if view == "port_groups":
+            pg = [x for x in v["port_groups"] if keep(x)]
+            lines += [f"port group {x['port_group']} ({x['site']}, {x['domain']}) -> EPG {x['tenant']}/{x['epg']} "
+                      f"{x['encap']}" for x in pg[:MAX_ROWS]]
+        if not v["domains"]:
+            lines = ["No VMware VMM domain is configured on the APIC(s): vCenter is not integrated with ACI here."]
+        return [self._add("live", "VMware via ACI VMM" + (f" - {name_contains}" if name_contains else ""),
+                          "\n".join(lines) or "no match", system="apic", problems=problems)]
 
     async def add_policy_inventory(self, tenants: list[str] | None = None, site: str = "",
                                    name_contains: str = "") -> list[Evidence]:
@@ -968,6 +1014,8 @@ class Reasoner:
                 return await self.add_docs(str(a.get("query", "")))
             case "aci_fabric_inventory":
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
+            case "aci_vmm":
+                return await self.add_vmm(str(a.get("name_contains", "")), str(a.get("view", "summary")), s)
             case "aci_faults":
                 return await self.add_faults([str(a.get("contains", ""))], s, bool(a.get("include_minor")))
             case "aci_tenants_epgs_bds":
@@ -1012,12 +1060,14 @@ class Reasoner:
     _READS: dict[str, tuple[str, ...]] = {
         "aci_fabric_inventory": ("nodes",), "aci_faults": ("faults", "nodes"), "aci_tenants_epgs_bds": ("epgs", "bds"),
         "aci_contracts": ("contracts",), "avi_virtual_services": ("avi_vs", "avi_pools"), "avi_pools": ("avi_pools",),
-        "avi_certificates": ("avi_certs",), "grafana_alerts": ("grafana",), "ndo_orchestration": ("epgs", "bds")}
+        "avi_certificates": ("avi_certs",), "grafana_alerts": ("grafana",), "ndo_orchestration": ("epgs", "bds"),
+        "aci_vmm": ("vmm",)}
 
     async def _prefetch(self, calls: list[dict]) -> None:
         readers: dict[str, Callable[[], Awaitable[Any]]] = {
             "nodes": self.apic.fabric_nodes, "epgs": self.apic.epgs, "bds": self.apic.bridge_domains,
-            "contracts": self.apic.contracts, "avi_vs": self.avi.virtual_services, "avi_pools": self.avi.pools,
+            "contracts": self.apic.contracts, "vmm": self.apic.vmm,
+            "avi_vs": self.avi.virtual_services, "avi_pools": self.avi.pools,
             "avi_certs": self.avi.certificates, "grafana": self.grafana.active_alerts}
         jobs = []
         for c in calls:

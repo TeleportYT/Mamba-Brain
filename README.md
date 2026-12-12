@@ -74,7 +74,10 @@ The only writes go to Mamba Brain's **own** database. Every action is in the aud
 
 ## 5. Integrations: technology-agnostic
 
-* **Built-in:** ACI (many APIC clusters, `MAMBA_APIC_SITES`), NDO, Avi, Grafana. Turn any off with
+* **Built-in:** ACI (many APIC clusters, `MAMBA_APIC_SITES`), NDO, Avi, Grafana, and **VMware vCenter through
+  the ACI VMM integration**. That last one is read via APIC, with no vCenter account and no login POST. It
+  covers VM to EPG/port group to ESXi host to leaf, and flags VMM problems: a host with no LLDP/CDP leaf
+  neighbour, an EPG with no port group, a VM with no leaf path, or vCenter offline. Turn any off with
   `MAMBA_INTEGRATIONS_DISABLED`.
 * **Config-only:** drop a YAML file in `./integrations/` and reload. Each endpoint becomes a tool named
   `x_<name>_<endpoint>`. Credentials go in OpenBao at `secret/mamba/integrations/<name>`. Templates ship for
@@ -166,7 +169,7 @@ chat, worker jobs, the contract test, preflight, and that the simulator saw zero
 ```bash
 python -m app.evals                 # dev set
 python -m app.evals --set heldout   # before a release; never tune on it
-python -m app.evals --set l3        # 19 L3 questions across technologies, scored per area
+python -m app.evals --set l3        # 20 L3 questions across technologies, scored per area
 ```
 
 ## 10. Code map
@@ -201,6 +204,6 @@ the offline bundle (dry run green), preflight, self-check, contract test, backup
   host/sender/recipients, SMB share path.
 * **First real release:** push a `v*` tag and import.
 * OpenBao listener TLS, and per-AD-group scoping of what each group may query.
-* vCenter (through the ACI VMM domain), Palo Alto context facing the fabric, "seen this before" (past incidents),
+* Palo Alto context facing the fabric, "seen this before" (past incidents),
   change review, and knowledge gaps: next, one PR each.
 * Ongoing UI polish.
