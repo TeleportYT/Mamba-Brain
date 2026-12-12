@@ -11,9 +11,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export MAMBA_VERSION="${MAMBA_VERSION:-ci}"
+# The proxy's host ports: 443/80 unless something on this machine already holds them (seen on a GitHub
+# runner), then 9443/9080. Only the host side moves; inside the stack nothing changes.
+busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+HTTPS_PORT="${E2E_HTTPS_PORT:-$(busy 443 && echo 9443 || echo 443)}"
+HTTP_PORT="${E2E_HTTP_PORT:-$(busy 80 && echo 9080 || echo 80)}"
+[[ "$HTTPS_PORT" == 443 ]] || { echo "port 443 is in use on this host:"; (sudo ss -ltnp 2>/dev/null || ss -ltn) | grep -E ':(443|80) ' || true; }
 ENV_FILE="$(mktemp)"
 cat > "$ENV_FILE" <<ENV
 MAMBA_VERSION=$MAMBA_VERSION
+MAMBA_HTTPS_PORT=$HTTPS_PORT
+MAMBA_HTTP_PORT=$HTTP_PORT
 MAMBA_HOSTNAME=localhost
 MAMBA_LLM_PROVIDER=stub
 MAMBA_EMBEDDER=hash
@@ -37,12 +45,12 @@ echo "==> self-check (against the simulator)"
 grep -q "apic:DC1" "$OUT/selfcheck.txt" && grep -q "apic:DC2" "$OUT/selfcheck.txt"
 
 echo "==> login + chat through the TLS proxy"
-C=(curl -sS --fail --cacert tls/ca.pem --resolve localhost:443:127.0.0.1 --noproxy '*')
+C=(curl -sS --fail --cacert tls/ca.pem --resolve "localhost:$HTTPS_PORT:127.0.0.1" --noproxy '*')
 TOKEN=$("${C[@]}" -H 'content-type: application/json' -d '{"username":"admin","password":"mamba"}' \
-  https://localhost/api/auth/login | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+  "https://localhost:$HTTPS_PORT/api/auth/login" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
 "${C[@]}" -N -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"message":"What is the status of our ACI sites and which EPGs do we have?"}' \
-  https://localhost/api/chat > "$OUT/chat.sse"
+  "https://localhost:$HTTPS_PORT/api/chat" > "$OUT/chat.sse"
 python3 - "$OUT/chat.sse" <<'PY'
 import json, sys
 evs = [json.loads(l[5:]) for l in open(sys.argv[1]) if l.startswith("data:")]
@@ -59,11 +67,11 @@ print(f"chat OK: {len(titles)} citations, {sum(e.get('type') == 'token' for e in
 PY
 
 echo "==> UI and MCP reachable"
-"${C[@]}" -o /dev/null https://localhost/
+"${C[@]}" -o /dev/null "https://localhost:$HTTPS_PORT/"
 "${C[@]}" -o /dev/null -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' \
-  https://localhost/mcp/
+  "https://localhost:$HTTPS_PORT/mcp/"
 
 echo "==> contract test against the simulator (report must hold no fabric data)"
 "${DC[@]}" exec -T backend python -m app.contract | tee "$OUT/contract.txt"
@@ -74,7 +82,7 @@ echo "==> preflight network probes (DNS, TCP, TLS verified against tls/ca.pem) a
 PF_ENV="$(mktemp)"
 printf '%s\n' "MAMBA_APIC_SITES=DC1=https://localhost:8443,DC2=https://localhost:8446" \
   "MAMBA_AVI_URL=https://localhost:8444" "MAMBA_GRAFANA_URL=https://localhost:8445" \
-  "MAMBA_LLM_BASE_URL=https://localhost/api" > "$PF_ENV"
+  "MAMBA_LLM_BASE_URL=https://localhost:$HTTPS_PORT/api" > "$PF_ENV"
 offline/preflight.sh --env "$PF_ENV" --ca tls/ca.pem | tee "$OUT/preflight.txt" || true
 rm -f "$PF_ENV"
 for l in apic:DC1 apic:DC2 avi grafana ai-api; do
