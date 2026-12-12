@@ -12,6 +12,11 @@ A question passes when every `facts` group has at least one alternative in the a
 `wrong` regex matches it (a fact the simulator contradicts: wrong role, pod, member count) and,
 unless `"live": false`, the answer was built on at least one live read.
 
+A set may hold `"env"` (defaults applied before the run, your shell wins: the L3 set turns on the
+integration templates' simulator) and each question an `area` (results are summed per area) and
+`tools_any` (in agent mode, at least one tool called must start with one of these prefixes, so an answer
+that guessed instead of asking the right system fails).
+
 `--repeat N` asks each question N times: a model that is right only sometimes shows up as a
 pass rate below 100% for that question. Timing shows when the first words appeared and how
 long each model round and the tools took, so you can see where the wait goes.
@@ -34,6 +39,23 @@ from app.engine.reasoning import Reasoner, close_clients
 SETS = Path(__file__).resolve().parent.parent / "evals"
 
 
+def apply_env(env: dict) -> None:
+    """Set the set's defaults (never over the shell's) and drop cached settings so they take effect."""
+    import os
+
+    from app.config import get_settings
+    from app.integrations import rest_specs
+
+    changed = False
+    for k, v in env.items():
+        if k not in os.environ:
+            os.environ[k] = str(v)
+            changed = True
+    if changed:
+        get_settings.cache_clear()
+        rest_specs.cache_clear()
+
+
 async def one(item: dict) -> dict:
     t0 = time.perf_counter()
     async with session_scope() as s:
@@ -44,15 +66,22 @@ async def one(item: dict) -> dict:
             await close_clients(r)
     answer = "".join(e["text"] for e in events if e["type"] == "token")
     tools = [e["detail"] for e in events if e["type"] == "trace" and e["step"] == "observe"]
+    called = [e["tool"] for e in events if e["type"] == "trace" and e.get("tool")]
     live = sum(e.kind == "live" for e in r.evidence)
     low = answer.lower()
     missing = [g for g in item.get("facts", []) if not any(a.lower() in low for a in g)]
     wrong = [w for w in item.get("wrong", []) if re.search(w, answer, re.I)]
     errors = [e["message"] for e in events if e["type"] == "error"]
+    want = item.get("tools_any") or []
+    # guided mode picks tools by keyword, not the model: only hold the model to the right system
+    wrong_system = bool(want) and r.mode == "agent" and not any(c.startswith(tuple(want)) for c in called)
+    if wrong_system:
+        wrong.append("asked none of: " + ", ".join(want))
     ok = not missing and not wrong and not errors and (live > 0 or item.get("live") is False)
     # an endpoint failure (timeout, overload, auth) says nothing about the answer: count it apart
     status = "PASS" if ok else "ENDPOINT" if errors else "FAIL"
-    return {"q": item["q"], "pass": ok, "status": status, "retries": r.timing.get("retries", 0), "mode": r.mode,
+    return {"q": item["q"], "area": item.get("area", ""), "called": called, "pass": ok,
+            "status": status, "retries": r.timing.get("retries", 0), "mode": r.mode,
             "seconds": round(time.perf_counter() - t0, 1),
             "first_words_s": r.timing.get("first_words_s"), "rounds": r.timing.get("rounds", []),
             "tools": tools, "live_facts": live, "missing": missing, "wrong": wrong, "errors": errors,
@@ -80,7 +109,9 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repeat", type=int, default=1, help="ask each question N times")
     a = ap.parse_args(argv)
     path = Path(a.set) if a.set.endswith(".json") else SETS / f"{a.set}.json"
-    items = json.loads(path.read_text())["questions"]
+    data = json.loads(path.read_text())
+    items = data["questions"]
+    apply_env(data.get("env") or {})
     await init_db()
     results = []
     for item in items:
@@ -96,7 +127,7 @@ async def main(argv: list[str] | None = None) -> int:
             if res["missing"]:
                 print("        missing: " + " AND ".join("/".join(g) for g in res["missing"]))
             for w in res["wrong"]:
-                print("        WRONG FACT: matches " + w)
+                print("        " + (w.upper() if w.startswith("asked none") else "WRONG FACT: matches " + w))
             for err in res["errors"]:
                 print("        error: " + err)
             if not a.quiet:
@@ -119,6 +150,10 @@ async def main(argv: list[str] | None = None) -> int:
         print(f"per model call: median {statistics.median(model):.0f}s, of which waiting for the endpoint "
               f"median {statistics.median(waits):.0f}s. If waiting dominates, the endpoint is the bottleneck: "
               "compare models with `python -m app.llmprobe`.")
+    areas = sorted({r["area"] for r in answered if r["area"]})
+    if len(areas) > 1:
+        print("by area: " + ", ".join(f"{ar} {sum(r['pass'] for r in answered if r['area'] == ar)}/"
+                                      f"{sum(r['area'] == ar for r in answered)}" for ar in areas))
     if a.repeat > 1:
         for q in dict.fromkeys(r["q"] for r in results):
             runs = [r["pass"] for r in answered if r["q"] == q]

@@ -504,6 +504,43 @@ async def knowledge_retire(pid: int, body: RetireIn | None = None, admin: Princi
     return p
 
 
+# ----------------------------------------------------------- procedures --- #
+@router.get("/procedures")
+async def procedures_list(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Approved procedures The Watcher can follow: runbooks from the share and taught procedures, parsed into
+    steps marked check / change / escalate."""
+    from app.engine import procedures
+
+    return [p.as_dict() for p in await procedures.all_procedures(session)]
+
+
+class InvestigationIn(BaseModel):
+    procedure_id: str
+    target: str = ""  # what to investigate, e.g. "border-leaf-201 eth1/49" or "vs-shop-web"
+
+
+@router.post("/investigations")
+async def start_investigation(body: InvestigationIn, bg: BackgroundTasks, user: Principal = Depends(current_user),
+                              session: AsyncSession = Depends(get_session)):
+    """Have The Watcher run a procedure's check steps as a read-only task; the report is a step checklist."""
+    from app.engine import procedures
+
+    p = next((x for x in await procedures.all_procedures(session) if x.id == body.procedure_id), None)
+    if not p:
+        raise HTTPException(404, "no such procedure")
+    title = f"Investigate {body.target or 'the reported problem'} with {p.title.split()[0]}"
+    detail = (f"Follow the procedure '{p.title}' (call follow_procedure with '{p.title.split()[0]}') for "
+              f"{body.target or 'the current symptoms'}. Run every CHECK step and report the step checklist.")
+    t = Task(title=title[:200], detail=detail, assignee="mamba", created_by=user.username)
+    session.add(t)
+    await session.commit()
+    await session.refresh(t)
+    await audit(session, user.username, "investigation.start", str(t.id), procedure=p.id, about=body.target)
+    await get_bus().publish("task.created", {"id": t.id})
+    bg.add_task(_run_mamba_task, t.id)
+    return t
+
+
 # ------------------------------------------------------------- watchers --- #
 @router.get("/watchers")
 async def watchers(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):

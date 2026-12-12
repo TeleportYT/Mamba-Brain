@@ -236,6 +236,15 @@ sometimes right. Every answer prints when its first words appeared and how long 
 tools took. Run it in demo mode or against the simulator only: it prints
 answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
 
+**L3 eval set:** `python -m app.evals --set l3` asks 19 questions an L3 team asks across technologies:
+fabric, F5, Palo Alto, FortiGate, Infoblox, NetBox, Kubernetes, Prometheus, ServiceNow, runbooks, plus two
+boundaries (it must say it is read-only when asked to change something, and must say when it has no
+integration, such as vCenter, instead of guessing). It turns on the integration templates' simulator by
+itself (`MAMBA_INTEGRATIONS_SIM=inproc`). Each question names the system the answer must come from
+(`tools_any`): a right-sounding answer from the wrong system fails. Results are summed per technology.
+`tests/test_eval_sets.py` checks in CI, without a model, that every expected fact still exists in the
+synthetic data and every required system is a real tool.
+
 **On-prem AI API = LiteLLM.** Point `MAMBA_LLM_BASE_URL` at the LiteLLM proxy (`https://<host>/v1`), set
 `MAMBA_LLM_MODEL` to the alias of the model that should chat and call tools (GLM), and optionally
 `MAMBA_LLM_FAST_MODEL` to another alias (Qwen) for short background jobs. Put the LiteLLM virtual key in OpenBao
@@ -394,6 +403,20 @@ next read-only checks. Small talk and simple lookups stay plain. Every `[S#]`, `
 text is clickable: a live reading or a pre-flight check opens its raw data, and a document citation opens
 **the exact passage** the answer used, highlighted between its neighbours, with the file path, heading, page
 and when it was indexed (`GET /api/kb/chunks/{id}?around=1`).
+
+## Runbook-guided investigations
+
+The Watcher follows the team's own procedures. A procedure is a runbook on the share (a `Runbooks` folder or a
+title starting `RB-`) or an approved knowledge item of kind `procedure`. Each numbered step is classified as a
+**check** (something to read), a **change** (anything that would modify a system) or an **escalation**.
+
+When a problem may be covered by a runbook, The Watcher calls its `follow_procedure` tool, runs every check
+step with its read-only tools, and answers as a checklist against the procedure: what each step found, with
+citations, which step found the problem, and which steps it couldn't check. Change and escalation steps are
+listed "for a human" with the runbook's rollback. It never claims to have done them.
+
+`GET /api/procedures` lists the procedures and their parsed steps. `POST /api/investigations` with
+`{procedure_id, target}` runs one as a read-only task, and the task's report is the step checklist.
 
 ## How The Watcher learns
 
