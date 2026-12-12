@@ -1,0 +1,14 @@
+RB-LB-03  Load balancer pool member down or a virtual service degraded
+
+Symptoms: Avi or F5 virtual service degraded or down, health score dropping, pool shows N of M members up,
+users report slow or failing pages for one application.
+
+1. Check the virtual service state, health score and down reasons on the load balancer.
+2. Check the pool members: how many are up, which are down, and the health monitor used.
+3. Find where each down member's IP is learned in the ACI fabric (site, EPG, leaf).
+4. Check ACI faults on that leaf and EPG, and the APIC audit log for recent changes to the EPG, BD or contract.
+5. Check the certificate on the virtual service is not expired or about to expire.
+6. Check ServiceNow for a change on the servers or the application.
+7. Disable the failing member in the pool only if the application team agrees (load balancer change).
+
+Rollback: re-enable the member in the pool.

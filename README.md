@@ -395,6 +395,20 @@ text is clickable: a live reading or a pre-flight check opens its raw data, and 
 **the exact passage** the answer used, highlighted between its neighbours, with the file path, heading, page
 and when it was indexed (`GET /api/kb/chunks/{id}?around=1`).
 
+## Runbook-guided investigations
+
+The Watcher follows the team's own procedures. A procedure is a runbook on the share (a `Runbooks` folder or a
+title starting `RB-`) or an approved knowledge item of kind `procedure`. Each numbered step is classified as a
+**check** (something to read), a **change** (anything that would modify a system) or an **escalation**.
+
+When a problem may be covered by a runbook, The Watcher calls its `follow_procedure` tool, runs every check
+step with its read-only tools, and answers as a checklist against the procedure: what each step found, with
+citations, which step found the problem, and which steps it couldn't check. Change and escalation steps are
+listed "for a human" with the runbook's rollback. It never claims to have done them.
+
+`GET /api/procedures` lists the procedures and their parsed steps. `POST /api/investigations` with
+`{procedure_id, target}` runs one as a read-only task, and the task's report is the step checklist.
+
 ## How The Watcher learns
 
 It keeps learning from the team, always through a human: nothing becomes knowledge until an admin approves it
