@@ -161,6 +161,10 @@ export const api = {
   history: (q = "") => req<{ incidents: (SeenBefore & { resolution: string; resolved_by: string; source: string })[] }>(`/api/history${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   setResolution: (id: number, text: string) =>
     req(`/api/history/${id}/resolution`, { method: "POST", body: JSON.stringify({ text }) }),
+  changeReviews: () => req<{ reviews: ChangeReviewRow[] }>("/api/change-reviews"),
+  changeReview: (id: number) => req<ChangeReviewRow>(`/api/change-reviews/${id}`),
+  submitChange: (text: string, title = "", ticket = "", planned_at: string | null = null) =>
+    req<ChangeReviewRow>("/api/change-reviews", { method: "POST", body: JSON.stringify({ text, title, ticket, planned_at }) }),
   workerStatus: () => req<{ worker: "up" | "down" | "unknown"; detail?: string; last_seen?: string }>("/api/watchers/status"),
   rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
@@ -225,3 +229,11 @@ export async function streamChat(message: string, conversationId: string | null,
     }
   }
 }
+
+export type ChangeFinding = { level: "high" | "medium" | "low" | "info"; what: string; target: string };
+export type ChangeReviewRow = {
+  id: number; title: string; ticket: string; planned_at: string | null; created_by: string; created_at: string;
+  status: "analyzing" | "reviewing" | "done" | "error"; risk: "" | "low" | "medium" | "high"; duration_ms: number;
+  text?: string; review?: string; findings?: number;
+  impact?: { targets: Record<string, string[]>; findings: ChangeFinding[]; destructive: boolean; has_rollback: boolean; in_window: boolean | null };
+};

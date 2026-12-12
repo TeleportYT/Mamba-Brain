@@ -324,3 +324,21 @@ class PastIncident(SQLModel, table=True):
     resolved_by: str = ""
     changes_near: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # APIC changes before it cleared
     enriched: bool = False
+
+
+class ChangeReview(SQLModel, table=True):
+    """A planned change the team pasted for review: the deterministic impact from live state and the
+    review The Watcher wrote. Read-only: nothing here ever touches the systems."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    title: str = ""
+    text: str = Field(default="", sa_column=Column(Text))
+    ticket: str = ""
+    planned_at: datetime | None = None
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    status: str = "analyzing"  # analyzing | reviewing | done | error
+    risk: str = ""  # low | medium | high
+    impact: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+    review: str = Field(default="", sa_column=Column(Text))
+    duration_ms: int = 0

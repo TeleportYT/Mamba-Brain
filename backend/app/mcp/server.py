@@ -194,6 +194,22 @@ async def get_aci_vmm(name_contains: str = "", site: str = "") -> dict:
 
 
 @mcp.tool(annotations=RO)
+async def review_planned_change(change: str) -> dict:
+    """Risk and impact of a planned change, from live state (read-only, nothing is changed): the objects it
+    touches, findings per level (high/medium/low/info) such as a border leaf whose other BGP peer is down,
+    single-homed ESXi hosts, EPGs in use, open alerts, recent changes and a missing rollback."""
+    from app.engine import change_review
+
+    apic, avi = ApicFabric.from_settings(), AviClient.from_settings()
+    try:
+        async with session_scope() as s:
+            return (await change_review.analyze(s, change, None, apic, avi)).as_dict()
+    finally:
+        await apic.aclose()
+        await avi.aclose()
+
+
+@mcp.tool(annotations=RO)
 async def get_aci_epgs_and_bds(tenant: str = "", site: str = "") -> list[dict]:
     """Live tenants, application profiles, EPGs and bridge domains on every ACI site (or one `site`),
     optionally for one `tenant`. One row per EPG or BD, each with its site."""

@@ -309,6 +309,12 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "and before recommending a fix for a recurring problem.",
      {**_p("", symptom={**_S, "description": "alert title, object/DN, device or symptom in plain words"}),
       "required": ["symptom"]}),
+    ("review_change", "Risk and impact of a PLANNED change, checked against live state (read-only): what it "
+     "touches (nodes, ports, EPGs, BDs, contracts, VMs, ESXi hosts, VSs, L3Outs, IPs), what depends on each "
+     "target now (redundant BGP path, single-homed hosts, running VMs, pool slack), open alerts, recent changes, "
+     "rollback and change-window gaps. Use when someone describes a change they intend to make.",
+     {**_p("", change={**_S, "description": "the planned change in the team's words (objects, steps, rollback)"}),
+      "required": ["change"]}),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -751,6 +757,12 @@ class Reasoner:
                           body or "no similar past incident in the last 180 days: this looks new to the team",
                           system="mamba")]
 
+    async def add_change_review(self, change: str) -> list[Evidence]:
+        from app.engine import change_review
+
+        imp = await change_review.analyze(self.session, change, None, self.apic, self.avi)
+        return [self._add("live", f"Change review ({change[:60]})", change_review.render(imp), system="mamba")]
+
     async def add_incidents(self) -> list[Evidence]:
         from app.engine.correlate import correlate
 
@@ -1069,6 +1081,8 @@ class Reasoner:
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
             case "seen_before":
                 return await self.add_seen_before(str(a.get("symptom", "")))
+            case "review_change":
+                return await self.add_change_review(str(a.get("change", "")))
             case "aci_fabric_edge":
                 return await self.add_edge(str(a.get("name_contains", "")), s)
             case "aci_vmm":

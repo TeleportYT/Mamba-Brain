@@ -42,6 +42,7 @@ Everything runs in Docker Compose on one host inside the closed network: `proxy`
 | **Suggestions (nightly audit)** | Drift, expiring certs, 1-member pools, permit-any or orphan contracts, BD settings vs standard, undocumented objects. | `engine/nightly_audit.py` |
 | **Proactive insights** | Notices without being asked: recurring alerts, rising trends, capacity running out, changes outside change windows. | `engine/insights.py` |
 | **Seen this before** | Every real problem that cleared is remembered: how long it lasted, the APIC change made just before it cleared, and the fix the team wrote down. New alerts show the closest past incident and its fix in the Critical panel, and The Watcher asks this memory before recommending a fix. | `engine/history.py` |
+| **Change review** | Paste a planned change (Changes button). The Watcher matches it to live objects (nodes, ports, EPGs, BDs, contracts, VMs, ESXi hosts, VSs, L3Outs, IPs) and checks what depends on them now: the other border leaf's BGP, single-homed hosts, running VMs, pool slack, open alerts, recent changes, rollback and change windows. Then it writes a review with pre-checks and questions. Read-only. Also a chat tool (`review_change`) and MCP tool. | `engine/change_review.py` |
 | **Runbook-guided investigations** | Follows the team's runbooks: runs the CHECK steps with read-only tools and returns CHANGE/ESCALATE steps to a person. | `engine/procedures.py` |
 | **Knowledge base** | Indexes the SMB share (docx, pptx, vsdx, PDF via Docling, txt). Only changed files are re-indexed. | `ingestion/` |
 | **Learning loop** | Teach it facts and procedures, correct answers (thumbs down + correction). Everything waits for admin approval before it becomes knowledge. | `engine/learning.py`, `api/feedback.py` |
@@ -198,7 +199,7 @@ ci/             e2e gate, Samba AD test
 
 **Built:** everything in sections 2 to 9. That includes multi-site ACI, NDO, Avi and Grafana, 9 integration
 templates, agent-mode chat with citations, critical triage and incidents, nightly audit, proactive insights,
-runbooks, the learning loop with feedback, the digest email, MCP, the Brain page, metrics, AD login, OpenBao,
+runbooks, seen-before incident memory, change review, the learning loop with feedback, the digest email, MCP, the Brain page, metrics, AD login, OpenBao,
 the offline bundle (dry run green), preflight, self-check, contract test, backup/upgrade and three eval sets.
 
 **Left:**
@@ -208,5 +209,5 @@ the offline bundle (dry run green), preflight, self-check, contract test, backup
   host/sender/recipients, SMB share path.
 * **First real release:** push a `v*` tag and import.
 * OpenBao listener TLS, and per-AD-group scoping of what each group may query.
-* Change review and knowledge gaps: next, one PR each.
+* Knowledge gaps: next.
 * Ongoing UI polish.

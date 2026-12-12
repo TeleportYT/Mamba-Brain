@@ -38,6 +38,24 @@
    ]
   },
   {
+   "area": "network+change",
+   "q": "Tonight I plan to shut border-leaf-201 eth1/48 to replace the optic. Is that safe?",
+   "facts": [
+    [
+     "node-202",
+     "border-leaf-202"
+    ],
+    [
+     "idle",
+     "down"
+    ]
+   ],
+   "tools_any": [
+    "review_change",
+    "aci_fabric_edge"
+   ]
+  },
+  {
    "area": "load-balancer",
    "q": "Which F5 pool members are down?",
    "facts": [

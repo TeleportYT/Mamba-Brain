@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Brain as BrainIcon, BookOpen, CalendarClock, ClipboardList, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
+import { Brain as BrainIcon, BookOpen, CalendarClock, ClipboardList, GitPullRequestArrow, Inbox, Laptop, LogOut, ShieldCheck } from "lucide-react";
 import { api, getToken, setToken, subscribeLive, type Alert, type BrainStatus, type Incident, type Suggestion, type TraceEvent, type User } from "@/lib/api";
 import { CriticalEnvPanel } from "@/components/CriticalEnvPanel";
 import { MambaCoreOrb } from "@/components/MambaCoreOrb";
@@ -10,10 +10,11 @@ import { CommandChatDock, type ChatDockHandle } from "@/components/CommandChatDo
 import { MemoryReviewModal } from "@/components/MemoryReviewModal";
 import { ConnectPcDialog, KnowledgeBaseDrawer, WatcherScheduleDrawer } from "@/components/Drawers";
 import { TasksDrawer } from "@/components/TasksDrawer";
+import { ChangeReviewDrawer } from "@/components/ChangeReviewDrawer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
-type Drawer = null | "kb" | "memory" | "watchers" | "connect" | "tasks";
+type Drawer = null | "kb" | "memory" | "watchers" | "connect" | "tasks" | "changes";
 
 export default function MissionControl() {
   const router = useRouter();
@@ -84,6 +85,7 @@ export default function MissionControl() {
         <nav className="ml-auto flex shrink-0 items-center gap-0.5">
           <NavButton icon={BrainIcon} label="Brain" onClick={() => router.push("/brain")} />
           <NavButton icon={ClipboardList} label="Tasks" onClick={() => setDrawer("tasks")} />
+          <NavButton icon={GitPullRequestArrow} label="Changes" onClick={() => setDrawer("changes")} />
           <NavButton icon={BookOpen} label="Knowledge" onClick={() => setDrawer("kb")} />
           <NavButton icon={Inbox} label="Memory" count={brain?.pending_memory} onClick={() => setDrawer("memory")} />
           <NavButton icon={CalendarClock} label="Jobs" onClick={() => setDrawer("watchers")} />
@@ -112,6 +114,7 @@ export default function MissionControl() {
       <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} />
       <MemoryReviewModal open={drawer === "memory"} onOpenChange={(b) => setDrawer(b ? "memory" : null)} isAdmin={isAdmin} />
       <WatcherScheduleDrawer open={drawer === "watchers"} onOpenChange={(b) => setDrawer(b ? "watchers" : null)} isAdmin={isAdmin} />
+      <ChangeReviewDrawer open={drawer === "changes"} onOpenChange={(b) => setDrawer(b ? "changes" : null)} />
       <TasksDrawer open={drawer === "tasks"} onOpenChange={(b) => setDrawer(b ? "tasks" : null)} />
       <ConnectPcDialog open={drawer === "connect"} onOpenChange={(b) => setDrawer(b ? "connect" : null)} />
     </main>
