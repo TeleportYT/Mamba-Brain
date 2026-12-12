@@ -1,7 +1,7 @@
 # Palo Alto Networks PAN-OS / Panorama REST API (JSON). API key of a read-only admin role.
 name: panos
 title: Palo Alto firewall
-description: Firewall security rules, NAT rules and address objects (PAN-OS REST API).
+description: "Firewall security rules, NAT, address objects, and its side of the fabric edge: interfaces, zones, BGP to the border leaves (PAN-OS REST API)."
 base_url: https://pa-fw.corp.local
 verify_tls: true
 auth:
@@ -36,3 +36,30 @@ endpoints:
     items: result.entry
     fields: ["@name", ip-netmask, ip-range, fqdn, description]
     max_items: 80
+  # The firewall's side of the fabric edge (pair with the ACI tool aci_fabric_edge: L3Out, BGP state, PBR).
+  # Network resources are template-scoped on Panorama: add fixed_params {location: template, template: <name>}.
+  - name: interfaces
+    description: "Ethernet interfaces and sub-interfaces with IPs and comments (which border leaf / L3Out each faces)."
+    path: /restapi/v10.2/Network/EthernetInterfaces
+    params:
+      name: {description: exact interface name, e.g. ethernet1/1}
+    items: result.entry
+    fields: ["@name", comment, layer3.ip.entry, layer3.units.entry]
+    max_items: 40
+  - name: zones
+    description: Security zones and the interfaces in each.
+    path: /restapi/v10.2/Network/Zones
+    fixed_params: {location: vsys, vsys: vsys1}
+    items: result.entry
+    fields: ["@name", network.layer3.member]
+    max_items: 40
+  - name: virtual_routers
+    description: "Virtual routers with interfaces and BGP config: router id, local AS, peer groups and peers (the ACI border leaves)."
+    path: /restapi/v10.2/Network/VirtualRouters
+    params:
+      name: {description: exact virtual router name}
+    items: result.entry
+    fields: ["@name", interface.member, protocol.bgp.enable, protocol.bgp.router-id, protocol.bgp.local-as,
+             protocol.bgp.peer-group.entry]
+    max_items: 10
+    cell_chars: 700

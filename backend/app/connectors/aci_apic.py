@@ -21,6 +21,7 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -334,8 +335,63 @@ class ApicClient:
         out["endpoints"] = rows
         return out
 
+    async def edge(self) -> dict[str, Any]:
+        """Where the fabric meets firewalls and routers: L3Outs (VRF, border-leaf paths, addresses, encap),
+        BGP peers' live state, L4-L7 devices, deployed service graphs and PBR destinations."""
+        return {k: _attrs(await self._class(k), k)
+                for k in ("l3extOut", "l3extRsEctx", "l3extRsPathL3OutAtt", "bgpPeerEntry", "vnsLDevVip",
+                          "vnsGraphInst", "vnsRedirectDest")}
+
     async def aclose(self) -> None:
         await self._c.aclose()
+
+
+def edge_view(raw: dict[str, Any], site: str = "") -> dict[str, Any]:
+    """Join the fabric-edge objects per L3Out and list what is broken (BGP down, graph not applied)."""
+    def l3o(dn: str) -> str:
+        return dn.split("/out-", 1)[1].split("/", 1)[0] if "/out-" in dn else ""
+
+    vrf = {l3o(a["dn"]): a.get("tnFvCtxName", "") for a in raw.get("l3extRsEctx", [])}
+    l3outs = []
+    for o in raw.get("l3extOut", []):
+        name = o.get("name", "")
+        paths = [f"{_path_name(p.get('tDn', ''))} {p.get('addr', '')} {p.get('encap', '')} "
+                 f"({p.get('ifInstT', '')})".strip()
+                 for p in raw.get("l3extRsPathL3OutAtt", []) if l3o(p["dn"]) == name]
+        l3outs.append({"site": site, "l3out": name, "tenant": _tenant_of(o["dn"]), "vrf": vrf.get(name, ""),
+                       "descr": o.get("descr", ""), "paths": paths})
+    peers = []
+    for p in raw.get("bgpPeerEntry", []):
+        m = re.search(r"/node-(\d+)/.*?/dom-([^/]+)/", p.get("dn", ""))
+        peers.append({"site": site, "node": f"node-{m.group(1)}" if m else "", "vrf": m.group(2) if m else "",
+                      "peer": p.get("addr", ""), "state": p.get("operSt", ""), "type": p.get("type", ""),
+                      "last_flap": p.get("lastFlapTs", "")})
+    devices = [{"site": site, "device": d.get("name", ""), "tenant": _tenant_of(d["dn"]), "type": d.get("svcType", ""),
+                "mode": d.get("funcType", ""), "managed": d.get("managed", ""), "form": d.get("devtype", "")}
+               for d in raw.get("vnsLDevVip", [])]
+    graphs = [{"site": site, "graph": g.get("graphDn", "").rsplit("AbsGraph-", 1)[-1],
+               "contract": g.get("ctrctDn", "").rsplit("brc-", 1)[-1], "state": g.get("configSt", "")}
+              for g in raw.get("vnsGraphInst", [])]
+    pbr = [{"site": site, "policy": d["dn"].split("svcRedirectPol-", 1)[-1].split("/", 1)[0], "ip": d.get("ip", ""),
+            "mac": d.get("mac", ""), "descr": d.get("descr", "")} for d in raw.get("vnsRedirectDest", [])]
+    problems = [f"BGP peer {p['peer']} on {p['node']} ({p['vrf']}) is {p['state']}" for p in peers
+                if p["state"] and p["state"] != "established"]
+    problems += [f"service graph {g['graph']} on contract {g['contract']} is {g['state']}" for g in graphs
+                 if g["state"] and g["state"] != "applied"]
+    for o in l3outs:
+        if len(o["paths"]) == 1:
+            problems.append(f"L3Out {o['l3out']} has a single border-leaf path: no redundancy")
+    return {"l3outs": l3outs, "bgp_peers": peers, "devices": devices, "service_graphs": graphs, "pbr": pbr,
+            "problems": [f"{site}: {p}" if site else p for p in problems]}
+
+
+_NODE_PATH = re.compile(r"topology/pod-\d+/(?:prot)?paths-([\d-]+)/pathep-")
+
+
+def _path_name(tdn: str) -> str:
+    """topology/pod-1/paths-201/pathep-[eth1/48] -> node-201 eth1/48 (protpaths-101-102 -> node-101-102)."""
+    m = _NODE_PATH.search(tdn)
+    return f"node-{m.group(1)} {tdn[m.end():].strip('[]')}" if m else tdn
 
 
 def _epg_name(dn: str) -> str:
@@ -496,6 +552,15 @@ class ApicFabric:
 
     async def find_endpoint(self, ip_or_mac: str) -> list[dict]:
         return [{**e, "site": site} for site, es in await self._each(lambda c: c.find_endpoint(ip_or_mac)) for e in es]
+
+    async def edge(self) -> dict[str, Any]:
+        """edge_view() of every site, merged."""
+        keys = ("l3outs", "bgp_peers", "devices", "service_graphs", "pbr", "problems")
+        out: dict[str, Any] = {k: [] for k in keys}
+        for site, raw in await self._each(lambda c: c.edge()):
+            for k, v in edge_view(raw, site).items():
+                out[k].extend(v)
+        return out
 
     async def vmm(self) -> dict[str, Any]:
         """vmm_view() of every site, merged."""

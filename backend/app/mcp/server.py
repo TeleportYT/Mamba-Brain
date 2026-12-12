@@ -166,6 +166,17 @@ async def get_aci_fabric_inventory(site: str = "") -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def get_aci_fabric_edge(site: str = "") -> dict:
+    """Where the fabric meets firewalls and routers: L3Outs (VRF, border-leaf paths, addresses), live BGP peer
+    state, L4-L7 devices, deployed service graphs, PBR destinations and edge problems."""
+    apic = ApicFabric.from_settings(site or None)
+    try:
+        return await apic.edge()
+    finally:
+        await apic.aclose()
+
+
+@mcp.tool(annotations=RO)
 async def get_aci_vmm(name_contains: str = "", site: str = "") -> dict:
     """VMware vCenter as the ACI VMM integration sees it (read through APIC): VMM domains, vCenter state, ESXi
     hosts with the leaf ports they sit behind, VMs (IP, MAC, EPG, host, leaf path), port groups, and VMM

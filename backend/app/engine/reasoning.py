@@ -298,6 +298,11 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      _p("", name_contains={**_S, "description": "VM, host, port group or EPG name substring, or an IP"},
         view={"type": "string", "enum": ["summary", "vms", "hosts", "port_groups"],
               "description": "default summary: problems, controllers, hosts and matching VMs"}, site=_SITE)),
+    ("aci_fabric_edge", "Where the fabric meets firewalls and routers (any vendor): L3Outs with VRF, border-leaf "
+     "paths, addresses and encap; live BGP peer state per border leaf; L4-L7 devices (e.g. the Palo Alto "
+     "cluster); deployed service graphs; PBR redirect destinations; and edge problems (BGP down, graph not "
+     "applied, single path). Use for L3Out, BGP to the firewall, PBR, service graph, north-south questions.",
+     _p("", name_contains={**_S, "description": "L3Out, device, graph, peer IP or node substring"}, site=_SITE)),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -448,6 +453,35 @@ class Reasoner:
             out.append(self._add("live", title, "\n".join(lines), system="apic", site=st,
                                  versions=versions, inactive=inactive))
         return out
+
+    async def add_edge(self, name_contains: str = "", site: str = "") -> list[Evidence]:
+        e = await self._read("edge", self.apic.edge)
+
+        def keep(row: dict) -> bool:
+            if site and row.get("site", "").lower() != site.lower():
+                return False
+            return not name_contains or any(_has(str(x), name_contains) for x in row.values())
+
+        problems = [p for p in e["problems"] if not site or p.lower().startswith(site.lower() + ":")]
+        lines = (["Edge problems:"] + [f"- {p}" for p in problems]) if problems else ["Edge problems: none"]
+        outs = [x for x in e["l3outs"] if keep(x)]
+        # BGP peers on the border leaves of the matching L3Outs belong to the answer even if their row doesn't match
+        nodes = {(o["site"], p.split()[0]) for o in outs for p in o["paths"]}
+        peers = [p for p in e["bgp_peers"] if keep(p) or (p["site"], p["node"]) in nodes]
+        for o in outs[:MAX_ROWS]:
+            lines.append(f"L3Out {o['tenant']}/{o['l3out']} ({o['site']}) VRF {o['vrf']}"
+                         + (f" - {o['descr']}" if o["descr"] else "") + ": " + "; ".join(o["paths"] or ["no paths"]))
+        lines += [f"BGP {p['node']} ({p['site']}, {p['vrf']}) peer {p['peer']} {p['type']}: {p['state']}"
+                  f" (last flap {p['last_flap'] or '-'})" for p in peers[:MAX_ROWS]]
+        lines += [f"L4-L7 device {d['tenant']}/{d['device']} ({d['site']}): {d['type']} {d['mode']} "
+                  f"{d['form'].lower()}, managed={d['managed']}" for d in e["devices"] if keep(d)]
+        lines += [f"service graph {g['graph']} on contract {g['contract']} ({g['site']}): {g['state']}"
+                  for g in e["service_graphs"] if keep(g)]
+        lines += [f"PBR {d['policy']} ({d['site']}) -> {d['ip']} {d['mac']} {d['descr']}".strip()
+                  for d in e["pbr"] if keep(d)]
+        return [self._add("live", "Fabric edge (L3Outs, BGP, service graphs, PBR)"
+                          + (f" - {name_contains}" if name_contains else ""), "\n".join(lines), system="apic",
+                          problems=problems)]
 
     async def add_vmm(self, name_contains: str = "", view: str = "summary", site: str = "") -> list[Evidence]:
         v = await self._read("vmm", self.apic.vmm)
@@ -1014,6 +1048,8 @@ class Reasoner:
                 return await self.add_docs(str(a.get("query", "")))
             case "aci_fabric_inventory":
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
+            case "aci_fabric_edge":
+                return await self.add_edge(str(a.get("name_contains", "")), s)
             case "aci_vmm":
                 return await self.add_vmm(str(a.get("name_contains", "")), str(a.get("view", "summary")), s)
             case "aci_faults":
@@ -1061,12 +1097,12 @@ class Reasoner:
         "aci_fabric_inventory": ("nodes",), "aci_faults": ("faults", "nodes"), "aci_tenants_epgs_bds": ("epgs", "bds"),
         "aci_contracts": ("contracts",), "avi_virtual_services": ("avi_vs", "avi_pools"), "avi_pools": ("avi_pools",),
         "avi_certificates": ("avi_certs",), "grafana_alerts": ("grafana",), "ndo_orchestration": ("epgs", "bds"),
-        "aci_vmm": ("vmm",)}
+        "aci_vmm": ("vmm",), "aci_fabric_edge": ("edge",)}
 
     async def _prefetch(self, calls: list[dict]) -> None:
         readers: dict[str, Callable[[], Awaitable[Any]]] = {
             "nodes": self.apic.fabric_nodes, "epgs": self.apic.epgs, "bds": self.apic.bridge_domains,
-            "contracts": self.apic.contracts, "vmm": self.apic.vmm,
+            "contracts": self.apic.contracts, "vmm": self.apic.vmm, "edge": self.apic.edge,
             "avi_vs": self.avi.virtual_services, "avi_pools": self.avi.pools,
             "avi_certs": self.avi.certificates, "grafana": self.grafana.active_alerts}
         jobs = []

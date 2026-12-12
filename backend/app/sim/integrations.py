@@ -93,6 +93,28 @@ PANOS = {
         {"@name": "shop-vip-dnat", "from": _members("untrust"), "to": _members("untrust"),
          "source": _members("any"), "destination": _members("pub-shop"),
          "destination-translation": {"translated-address": "10.20.0.50"}, "disabled": "no"}],
+    # the firewall's side of the fabric edge: BGP to both border leaves over L3Out sub-interfaces, a PBR leg
+    "/restapi/v10.2/Network/EthernetInterfaces": [
+        {"@name": "ethernet1/1", "comment": "to border-leaf-201 eth1/48 (L3O_FW_EDGE)", "layer3": {"units": {"entry": [
+            {"@name": "ethernet1/1.100", "tag": "100", "ip": {"entry": [{"@name": "10.255.10.2/30"}]}}]}}},
+        {"@name": "ethernet1/2", "comment": "to border-leaf-202 eth1/48 (L3O_FW_EDGE)", "layer3": {"units": {"entry": [
+            {"@name": "ethernet1/2.100", "tag": "100", "ip": {"entry": [{"@name": "10.255.10.6/30"}]}}]}}},
+        {"@name": "ethernet1/3", "comment": "PBR leg (ACI svcRedirectPol PBR_FW)",
+         "layer3": {"ip": {"entry": [{"@name": "10.255.20.1/24"}]}}},
+        {"@name": "ethernet1/4", "comment": "internet", "layer3": {"ip": {"entry": [{"@name": "198.51.100.2/29"}]}}}],
+    "/restapi/v10.2/Network/Zones": [
+        {"@name": "untrust", "network": {"layer3": _members("ethernet1/4")}},
+        {"@name": "fabric", "network": {"layer3": _members("ethernet1/1.100", "ethernet1/2.100")}},
+        {"@name": "fabric-pbr", "network": {"layer3": _members("ethernet1/3")}}],
+    "/restapi/v10.2/Network/VirtualRouters": [
+        {"@name": "vr-fabric", "interface": _members("ethernet1/1.100", "ethernet1/2.100",
+                                                        "ethernet1/3", "ethernet1/4"),
+         "protocol": {"bgp": {"enable": "yes", "router-id": "10.255.0.1", "local-as": "65010", "peer-group": {"entry": [
+             {"@name": "aci-border", "type": {"ebgp": {}}, "peer": {"entry": [
+                 {"@name": "border-leaf-201", "peer-as": "65001", "peer-address": {"ip": "10.255.10.1"},
+                  "local-address": {"interface": "ethernet1/1.100"}},
+                 {"@name": "border-leaf-202", "peer-as": "65001", "peer-address": {"ip": "10.255.10.5"},
+                  "local-address": {"interface": "ethernet1/2.100"}}]}}]}}}}],
     "/restapi/v10.2/Objects/Addresses": [
         {"@name": "vip-shop", "ip-netmask": "10.20.0.50/32", "description": "Shop VIP (F5)"},
         {"@name": "net-web", "ip-netmask": "10.10.20.0/24"}, {"@name": "net-app", "ip-netmask": "10.10.21.0/24"},

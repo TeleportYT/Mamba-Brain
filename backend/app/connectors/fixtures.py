@@ -181,6 +181,31 @@ _VMM = {
                                          # attached to the domain, but no port group was ever pushed to vCenter
                                          ("uni/tn-PROD/ap-AP_OLD/epg-EPG_LEGACY", "lazy", "lazy"))],
 }
+# ---- Fabric edge: an L3Out to the Palo Alto firewall pair and a PBR service graph through it (synthetic).
+# The BGP session on border-leaf-202 is down (idle), so the fabric's path to the firewall has no redundancy.
+_L3O = "uni/tn-PROD/out-L3O_FW_EDGE"
+_EDGE = {
+    "l3extOut": [_mo("l3extOut", name="L3O_FW_EDGE", dn=_L3O, descr="to fw-edge-01 (Palo Alto)")],
+    "l3extRsEctx": [_mo("l3extRsEctx", dn=f"{_L3O}/rsectx", tnFvCtxName="VRF_PROD")],
+    "l3extRsPathL3OutAtt": [
+        _mo("l3extRsPathL3OutAtt", dn=f"{_L3O}/lnodep-BL/lifp-FW/rspathL3OutAtt-[topology/pod-1/paths-{n}/pathep-[eth1/48]]",
+            tDn=f"topology/pod-1/paths-{n}/pathep-[eth1/48]", addr=a, encap="vlan-100", ifInstT="sub-interface")
+        for n, a in (("201", "10.255.10.1/30"), ("202", "10.255.10.5/30"))],
+    "bgpPeerEntry": [
+        _mo("bgpPeerEntry", dn=f"topology/pod-1/node-{n}/sys/bgp/inst/dom-PROD:VRF_PROD/peer-[{ip}]/ent-[{ip}]",
+            addr=ip, operSt=st, type="ebgp", lastFlapTs=_iso(_ago(hours=h)))
+        for n, ip, st, h in (("201", "10.255.10.2", "established", 300), ("202", "10.255.10.6", "idle", 5))],
+    "vnsLDevVip": [_mo("vnsLDevVip", name="PA-FW-CLUSTER", dn="uni/tn-PROD/lDevVip-PA-FW-CLUSTER", svcType="FW",
+                       funcType="GoTo", managed="no", devtype="PHYSICAL", contextAware="single-Context")],
+    "vnsGraphInst": [_mo("vnsGraphInst", dn="uni/tn-PROD/GraphInst_C-[uni/tn-PROD/brc-C_WEB_TO_APP]-G-"
+                         "[uni/tn-PROD/AbsGraph-SG_WEB_INSPECT]-S-[uni/tn-PROD/ctx-VRF_PROD]",
+                         graphDn="uni/tn-PROD/AbsGraph-SG_WEB_INSPECT", ctrctDn="uni/tn-PROD/brc-C_WEB_TO_APP",
+                         configSt="applied")],
+    "vnsRedirectDest": [_mo("vnsRedirectDest", dn="uni/tn-PROD/svcCont/svcRedirectPol-PBR_FW/RedirectDest_ip-[10.255.20.1]",
+                            ip="10.255.20.1", mac="00:1B:17:00:01:10", descr="fw-edge-01 ethernet1/3")],
+}
+_VMM.update(_EDGE)  # served the same way as the VMM classes
+
 _VMM_ENDPOINTS = [
     {"fvCEp": {"attributes": {"mac": mac, "ip": ip, "encap": enc, "lcC": "vmm",
                               "dn": f"uni/tn-PROD/ap-AP_SHOP/epg-{epg}/cep-{mac}"},

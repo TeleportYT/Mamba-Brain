@@ -55,7 +55,7 @@ CORE_TOOLS = ["search_team_docs", "critical_alerts_panel", "correlated_incidents
 BUILTIN = [
     Integration("aci", "Cisco ACI", "data-center network fabric (APIC)",
                 ["aci_fabric_inventory", "aci_faults", "aci_tenants_epgs_bds", "aci_contracts",
-                 "aci_recent_changes", "aci_find_endpoint"]),
+                 "aci_recent_changes", "aci_find_endpoint", "aci_fabric_edge"]),
     Integration("vmware", "VMware vCenter (via ACI VMM)", "VMs, ESXi hosts and port groups as APIC sees them",
                 ["aci_vmm"]),
     Integration("ndo", "Cisco NDO", "multi-site network orchestration", ["ndo_orchestration"],
