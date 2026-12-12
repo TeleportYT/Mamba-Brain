@@ -130,16 +130,16 @@ class Settings(BaseSettings):
     # Scheduler
     tz: str = "Asia/Jerusalem"
 
-    # Shift handover email via the on-prem Exchange SMTP relay. Off until handover_times is set.
     # Alert correlation: alerts on a shared node/object within this many hours are one incident;
     # APIC changes up to this many minutes before an incident on its objects are possible triggers.
     correlation_window_h: float = 6.0
     correlation_change_lead_min: int = 120
 
-    handover_times: str = ""  # local shift changes, e.g. "07:00,15:00,23:00"
-    handover_to: str = ""  # internal recipients, comma-separated (a distribution list is best)
-    handover_from: str = ""  # e.g. the-watcher@corp.local (the relay must accept it)
-    handover_cert_days: int = 14  # list Avi certificates expiring within this many days
+    # Environment digest email via the on-prem Exchange SMTP relay. Off until digest_times is set.
+    digest_times: str = ""  # local times to send it, e.g. "08:00" or "08:00,17:00"
+    digest_to: str = ""  # internal recipients, comma-separated (a distribution list is best)
+    digest_from: str = ""  # e.g. the-watcher@corp.local (the relay must accept it)
+    digest_cert_days: int = 14  # list Avi certificates expiring within this many days
     smtp_host: str = ""  # the Exchange relay / receive connector
     smtp_port: int = 25
     smtp_starttls: str = "auto"  # auto (if offered) | always | never; login, if any: OpenBao secret/mamba/smtp

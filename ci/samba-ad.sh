@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A throwaway Samba Active Directory DC for testing real AD logins (LDAPS + StartTLS, nested groups).
 #   ci/samba-ad.sh            -> dc1.corp.local on 127.0.0.1:1636 (ldaps) and :1389 (ldap+StartTLS)
-# Writes the DC's CA to /tmp/samba-ca.pem. Users: alice (NOC-Leads -> Mamba-Admins), bob (Mamba-Engineers),
+# Writes the DC's CA to /tmp/samba-ca.pem. Users: alice (Mamba-Leads -> Mamba-Admins), bob (Mamba-Engineers),
 # carol (no Mamba group). Then: MAMBA_TEST_AD_URL=ldaps://dc1.corp.local:1636 MAMBA_TEST_AD_CA=/tmp/samba-ca.pem
 #   pytest tests/test_ldap_ad.py
 set -euo pipefail
@@ -20,9 +20,9 @@ X=(docker exec samba-dc samba-tool)
 "${X[@]}" user create alice 'Al1ce-Passw0rd!' --given-name=Alice --surname=Levi >/dev/null
 "${X[@]}" user create bob 'B0b-Passw0rd!xx' >/dev/null
 "${X[@]}" user create carol 'Car0l-Passw0rd!' >/dev/null
-for g in Mamba-Admins Mamba-Engineers NOC-Leads; do "${X[@]}" group add "$g" >/dev/null; done
-"${X[@]}" group addmembers NOC-Leads alice >/dev/null
-"${X[@]}" group addmembers Mamba-Admins NOC-Leads >/dev/null
+for g in Mamba-Admins Mamba-Engineers Mamba-Leads; do "${X[@]}" group add "$g" >/dev/null; done
+"${X[@]}" group addmembers Mamba-Leads alice >/dev/null
+"${X[@]}" group addmembers Mamba-Admins Mamba-Leads >/dev/null
 "${X[@]}" group addmembers Mamba-Engineers bob >/dev/null
 docker cp samba-dc:/var/lib/samba/private/tls/ca.pem /tmp/samba-ca.pem
 grep -q "dc1.corp.local" /etc/hosts || echo "127.0.0.1 dc1.corp.local" | sudo tee -a /etc/hosts >/dev/null

@@ -4,7 +4,7 @@ An engineer rates an answer up or down. A thumbs down can say why and give the c
 correction is staged as a pending memory proposal, and once an admin approves it, it is indexed as team
 knowledge that The Watcher retrieves next time. Nothing is tuned on it automatically and nothing leaves
 on-prem. Admins see the ratings, the reasons and the tools behind the bad answers, and can export the
-thumbs-down questions as a draft eval set of real NOC questions.
+thumbs-down questions as a draft eval set of real questions from the team.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ async def feedback_summary(days: int = 30, _: Principal = Depends(current_user),
 async def eval_draft(_: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
     """Thumbs-down questions as a draft eval set in the backend/evals format. An engineer fills in `facts` (each a
     list of alternative strings a good answer must contain) from the correction, then runs it on-prem with
-    `python -m app.evals --set <file>`. Questions the evals were never tuned on: real NOC questions."""
+    `python -m app.evals --set <file>`. Questions the evals were never tuned on: real questions from the team."""
     rows = (await session.exec(select(AnswerFeedback).where(AnswerFeedback.rating < 0)
                                .order_by(AnswerFeedback.id.desc()))).all()  # type: ignore[union-attr]
     seen: set[str] = set()

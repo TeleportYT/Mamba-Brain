@@ -26,4 +26,4 @@ path "sys/*"             { capabilities = ["deny"] }
 # Optional API key for the on-prem AI API (OpenAI-compatible).
 path "secret/data/mamba/llm"      { capabilities = ["read"] }
 path "secret/data/mamba/ndo"      { capabilities = ["read"] }   # optional NDO API key (read-only ND user)
-path "secret/data/mamba/smtp"     { capabilities = ["read"] }   # optional Exchange relay login (shift handover)
+path "secret/data/mamba/smtp"     { capabilities = ["read"] }   # optional Exchange relay login (environment digest)

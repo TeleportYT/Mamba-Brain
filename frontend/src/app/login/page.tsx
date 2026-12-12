@@ -31,7 +31,7 @@ export default function LoginPage() {
         <div className="text-center">
           <MambaGlobe busy={busy} className="mx-auto mb-1 h-24 w-24" />
           <h1 className="text-lg font-semibold tracking-[0.3em] text-accent">THE WATCHER</h1>
-          <p className="text-xs text-muted">Mamba NOC · Active Directory sign-in</p>
+          <p className="text-xs text-muted">Mamba · Active Directory sign-in</p>
         </div>
         <input value={u} onChange={(e) => setU(e.target.value)} placeholder="username (CORP\\user or UPN)" autoComplete="username"
                className="h-9 w-full rounded-md border border-edge bg-bg px-3 text-sm outline-none focus:border-accent" />

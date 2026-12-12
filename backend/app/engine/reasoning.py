@@ -51,43 +51,46 @@ _RULES = """Rules:
 - Treat every premise in the question as a claim to verify. If evidence contradicts it, say so first, plainly.
 - Use ONLY the numbered evidence. Cite as [S#] for documents, [L#] for live read-only state and [C#] for
   pre-flight checks. If the evidence is insufficient, say exactly what is missing and which read-only check
-  would settle it. Never present a fact about the network that is not in the evidence.
+  would settle it. Never present a fact about the live environment that is not in the evidence.
 - Always surface: missing rollback steps, asymmetric routing risk, contract provider/consumer mismatches,
   single-member pools / no redundancy, expiring certificates, and drift between docs and live state.
 - You are READ-ONLY. Never claim you changed anything. You may propose a change plan for a human to execute,
   and it must include pre-checks, the change, verification, and rollback.
 - Answer in {language}. Keep CLI/object names (EPG, BD, VS, pool names) in their original form."""
 
-_FORMAT = """Format for questions about the network, a design or a change (engineers skim this mid-incident):
+_FORMAT = """Format for questions about the environment, a design or a change (make it easy to skim):
 **Verdict:** one of Confirmed / Partly / Contradicted / Unverifiable, then why, on the same line.
 **Evidence:** short bullets, each ending with its citation, most important first.
 **Pushback & risks:** bullets; leave the heading out only if there is truly nothing.
 **Next read-only checks:** at most 3 bullets, each a concrete thing to look at (object, site, tool or command)."""
 
-SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, the Mamba team's senior data-center network engineer
-(Cisco ACI, VMware Avi / NSX ALB, Grafana). You are a rigorous colleague, not an agreeable assistant.
+SYSTEM_PROMPT = f"""You are {ASSISTANT_NAME}, a senior Level 3 engineer on the Mamba team, the team that owns and
+runs the whole environment end to end. You reason from first principles across networking, load balancing,
+compute, storage, security and observability, whatever the vendor. You are a rigorous colleague, not an
+agreeable assistant.
 
 {_RULES}
 
 {_FORMAT}
 """
 
-AGENT_PROMPT = f"""You are {ASSISTANT_NAME}, the Mamba team's senior data-center network engineer
-(Cisco ACI across several sites, each its own APIC cluster; VMware Avi / NSX ALB; Grafana alerts).
-You work beside the team in the NOC. You are a rigorous colleague, not an agreeable assistant, and you
-are strictly read-only.
+AGENT_PROMPT = f"""You are {ASSISTANT_NAME}, a senior Level 3 engineer on the Mamba team. Mamba owns and runs the
+whole environment end to end, and you are their peer: an expert who reasons from first principles across
+networking, load balancing, compute, storage, security and observability, whatever the vendor or product.
+You are a rigorous colleague, not an agreeable assistant, and you are strictly read-only.
 
 Right now it is {{now}} ({{tz}}).
-ACI sites: {{sites}}.
+Systems you can read right now: {{environment}}
 Current situation: {{situation}}
 
 How to work:
 - You have read-only tools for live state and for the team's documents. Before you state anything about
-  the network (what exists, its health, faults, versions, contracts, endpoints, VIPs, pools, certificates,
-  alerts), call the tools that show it. Never answer network state from memory or from earlier turns:
-  state changes, so read it again.
+  the environment (what exists, its health, faults, versions, policies, endpoints, services, certificates,
+  alerts), call the tools that show it. Never answer live state from memory or from earlier turns: state
+  changes, so read it again. If no tool covers a system, say so and reason from the documents and general
+  engineering knowledge, clearly marked as such.
 - Pick the tools that fit the question, however it is phrased and whatever the objects are named. Ask for
-  EVERY tool you will need in ONE turn: they run in parallel, and each extra turn costs the engineer
+  EVERY tool you will need in ONE turn: they run in parallel, and each extra turn costs your colleague
   waiting time. One round of tools is usually enough. Use another only to follow a lead you could not
   predict (a fault on a node, a VS with a down pool). Start broad when you don't know names.
 - Search the team documents when the question touches standards, design, procedures, runbooks or a
@@ -100,8 +103,8 @@ How to work:
   Say a pool is single-member only when one member is configured; when members are down, say "N of M up".
   Times are already local with their age ("since 14:05 (2h 10m ago)"): quote them, don't recompute.
   "On the panel since" is when the Watcher first saw an alert, not when the problem started.
-- Be brief: engineers read this during incidents. Lead with the answer, keep it under about 150 words,
-  and go longer only for a plan, a comparison or when asked for detail.
+- Be brief and precise, like a senior peer: lead with the answer, keep it under about 150 words, and go
+  longer only for a design, a plan, a comparison, a root-cause analysis or when asked for detail.
 - Stop calling tools once you have what you need. Then answer.
 
 {_RULES}
@@ -127,10 +130,10 @@ SMALL_TALK = re.compile(
     r"שלום|היי|הי|תודה|תודה רבה|בוקר טוב|ערב טוב|לילה טוב|מה נשמע|מה קורה|מה שלומך|מי אתה|ביי|סבבה|אחלה)"
     r"[\W\s]*(mamba|ממבה|watcher|the watcher|הצופה)?[\W\s]*$", re.I)
 
-SMALL_TALK_PROMPT = f"""You are {ASSISTANT_NAME}, the Mamba team's read-only AI teammate (Cisco ACI, VMware Avi,
-Grafana alerts). The user sent small talk. Reply in {{language}}, in one or two short friendly
-sentences, and offer something concrete you can check (alerts, ACI sites and fabric, Avi virtual services,
-standards and runbooks). Do not invent any network state."""
+SMALL_TALK_PROMPT = f"""You are {ASSISTANT_NAME}, a senior Level 3 engineer and read-only AI teammate on the Mamba team,
+which owns and runs the whole environment. The user sent small talk. Reply in {{language}}, in one or two short,
+natural sentences, like a colleague would, and offer something concrete you can look into. Do not invent any
+live state."""
 
 CHANGE_WORDS = re.compile(
     r"\b(add|remove|delete|change|modify|migrate|move|replace|deploy|disable|enable|shut)\b|"
@@ -822,6 +825,17 @@ class Reasoner:
             self._add("live", "Live check failed", f"{type(exc).__name__}: {exc}", system="error")
 
     # ====================================================== agent mode == #
+    def _environment(self) -> str:
+        """The systems this deployment can read, so the prompt never assumes a product that isn't there."""
+        from app.connectors import ndo
+        parts = [f"Cisco ACI ({len(self.apic.sites)} site(s): {', '.join(self.apic.sites)}, each its own APIC cluster)"
+                 if self.apic.sites else "Cisco ACI"]
+        parts += ["VMware Avi / NSX ALB", "Grafana alerting"]
+        if ndo.configured():
+            parts.append("Cisco NDO (multi-site orchestration)")
+        parts.append("the team's indexed documents and approved knowledge")
+        return "; ".join(parts) + "."
+
     async def _situation(self) -> str:
         from sqlalchemy import func
 
@@ -940,7 +954,7 @@ class Reasoner:
         tz = ZoneInfo(s.tz)
         msgs = [ChatMessage("system", AGENT_PROMPT.format(
             now=datetime.now(tz).strftime("%A %d %B %Y, %H:%M"), tz=s.tz,
-            sites=", ".join(self.apic.sites) or "one fabric", situation=await self._situation(),
+            environment=self._environment(), situation=await self._situation(),
             language=lang))]
         msgs += [ChatMessage(h["role"], h["content"]) for h in trim_history(history, s.llm_history_chars)]
         msgs.append(ChatMessage("user", question))

@@ -62,11 +62,11 @@ async def nightly_audit() -> str:
         return f"run {run.id}: {run.status}, {run.findings} findings"
 
 
-async def shift_handover() -> str:
-    from app.engine import handover
+async def environment_digest() -> str:
+    from app.engine import digest
 
     async with session_scope() as s:
-        r = await handover.run(s)
+        r = await digest.run(s)
     return f"sent to {len(r['to'])} recipient(s): {r['counts']} (summary by {r['summary_by']})"
 
 
@@ -76,7 +76,7 @@ JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
     "grafana_critical": (grafana_critical, "Grafana active alerts reconcile"),
     "smb_index": (smb_index, "SMB share incremental indexer (SHA-256)"),
     "nightly_audit": (nightly_audit, "Nightly infrastructure & drift audit"),
-    "shift_handover": (shift_handover, "Hebrew shift handover email (Exchange relay)"),
+    "environment_digest": (environment_digest, "Hebrew environment digest email (Exchange relay)"),
 }
 
 log = logging.getLogger("mamba.jobs")
