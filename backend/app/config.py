@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     # any other system as read-only REST tools without code (see app/integrations/rest.py).
     integrations_disabled: str = ""
     integrations_dir: str = "/app/integrations.d"
+    # Off-site only: load every shipped template against the simulator ("https://sim:8447") or in-process
+    # ("inproc"). Never set on-prem.
+    integrations_sim: str = ""
     grafana_url: str = "https://grafana.dc.local"
     grafana_verify_tls: bool = True
     smb_server: str = "fileserver.dc.local"

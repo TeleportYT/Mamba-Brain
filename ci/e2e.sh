@@ -76,6 +76,9 @@ echo "==> UI and MCP reachable"
 echo "==> contract test against the simulator (report must hold no fabric data)"
 "${DC[@]}" exec -T backend python -m app.contract | tee "$OUT/contract.txt"
 grep -q " 0 fail" "$OUT/contract.txt"
+for x in x_netbox x_f5 x_panos x_fortigate x_infoblox x_ise x_prometheus x_servicenow x_k8s; do
+  grep -q "$x" "$OUT/contract.txt" || { echo "contract test did not cover integration template $x"; exit 1; }
+done
 ! grep -Eq "EPG_|uni/|tn-|10\.0\." "$OUT/contract.txt"
 
 echo "==> preflight network probes (DNS, TCP, TLS verified against tls/ca.pem) against the simulator"
@@ -92,5 +95,5 @@ done
 echo "==> read-only proof: the simulator must have seen zero write attempts"
 STATS=$(curl -sS -k --noproxy '*' https://127.0.0.1:8443/sim/stats)
 echo "$STATS" | tee "$OUT/sim-stats.json"
-python3 -c 'import json,sys; s=json.loads(sys.argv[1]); w={k:v for k,v in s.items() if k.endswith(".writes")}; assert not w, f"WRITES: {w}"; assert s.get("apic-dc2.requests"), "DC2 never queried"' "$STATS"
+python3 -c 'import json,sys; s=json.loads(sys.argv[1]); w={k:v for k,v in s.items() if k.endswith(".writes")}; assert not w, f"WRITES: {w}"; assert s.get("apic-dc2.requests"), "DC2 never queried"; assert s.get("integrations.requests"), "integration templates never queried"' "$STATS"
 echo "E2E PASSED"

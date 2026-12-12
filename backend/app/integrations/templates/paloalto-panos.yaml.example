@@ -1,0 +1,38 @@
+# Palo Alto Networks PAN-OS / Panorama REST API (JSON). API key of a read-only admin role.
+name: panos
+title: Palo Alto firewall
+description: Firewall security rules, NAT rules and address objects (PAN-OS REST API).
+base_url: https://pa-fw.corp.local
+verify_tls: true
+auth:
+  type: header
+  secret: panos           # OpenBao secret/mamba/integrations/panos  {token: <API key of a read-only admin>}
+  header: X-PAN-KEY
+endpoints:
+  - name: security_rules
+    description: Security policy rules in order, with zones, sources, destinations, applications, services and action.
+    path: /restapi/v10.2/Policies/SecurityRules
+    fixed_params: {location: vsys, vsys: vsys1}
+    params:
+      name: {description: exact rule name}
+    items: result.entry
+    fields: ["@name", from.member, to.member, source.member, destination.member, application.member,
+             service.member, action, disabled]
+    max_items: 60
+  - name: nat_rules
+    description: NAT rules with original and translated addresses.
+    path: /restapi/v10.2/Policies/NatRules
+    fixed_params: {location: vsys, vsys: vsys1}
+    items: result.entry
+    fields: ["@name", from.member, to.member, source.member, destination.member, source-translation,
+             destination-translation, disabled]
+    max_items: 40
+  - name: addresses
+    description: Address objects (name -> IP/netmask, range or FQDN).
+    path: /restapi/v10.2/Objects/Addresses
+    fixed_params: {location: vsys, vsys: vsys1}
+    params:
+      name: {description: exact object name}
+    items: result.entry
+    fields: ["@name", ip-netmask, ip-range, fqdn, description]
+    max_items: 80

@@ -1,0 +1,41 @@
+# ServiceNow Table API: incidents, change requests and the CMDB. A user with read-only roles (itil read, cmdb_read).
+name: servicenow
+title: ServiceNow
+description: ITSM records. Open incidents, change requests (is there an approved change for this?) and CMDB items.
+base_url: https://corp.service-now.com
+verify_tls: true
+auth:
+  type: basic
+  secret: servicenow      # OpenBao secret/mamba/integrations/servicenow  {username, password}
+endpoints:
+  - name: open_incidents
+    description: Active incidents (number, short description, priority, state, CI, assignment group, opened).
+    path: /api/now/table/incident
+    params:
+      text: {description: words in the short description, query: sysparm_query, format: "active=true^short_descriptionLIKE{}"}
+    fixed_params: {sysparm_query: "active=true", sysparm_display_value: "true", sysparm_limit: 50,
+                   sysparm_fields: "number,short_description,priority,state,cmdb_ci,assignment_group,opened_at"}
+    items: result
+    fields: [number, short_description, priority, state, cmdb_ci, assignment_group, opened_at]
+    max_items: 40
+  - name: changes
+    description: Change requests by planned window, with state, risk, CI and assignment group. Filter by words.
+    path: /api/now/table/change_request
+    params:
+      text: {description: words in the short description, query: sysparm_query, format: "short_descriptionLIKE{}^ORDERBYDESCstart_date"}
+    fixed_params: {sysparm_query: "ORDERBYDESCstart_date", sysparm_display_value: "true", sysparm_limit: 50,
+                   sysparm_fields: "number,short_description,state,risk,start_date,end_date,cmdb_ci,assignment_group"}
+    items: result
+    fields: [number, short_description, state, risk, start_date, end_date, cmdb_ci, assignment_group]
+    max_items: 40
+  - name: cmdb_items
+    description: Configuration items whose name contains the text, with class, IP, location and support group.
+    path: /api/now/table/cmdb_ci
+    params:
+      name_contains: {description: part of the CI name, query: sysparm_query, format: "nameLIKE{}", required: true}
+    fixed_params: {sysparm_display_value: "true", sysparm_limit: 40,
+                   sysparm_fields: "name,sys_class_name,ip_address,location,support_group,operational_status"}
+    items: result
+    fields: [name, sys_class_name, ip_address, location, support_group, operational_status]
+    max_items: 40
+    contract_params: {name_contains: "a"}

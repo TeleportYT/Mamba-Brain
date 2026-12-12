@@ -21,6 +21,8 @@ GET-only ReadOnlyClient as every built-in connector, so a file can never make Ma
         params:
           q: {description: free-text search}
           site: {description: site slug}
+          name_has: {description: part of the name, query: "name__ic"}   # sent as name__ic=<value>
+          owner: {description: owner, format: "owner.EQ.{}", query: filter}  # sent as filter=owner.EQ.<value>
         fixed_params: {limit: 200}     # always sent
         items: results                 # dotted path to the list in the JSON (empty = the whole body)
         fields: [name, site.name, role.name, status.value, primary_ip.address]
@@ -47,6 +49,7 @@ from app.connectors.readonly import ReadOnlyClient
 log = logging.getLogger("mamba.integrations")
 
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+PARAM = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,40}$")
 MAX_ITEMS_CAP = 200
 CELL_CHARS = 160
 
@@ -61,6 +64,8 @@ class Param:
     description: str = ""
     in_path: bool = False
     required: bool = False
+    query: str = ""  # query-string name when it differs from the tool parameter (e.g. "name~", "name__ic")
+    format: str = ""  # wraps the value, "{}" is replaced by it (e.g. "name.CONTAINS.{}", "nameLIKE{}")
 
 
 @dataclass
@@ -133,9 +138,16 @@ def parse(data: dict, source: str = "") -> RestSpec:
         path = str(_need(e, "path", where))
         if "://" in path or not path.startswith("/"):
             raise SpecError(f"{where}: path must be relative to base_url and start with /")
-        params = [Param(k, str((v or {}).get("description", "")), bool((v or {}).get("in_path")),
-                        bool((v or {}).get("required") or (v or {}).get("in_path")))
-                  for k, v in (e.get("params") or {}).items()]
+        params = []
+        for k, v in (e.get("params") or {}).items():
+            v = v or {}
+            if not PARAM.match(str(k)):
+                raise SpecError(f"{where}: parameter {k!r} must be letters, digits or _ (use query: for the real name)")
+            fmt = str(v.get("format") or "")
+            if fmt and "{}" not in fmt:
+                raise SpecError(f"{where}: parameter {k!r} format must contain {{}}")
+            params.append(Param(str(k), str(v.get("description", "")), bool(v.get("in_path")),
+                                bool(v.get("required") or v.get("in_path")), str(v.get("query") or ""), fmt))
         for ph in re.findall(r"{(\w+)}", path):
             if ph not in {p.name for p in params if p.in_path}:
                 raise SpecError(f"{where}: path placeholder {{{ph}}} needs a param with in_path: true")
@@ -145,6 +157,29 @@ def parse(data: dict, source: str = "") -> RestSpec:
                             dict(e.get("contract_params") or {})))
     return RestSpec(name, str(data.get("title") or name), str(data.get("description") or ""), base.rstrip("/"),
                     bool(data.get("verify_tls", True)), auth, eps, source)
+
+
+TEMPLATES = Path(__file__).resolve().parent / "templates"
+
+
+def load_templates() -> list[RestSpec]:
+    """The shipped templates (app/integrations/templates/*.yaml.example)."""
+    import yaml
+
+    return [parse(yaml.safe_load(f.read_text(encoding="utf-8")), f.name)
+            for f in sorted(TEMPLATES.glob("*.yaml.example")) if not f.name.startswith("_")]
+
+
+def sim_specs(base: str) -> list[RestSpec]:
+    """MAMBA_INTEGRATIONS_SIM: every template, pointed at the simulator (base/<name>), so the off-site stack
+    exercises them end to end. "inproc" serves them in-process (demo/dev, no simulator container)."""
+    out = []
+    for spec in load_templates():
+        root = "https://sim.inproc" if base == "inproc" else base.rstrip("/")
+        spec.base_url, spec.auth, spec.verify_tls = f"{root}/{spec.name}", {"type": "none"}, True
+        spec.source = f"sim:{spec.source}"
+        out.append(spec)
+    return out
 
 
 def load_dir(path: str | Path | None = None) -> tuple[list[RestSpec], list[str]]:
@@ -171,6 +206,13 @@ def load_dir(path: str | Path | None = None) -> tuple[list[RestSpec], list[str]]
 # ------------------------------------------------------------------ client --- #
 def client_for(spec: RestSpec, transport: httpx.AsyncBaseTransport | None = None) -> ReadOnlyClient:
     s = get_settings()
+    if spec.source.startswith("sim:"):  # a shipped template pointed at the simulator: synthetic data, no creds
+        from app.sim import integrations as sim_x
+
+        if s.integrations_sim == "inproc":
+            transport = transport or httpx.MockTransport(sim_x.handler)
+        return ReadOnlyClient(f"x_{spec.name}", spec.base_url, headers={"Accept": "application/json"},
+                              verify=s.tls_verify(), transport=transport)
     headers, auth = {"Accept": "application/json"}, None
     kind = spec.auth.get("type", "none")
     if kind != "none":
@@ -200,6 +242,10 @@ def dig(obj: Any, dotted: str) -> Any:
 def _cell(v: Any) -> str:
     if v is None:
         return ""
+    if isinstance(v, list) and v and all(isinstance(x, dict) and "name" in x for x in v):
+        v = ", ".join(str(x["name"]) for x in v)  # [{"name": "port1"}, ...] -> "port1, ..."
+    elif isinstance(v, list) and all(isinstance(x, (str, int, float)) for x in v):
+        v = ", ".join(str(x) for x in v)
     if isinstance(v, (dict, list)):
         import json
 
@@ -216,10 +262,12 @@ def build_request(ep: Endpoint, args: dict[str, Any]) -> tuple[str, dict[str, An
     for k, v in args.items():
         if k not in known or v in (None, ""):
             continue  # the model may only send the params the file declares
-        if known[k].in_path:
-            path = path.replace("{" + k + "}", quote(str(v), safe=""))
+        p = known[k]
+        value = p.format.replace("{}", str(v)) if p.format else v
+        if p.in_path:
+            path = path.replace("{" + k + "}", quote(str(value), safe=""))
         else:
-            params[k] = v
+            params[p.query or k] = value
     return path, params
 
 

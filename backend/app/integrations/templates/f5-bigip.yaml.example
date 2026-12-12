@@ -1,0 +1,44 @@
+# F5 BIG-IP (LTM) through iControl REST. Use a Guest/Auditor (read-only) account.
+name: f5
+title: F5 BIG-IP
+description: Load balancer (LTM) virtual servers, pools and members with live state, certificates and HA state.
+base_url: https://bigip.corp.local
+verify_tls: true
+auth:
+  type: basic
+  secret: f5              # OpenBao secret/mamba/integrations/f5  {username, password} of a Guest/Auditor role
+endpoints:
+  - name: virtual_servers
+    description: Virtual servers with destination (VIP:port), pool, protocol and whether they are enabled.
+    path: /mgmt/tm/ltm/virtual
+    fixed_params: {"$select": "name,partition,destination,pool,ipProtocol,enabled,disabled,description"}
+    items: items
+    fields: [name, partition, destination, pool, ipProtocol, enabled, disabled, description]
+    max_items: 60
+  - name: pools
+    description: Pools with load-balancing mode, health monitor and members (address and state).
+    path: /mgmt/tm/ltm/pool
+    fixed_params: {expandSubcollections: "true"}
+    items: items
+    fields: [name, partition, loadBalancingMode, monitor, minActiveMembers, membersReference.items]
+    max_items: 40
+  - name: pool_members
+    description: Members of one pool with address, state (up/down/user-down) and session (enabled/disabled).
+    path: /mgmt/tm/ltm/pool/{pool}/members
+    params:
+      pool: {description: "pool path with ~ for /, e.g. ~Common~web_pool", in_path: true}
+    items: items
+    fields: [name, address, state, session, monitor]
+    max_items: 60
+  - name: certificates
+    description: SSL certificates with subject and expiry date.
+    path: /mgmt/tm/sys/file/ssl-cert
+    items: items
+    fields: [name, partition, subject, expirationString, issuer]
+    max_items: 80
+  - name: devices
+    description: Cluster devices with failover state (active/standby), version and management IP.
+    path: /mgmt/tm/cm/device
+    items: items
+    fields: [name, failoverState, version, build, managementIp, haCapacity]
+    max_items: 10

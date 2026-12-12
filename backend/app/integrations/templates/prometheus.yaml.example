@@ -1,0 +1,30 @@
+# Prometheus HTTP API (also works for Thanos, Mimir and VictoriaMetrics query endpoints).
+name: prometheus
+title: Prometheus
+description: Metrics and alerts. Run PromQL queries, list firing alerts and scrape targets that are down.
+base_url: https://prometheus.corp.local
+verify_tls: true
+auth: {type: none}        # or bearer with secret: prometheus
+endpoints:
+  - name: query
+    description: Instant PromQL query, e.g. up == 0, or rate(ifHCInOctets[5m]) by device. Returns labels and value.
+    path: /api/v1/query
+    params:
+      query: {description: PromQL expression, required: true}
+    items: data.result
+    fields: [metric, value]
+    max_items: 40
+    contract_params: {query: up}
+  - name: alerts
+    description: Alerts currently pending or firing in Prometheus, with labels and since when.
+    path: /api/v1/alerts
+    items: data.alerts
+    fields: [labels.alertname, labels.severity, labels.instance, state, activeAt, annotations.summary]
+    max_items: 60
+  - name: targets_down
+    description: Scrape targets and their health (look for health=down and lastError).
+    path: /api/v1/targets
+    fixed_params: {state: active}
+    items: data.activeTargets
+    fields: [labels.job, labels.instance, health, lastError, lastScrape]
+    max_items: 80

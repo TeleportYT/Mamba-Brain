@@ -265,7 +265,11 @@ The Watcher is not tied to specific products. Every system it reads is an **inte
 - **Config-only** integrations: one YAML file per system in `./integrations` adds any JSON REST API (a CMDB,
   NetBox, vCenter, a firewall manager, ...) as read-only tools, `x_<name>_<endpoint>`. Credentials go in OpenBao
   `secret/mamba/integrations/<secret>`. No code and no new bundle import: copy the file in and
-  `POST /api/integrations/reload`. See [integrations/README.md](integrations/README.md) and `integrations/examples/`.
+  `POST /api/integrations/reload`. See [integrations/README.md](integrations/README.md).
+- **Ready-made templates** (`backend/app/integrations/templates/`): NetBox, F5 BIG-IP, Palo Alto PAN-OS, FortiGate,
+  Infoblox, Cisco ISE, Prometheus, ServiceNow (incidents, changes, CMDB) and Kubernetes. On-prem, adding one is
+  copy, set `base_url`, store the read-only credentials. The simulator serves synthetic data for every template
+  (port 8447, `MAMBA_INTEGRATIONS_SIM`), and the e2e gate runs the contract test against all of them.
 
 Requests always go through the GET-only client. Only the fields a file lists, and at most `max_items` rows,
 reach the model. The prompt names only the systems that are enabled, so The Watcher never assumes a product
