@@ -70,7 +70,11 @@ def _connectors() -> list[dict[str, Any]]:
 
 @router.get("/brain/map")
 async def brain_map(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
-    from app.engine.reasoning import TOOLS
+    try:  # live list: core + enabled integrations + config-only x_ tools (integrations backend)
+        from app.engine.reasoning import active_tools
+        tools = active_tools()
+    except ImportError:  # older backend: the static list
+        from app.engine.reasoning import TOOLS as tools
 
     docs = (await session.exec(select(Document).order_by(Document.indexed_at.desc()))).all()  # type: ignore
     total_chunks = (await session.exec(select(func.count()).select_from(DocChunk))).one()
@@ -103,7 +107,7 @@ async def brain_map(_: Principal = Depends(current_user), session: AsyncSession 
         "points": _cache["points"],
         "embedder": s.embedder, "dims": 1024, "retrieval_k": 6,
         "llm": f"{s.llm_provider}:{s.llm_model}",
-        "tools": [{"name": t["function"]["name"], "description": t["function"]["description"]} for t in TOOLS],
+        "tools": [{"name": t["function"]["name"], "description": t["function"].get("description", "")} for t in tools],
         "connectors": connectors,
         "memory_approved": memory,
         "demo_mode": s.demo_mode,
