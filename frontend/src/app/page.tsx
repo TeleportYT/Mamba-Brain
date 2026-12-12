@@ -69,7 +69,7 @@ export default function MissionControl() {
       <header className="flex h-12 shrink-0 items-center gap-3 rounded-xl border border-edge bg-panel/85 px-3.5">
         <div className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent shadow-[0_0_10px_var(--color-accent)]" />
         <h1 className="truncate text-[13px] font-semibold tracking-[0.28em] text-accent">
-          THE WATCHER<span className="text-muted"> · </span><span className="text-text/80">MAMBA NOC</span>
+          THE WATCHER<span className="text-muted"> · </span><span className="text-text/80">MAMBA · L3</span>
         </h1>
         <div className="flex shrink-0 items-center gap-1.5">
           <Badge><ShieldCheck size={10} className="mr-1" />read-only</Badge>

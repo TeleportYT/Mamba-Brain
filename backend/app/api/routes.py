@@ -306,24 +306,24 @@ async def incidents(_: Principal = Depends(current_user), session: AsyncSession 
     return [{**i.__dict__, "correlated": i.correlated} for i in await correlate(session)]
 
 
-# ------------------------------------------------------------ handover --- #
-@router.get("/handover/preview")
-async def handover_preview(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
-    """The shift handover email for the shift that just ended, without sending it."""
-    from app.engine import handover
+# ------------------------------------------------------------   digest --- #
+@router.get("/digest/preview")
+async def digest_preview(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
+    """The environment digest for the period since the previous digest time, without sending it."""
+    from app.engine import digest
 
-    return await handover.run(session, deliver=False)
+    return await digest.run(session, deliver=False)
 
 
-@router.post("/handover/send")
-async def handover_send(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
-    from app.engine import handover
+@router.post("/digest/send")
+async def digest_send(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
+    from app.engine import digest
 
     try:
-        r = await handover.run(session, deliver=True)
+        r = await digest.run(session, deliver=True)
     except (RuntimeError, OSError) as exc:  # not configured, relay unreachable or refused
-        raise HTTPException(502, f"handover not sent: {exc}") from exc
-    await audit(session, admin.username, "handover.send", r["subject"], to=r["to"])
+        raise HTTPException(502, f"digest not sent: {exc}") from exc
+    await audit(session, admin.username, "digest.send", r["subject"], to=r["to"])
     return {k: r[k] for k in ("subject", "to", "summary_by", "counts", "unchecked")}
 
 

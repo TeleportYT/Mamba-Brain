@@ -1,16 +1,18 @@
-"""Shift handover: a short Hebrew email at each shift change, sent through the on-prem Exchange relay.
+"""Environment digest: a short Hebrew briefing email for the Mamba team at the times you choose.
 
-What the outgoing shift leaves behind, from the same read-only sources The Watcher uses:
-  * alerts still open on the Critical Environment panel (and which ones are new this shift)
-  * alerts that cleared during the shift
-  * configuration changes on every APIC site during the shift (audit log)
-  * audit findings opened during the shift, and how many are open in total
+What changed and what needs attention since the previous digest, from the same read-only sources The
+Watcher uses:
+  * alerts still open on the Critical Environment panel (and which ones are new since the last digest)
+  * alerts that cleared since then
+  * configuration changes on every APIC site (audit log)
+  * related alerts and the changes that may have caused them
+  * audit findings opened, and how many are open in total
   * Avi certificates expiring soon
 
-The facts are collected deterministically. The model (MAMBA_LLM_FAST_MODEL if set) only turns them
-into a few readable Hebrew lines; if it is unavailable the email uses a fixed Hebrew layout, so a
-handover is never skipped. The email never leaves the closed network: it goes to the internal SMTP
-relay (MAMBA_SMTP_HOST) and to internal recipients only.
+The facts are collected deterministically. The model (MAMBA_LLM_FAST_MODEL if set) only turns them into a
+few readable Hebrew lines, written like a senior L3 colleague's briefing; if it is unavailable the email
+uses a fixed Hebrew layout, so a digest is never skipped. The email never leaves the closed network: it goes
+to the internal SMTP relay (MAMBA_SMTP_HOST) and to internal recipients only.
 """
 
 from __future__ import annotations
@@ -36,13 +38,13 @@ from app.connectors.aci_apic import ApicFabric
 from app.connectors.avi_lb import AviClient
 from app.models import Alert, AlertState, Suggestion, SuggestionStatus
 
-log = logging.getLogger("mamba.handover")
+log = logging.getLogger("mamba.digest")
 
 MAX_ITEMS = 15
 
 
 @dataclass
-class ShiftFacts:
+class DigestFacts:
     start: datetime
     end: datetime
     open_alerts: list[dict] = field(default_factory=list)
@@ -56,9 +58,9 @@ class ShiftFacts:
 
 
 # ------------------------------------------------------------------ timing --- #
-def shift_times() -> list[time]:
+def digest_times() -> list[time]:
     out = []
-    for part in get_settings().handover_times.split(","):
+    for part in get_settings().digest_times.split(","):
         part = part.strip()
         if part:
             h, m = part.split(":")
@@ -66,11 +68,11 @@ def shift_times() -> list[time]:
     return sorted(out)
 
 
-def shift_window(now: datetime | None = None) -> tuple[datetime, datetime]:
-    """The shift that just ended: from the previous shift change to the latest one (local times)."""
+def digest_window(now: datetime | None = None) -> tuple[datetime, datetime]:
+    """The period this digest covers: from the previous digest time to the latest one (local times)."""
     tz = ZoneInfo(get_settings().tz)
     now = (now or datetime.now(tz)).astimezone(tz)
-    times = shift_times() or [time(7, 0), time(19, 0)]
+    times = digest_times() or [time(7, 0), time(19, 0)]
     changes = sorted(datetime.combine(now.date() + timedelta(days=d), t, tz) for d in (-2, -1, 0) for t in times)
     past = [c for c in changes if c <= now + timedelta(minutes=5)]  # a run a little early still counts
     end = past[-1]
@@ -93,12 +95,12 @@ def _aware(dt: datetime) -> datetime:
 
 # ----------------------------------------------------------------- collect --- #
 async def collect(session: AsyncSession, start: datetime, end: datetime,
-                  apic: ApicFabric | None = None, avi: AviClient | None = None) -> ShiftFacts:
-    f = ShiftFacts(start, end)
+                  apic: ApicFabric | None = None, avi: AviClient | None = None) -> DigestFacts:
+    f = DigestFacts(start, end)
     alerts = (await session.exec(select(Alert))).all()
     for a in alerts:
         row = {"severity": str(a.severity), "source": str(a.source), "title": a.title, "object": a.object_dn,
-               "since": _local(a.first_seen), "new_this_shift": _aware(a.first_seen) >= start}
+               "since": _local(a.first_seen), "new": _aware(a.first_seen) >= start}
         if a.state == AlertState.verified:
             f.open_alerts.append(row)
         elif a.state == AlertState.resolved:
@@ -126,7 +128,7 @@ async def collect(session: AsyncSession, start: datetime, end: datetime,
                                       "change": r["changeSet"][:160]})
             f.unchecked += [f"APIC {s}" for s in apic.errors]
         except Exception as exc:
-            log.warning("handover: APIC audit log unreadable: %s", exc)
+            log.warning("digest: APIC audit log unreadable: %s", exc)
             f.unchecked.append("APIC audit log")
         try:
             from app.engine.correlate import correlate
@@ -138,14 +140,14 @@ async def collect(session: AsyncSession, start: datetime, end: datetime,
                                                      f"({t['minutes_before']} min before): {t['change'] or t['what']}"
                                                      for t in inc.triggers[:3]]})
         except Exception as exc:
-            log.warning("handover: correlation failed: %s", exc)
+            log.warning("digest: correlation failed: %s", exc)
         try:
-            limit = get_settings().handover_cert_days
+            limit = get_settings().digest_cert_days
             f.certs = [{"name": c.name, "cn": c.common_name, "days_left": c.days_left}
                        for c in await avi.certificates() if c.days_left is not None and c.days_left <= limit]
             f.certs.sort(key=lambda c: c["days_left"])
         except Exception as exc:
-            log.warning("handover: Avi certificates unreadable: %s", exc)
+            log.warning("digest: Avi certificates unreadable: %s", exc)
             f.unchecked.append("Avi certificates")
     finally:
         if own_apic:
@@ -156,21 +158,22 @@ async def collect(session: AsyncSession, start: datetime, end: datetime,
 
 
 # ------------------------------------------------------------------- write --- #
-SUMMARY_PROMPT = """את/ה The Watcher, מהנדס/ת הרשת הבכיר/ה של צוות Mamba. כתוב/כתבי סיכום העברת משמרת קצר
-בעברית למשמרת הנכנסת, רק מתוך העובדות ב-JSON. בלי להמציא דבר. שמות אובייקטים, צמתים וקודי תקלות נשארים
-כמו שהם (באנגלית). עד 120 מילים, 3 עד 6 שורות שמתחילות ב-"- ". קודם מה שדורש פעולה עכשיו (תקלות
-קריטיות פתוחות, שינויי תצורה שקרו ממש לפני תקלה, תעודות שפגות בקרוב), אחר כך מה נסגר. אם מקור לא נבדק
-(unchecked), כתוב/כתבי זאת במפורש. בלי כותרות ובלי סיום."""
+SUMMARY_PROMPT = """את/ה The Watcher, מהנדס/ת Level 3 בכיר/ה בצוות Mamba, הצוות שאחראי על כל הסביבה.
+כתוב/כתבי לעמיתים בצוות סיכום מצב קצר בעברית על מה שהשתנה ומה דורש תשומת לב מאז הסיכום הקודם, רק מתוך
+העובדות ב-JSON. בלי להמציא דבר. שמות אובייקטים, צמתים וקודי תקלות נשארים כמו שהם (באנגלית). עד 120 מילים,
+3 עד 6 שורות שמתחילות ב-"- ". קודם מה שדורש החלטה או פעולה (תקלות קריטיות פתוחות, שינויי תצורה שקרו ממש לפני
+תקלה, תעודות שפגות בקרוב, סיכונים), אחר כך מה נסגר. כתוב/כתבי כמו עמית בכיר: ענייני, מדויק, עם הסקה הנדסית
+כשהעובדות תומכות בה. אם מקור לא נבדק (unchecked), כתוב/כתבי זאת במפורש. בלי כותרות ובלי סיום."""
 
 
-def fallback_summary(f: ShiftFacts) -> str:
+def fallback_summary(f: DigestFacts) -> str:
     crit = [a for a in f.open_alerts if a["severity"] == "critical"]
     lines = [f"- {len(f.open_alerts)} התראות פתוחות ({len(crit)} קריטיות), "
-             f"{sum(a['new_this_shift'] for a in f.open_alerts)} מהן חדשות במשמרת."]
+             f"{sum(a['new'] for a in f.open_alerts)} מהן חדשות מאז הסיכום הקודם."]
     if f.resolved:
-        lines.append(f"- {len(f.resolved)} התראות נסגרו במשמרת.")
+        lines.append(f"- {len(f.resolved)} התראות נסגרו מאז הסיכום הקודם.")
     if f.changes:
-        lines.append(f"- {len(f.changes)} שינויי תצורה ב-APIC במשמרת.")
+        lines.append(f"- {len(f.changes)} שינויי תצורה ב-APIC מאז הסיכום הקודם.")
     for inc in f.incidents[:2]:
         if inc["triggers"]:
             lines.append(f"- ייתכן ש-{inc['alerts'][0]} נגרם משינוי: {inc['triggers'][0]}.")
@@ -182,7 +185,7 @@ def fallback_summary(f: ShiftFacts) -> str:
     return "\n".join(lines)
 
 
-async def summarize(f: ShiftFacts) -> tuple[str, str]:
+async def summarize(f: DigestFacts) -> tuple[str, str]:
     """(summary, how): the model's Hebrew lines, or the fixed layout if the model is unavailable."""
     llm = get_llm("fast")
     if llm.provider == "stub":
@@ -196,11 +199,11 @@ async def summarize(f: ShiftFacts) -> tuple[str, str]:
         if text:
             return text, "model"
     except Exception as exc:
-        log.warning("handover summary by model failed, using the fixed layout: %s", exc)
+        log.warning("digest summary by model failed, using the fixed layout: %s", exc)
     return fallback_summary(f), "template"
 
 
-def _facts_json(f: ShiftFacts) -> str:
+def _facts_json(f: DigestFacts) -> str:
     d = asdict(f)
     d["start"], d["end"] = _local(f.start), _local(f.end)
     for k in ("open_alerts", "resolved", "changes", "new_findings", "certs", "incidents"):
@@ -208,17 +211,17 @@ def _facts_json(f: ShiftFacts) -> str:
     return json.dumps(d, ensure_ascii=False)
 
 
-def subject(f: ShiftFacts) -> str:
+def subject(f: DigestFacts) -> str:
     crit = sum(a["severity"] == "critical" for a in f.open_alerts)
-    return (f"העברת משמרת {_local(f.end)} | {len(f.open_alerts)} התראות פתוחות ({crit} קריטיות), "
+    return (f"סיכום מצב הסביבה {_local(f.end)} | {len(f.open_alerts)} התראות פתוחות ({crit} קריטיות), "
             f"{len(f.changes)} שינויים")
 
 
-def build_email(f: ShiftFacts, summary: str) -> EmailMessage:
+def build_email(f: DigestFacts, summary: str) -> EmailMessage:
     s = get_settings()
     msg = EmailMessage()
     msg["Subject"] = subject(f)
-    msg["From"] = s.handover_from or "the-watcher@localhost"
+    msg["From"] = s.digest_from or "the-watcher@localhost"
     msg["To"] = ", ".join(_recipients())
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain=(msg["From"].split("@")[-1] or "localhost"))
@@ -228,17 +231,17 @@ def build_email(f: ShiftFacts, summary: str) -> EmailMessage:
 
 
 def _recipients() -> list[str]:
-    return [x.strip() for x in get_settings().handover_to.replace(";", ",").split(",") if x.strip()]
+    return [x.strip() for x in get_settings().digest_to.replace(";", ",").split(",") if x.strip()]
 
 
-def _plain(f: ShiftFacts, summary: str) -> str:
-    out = [f"העברת משמרת: {_local(f.start)} עד {_local(f.end)}", "", summary, ""]
+def _plain(f: DigestFacts, summary: str) -> str:
+    out = [f"סיכום מצב הסביבה: {_local(f.start)} עד {_local(f.end)}", "", summary, ""]
     if f.open_alerts:
         out.append("התראות פתוחות:")
         out += [f"  {a['severity']} [{a['source']}] {a['title']} ({a['object']}) מאז {a['since']}"
-                + (" *חדש*" if a["new_this_shift"] else "") for a in f.open_alerts[:MAX_ITEMS]]
+                + (" *חדש*" if a["new"] else "") for a in f.open_alerts[:MAX_ITEMS]]
     if f.resolved:
-        out.append("נסגרו במשמרת:")
+        out.append("נסגרו מאז הסיכום הקודם:")
         out += [f"  {a['title']} ({a['object']}) נסגר {a['cleared']}" for a in f.resolved[:MAX_ITEMS]]
     if f.changes:
         out.append("שינויי תצורה ב-APIC:")
@@ -272,17 +275,17 @@ def _table(title: str, head: list[str], rows: list[list[str]]) -> str:
             f'<table style="border-collapse:collapse;font-size:13px">{th}{body}</table>')
 
 
-def _html(f: ShiftFacts, summary: str) -> str:
+def _html(f: DigestFacts, summary: str) -> str:
     e = html.escape
     bullets = "".join(f"<li>{e(line.lstrip('-• ').strip())}</li>" for line in summary.splitlines() if line.strip())
     parts = [
         _table("התראות פתוחות", ["חומרה", "מקור", "התראה", "אובייקט", "מאז"],
-               [[a["severity"] + (" (חדש)" if a["new_this_shift"] else ""), a["source"], a["title"], a["object"],
+               [[a["severity"] + (" (חדש)" if a["new"] else ""), a["source"], a["title"], a["object"],
                  a["since"]] for a in f.open_alerts[:MAX_ITEMS]]),
         _table("התראות קשורות ושינויים שאולי גרמו להן", ["התראות", "משותף", "שינוי אפשרי"],
                [[" + ".join(i["alerts"]), ", ".join(i["shared"]), "; ".join(i["triggers"]) or "-"]
                 for i in f.incidents[:MAX_ITEMS]]),
-        _table("נסגרו במשמרת", ["התראה", "אובייקט", "נסגר"],
+        _table("נסגרו מאז הסיכום הקודם", ["התראה", "אובייקט", "נסגר"],
                [[a["title"], a["object"], a["cleared"]] for a in f.resolved[:MAX_ITEMS]]),
         _table("שינויי תצורה ב-APIC", ["אתר", "זמן", "משתמש", "פעולה", "אובייקט", "שינוי"],
                [[c["site"], c["at"], c["user"], c["action"], c["object"], c["change"]] for c in f.changes[:MAX_ITEMS]]),
@@ -293,7 +296,7 @@ def _html(f: ShiftFacts, summary: str) -> str:
     ]
     return (f'<!DOCTYPE html><html lang="he" dir="rtl"><body dir="rtl" style="font-family:Arial,sans-serif;'
             f'color:#1b2430;text-align:right">'
-            f'<h2 style="color:#1f3b73;margin:0 0 4px">העברת משמרת</h2>'
+            f'<h2 style="color:#1f3b73;margin:0 0 4px">סיכום מצב הסביבה</h2>'
             f'<div style="color:#5b6b80">{e(_local(f.start))} עד {e(_local(f.end))}</div>'
             f'<ul style="margin:12px 0;padding-right:18px">{bullets}</ul>{"".join(parts)}'
             f'<p style="color:#8a97a8;font-size:12px;margin-top:20px">The Watcher (קריאה בלבד)</p></body></html>')
@@ -323,13 +326,13 @@ def _send_sync(msg: EmailMessage) -> None:
 async def send(msg: EmailMessage) -> None:
     s = get_settings()
     if not s.smtp_host or not _recipients():
-        raise RuntimeError("set MAMBA_SMTP_HOST and MAMBA_HANDOVER_TO to send the shift handover")
+        raise RuntimeError("set MAMBA_SMTP_HOST and MAMBA_DIGEST_TO to send the environment digest")
     await asyncio.to_thread(_send_sync, msg)
 
 
 async def run(session: AsyncSession, now: datetime | None = None, *, deliver: bool = True,
               apic: ApicFabric | None = None, avi: AviClient | None = None) -> dict[str, Any]:
-    start, end = shift_window(now)
+    start, end = digest_window(now)
     f = await collect(session, start, end, apic, avi)
     summary, how = await summarize(f)
     msg = build_email(f, summary)

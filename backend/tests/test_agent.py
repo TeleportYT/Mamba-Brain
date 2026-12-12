@@ -111,7 +111,7 @@ async def test_any_naming_convention_works():
 @respx.mock
 async def test_small_talk_needs_no_tools_and_one_call():
     script = Script(sse(text("Hi! Want me to check the critical alerts?")))
-    r, events = await ask(script, "hey there, how's the night shift going?")
+    r, events = await ask(script, "hey there, how's your day going?")
     assert len(script.bodies) == 1 and r.evidence == []
     assert answer(events) == "Hi! Want me to check the critical alerts?"
 

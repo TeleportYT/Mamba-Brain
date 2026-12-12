@@ -34,14 +34,14 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         "nightly_audit": (CronTrigger.from_crontab(s.nightly_audit_cron, timezone=s.tz),
                           f"cron '{s.nightly_audit_cron}' {s.tz}"),
     }
-    if s.handover_times.strip():
+    if s.digest_times.strip():
         from apscheduler.triggers.combining import OrTrigger
 
-        from app.engine.handover import shift_times
+        from app.engine.digest import digest_times
 
-        times = shift_times()
+        times = digest_times()
         trig = OrTrigger([CronTrigger(hour=t.hour, minute=t.minute, timezone=s.tz) for t in times])
-        triggers["shift_handover"] = (trig, "at " + ", ".join(t.strftime("%H:%M") for t in times) + f" {s.tz}")
+        triggers["environment_digest"] = (trig, "at " + ", ".join(t.strftime("%H:%M") for t in times) + f" {s.tz}")
     labels = {}
     for job_id, (trig, label) in triggers.items():
         sched.add_job(run_job, trig, args=[job_id], id=job_id, max_instances=1, coalesce=True,

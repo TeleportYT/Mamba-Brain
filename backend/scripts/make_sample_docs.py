@@ -57,8 +57,8 @@ prs.save(OUT / "HLD" / "Shop-HLD.pptx")
     "3. Escalate to Web team on-call.\n\nRollback: none required (read-only checks).\n", encoding="utf-8")
 
 # ---- Hebrew notepad (Windows-1255)
-(OUT / "Runbooks" / "הערות-משמרת.txt").write_bytes(
-    ("הערות משמרת NOC\n\n"
+(OUT / "Runbooks" / "הערות-צוות-Mamba.txt").write_bytes(
+    ("הערות צוות Mamba (L3)\n\n"
      "שינויים בחוזים (contracts) ב-ACI דורשים חלון תחזוקה ותוכנית חזרה (rollback) מתועדת.\n\n"
      "border-leaf-201 ו-border-leaf-202 הם זוג; אסור לנתב תעבורה חוזרת דרך זוג אחר (ניתוב אסימטרי).\n\n"
      "תעודת payments.corp.local מנוהלת ע\"י צוות האבטחה.\n").encode("cp1255"))

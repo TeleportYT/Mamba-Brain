@@ -73,17 +73,17 @@ async def test_incidents_api_and_watcher_tool():
     assert "sharing" in tool
 
 
-async def test_handover_lists_related_alerts_and_triggers(monkeypatch):
+async def test_digest_lists_related_alerts_and_triggers(monkeypatch):
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
 
     from app.config import get_settings
-    from app.engine import handover
+    from app.engine import digest
 
     await _ingest_fixtures()
     end = datetime.now(ZoneInfo("Asia/Jerusalem")).replace(second=0, microsecond=0)
-    monkeypatch.setattr(get_settings(), "handover_times", f"{end - timedelta(hours=8):%H:%M},{end:%H:%M}")
+    monkeypatch.setattr(get_settings(), "digest_times", f"{end - timedelta(hours=8):%H:%M},{end:%H:%M}")
     async with session_scope() as s:
-        r = await handover.run(s, deliver=False)
+        r = await digest.run(s, deliver=False)
     assert "התראות קשורות ושינויים שאולי גרמו להן" in r["text"]
     assert "שינוי אפשרי: netops-dana modification uni/infra/hpaths-101_eth1_49" in r["text"]

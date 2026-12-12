@@ -3,7 +3,7 @@
 Skipped unless MAMBA_TEST_AD_URL is set, e.g.:
   MAMBA_TEST_AD_URL=ldaps://dc1.corp.local:1636 MAMBA_TEST_AD_CA=/tmp/samba-ca.pem pytest tests/test_ldap_ad.py
 
-Directory layout seeded by ci/seed-samba.sh: alice -> NOC-Leads -> Mamba-Admins (nested),
+Directory layout seeded by ci/seed-samba.sh: alice -> Mamba-Leads -> Mamba-Admins (nested),
 bob -> Mamba-Engineers, carol in no Mamba group.
 """
 

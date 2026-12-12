@@ -1,9 +1,11 @@
 # Mamba Brain
 
-On-prem, **strictly read-only** AI teammate and NOC portal for a data-center network team running
-Cisco ACI, VMware Avi (NSX ALB) and Grafana alerting. The assistant is called **The Watcher** (the team is
-Mamba). It verifies premises against your standards documents and live state, and pushes back like a senior
-engineer instead of agreeing.
+On-prem, **strictly read-only** AI teammate for **Mamba**, the Level 3 team that owns and runs the whole
+environment. The assistant is called **The Watcher**: a senior L3 engineer that reasons across networking, load
+balancing, compute, security and observability, verifies every premise against the team's documents and live
+state, and pushes back like a senior peer instead of agreeing. It is not tied to one vendor: today it reads
+Cisco ACI (many APIC sites), Cisco NDO, VMware Avi (NSX ALB) and Grafana, and new systems are added as
+integrations.
 
 ```
 ┌──────────────── Critical Environment ─┬──── Mamba Brain (status, trace) ────┬── Suggestions to Improve ──┐
@@ -254,20 +256,21 @@ Use it to pick a faster dev model, and run it on-prem to see the real AI API's l
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
 in the trace while it waits.
 
-## Shift handover email
+## Environment digest email
 
-At each shift change (`MAMBA_HANDOVER_TIMES`, local time) The Watcher emails the incoming shift a short Hebrew
-handover (RTL HTML plus plain text) through the on-prem Exchange relay. It covers the alerts still open (new ones
-marked), the alerts that cleared during the shift, the APIC configuration changes on every site during the shift,
-the audit findings opened, and the Avi certificates expiring within `MAMBA_HANDOVER_CERT_DAYS` (14). The facts are
-collected without the model. The model (`MAMBA_LLM_FAST_MODEL` if set) only writes the few summary lines, and if it
-is unavailable a fixed Hebrew layout is used, so a handover is never skipped. Sources that couldn't be read are
-named in the email.
+At the times you choose (`MAMBA_DIGEST_TIMES`, local time, e.g. `08:00` or `08:00,17:00`) The Watcher emails the
+team a short Hebrew briefing (RTL HTML plus plain text) through the on-prem Exchange relay: what changed and what
+needs attention since the previous digest. It covers the alerts still open (new ones marked), the alerts that
+cleared, the APIC configuration changes on every site, related alerts and the changes that may have caused them,
+the audit findings opened, and the Avi certificates expiring within `MAMBA_DIGEST_CERT_DAYS` (14). The facts are
+collected without the model. The model (`MAMBA_LLM_FAST_MODEL` if set) only writes the few summary lines, like a
+senior colleague's briefing, and if it is unavailable a fixed Hebrew layout is used, so a digest is never skipped.
+Sources that couldn't be read are named in the email.
 
-Set `MAMBA_SMTP_HOST`, `MAMBA_HANDOVER_FROM` and `MAMBA_HANDOVER_TO` (internal addresses only). If the relay needs
+Set `MAMBA_SMTP_HOST`, `MAMBA_DIGEST_FROM` and `MAMBA_DIGEST_TO` (internal addresses only). If the relay needs
 a login, put `username` and `password` in OpenBao `secret/mamba/smtp`. Admins can see the email without sending
-it at `GET /api/handover/preview` and send one now with `POST /api/handover/send`. It also appears as the
-`shift_handover` job in the Jobs drawer. The preflight probes the relay's port.
+it at `GET /api/digest/preview` and send one now with `POST /api/digest/send`. It also appears as the
+`environment_digest` job in the Jobs drawer. The preflight probes the relay's port.
 
 ## Large fabrics: what reaches the model and the APICs
 
@@ -309,14 +312,14 @@ is no login POST. If NDO names the sites differently from `MAMBA_APIC_SITES`, ma
 
 ## Alert correlation
 
-Open alerts are grouped into incidents so the shift sees one problem instead of five alerts. Two alerts join
+Open alerts are grouped into incidents so the team sees one problem instead of five alerts. Two alerts join
 when they share an anchor (the same fabric node, interface, BD/EPG/application profile, Avi virtual service or
 pool, or an EPG where that pool's members are learned) and started within `MAMBA_CORRELATION_WINDOW_H` (6) hours
 of each other. APIC configuration changes made up to `MAMBA_CORRELATION_CHANGE_LEAD_MIN` (120) minutes before an
 incident started, on one of its objects, are listed as possible triggers. The grouping is deterministic, and
 every link names the shared object, so an engineer can check it. The model only explains it: The Watcher
 reads it with the `correlated_incidents` tool. It is also served at `GET /api/incidents`, in the MCP tool
-`get_correlated_incidents`, and in the handover email.
+`get_correlated_incidents`, and in the environment digest email.
 
 ## Documents and PDFs
 
@@ -364,7 +367,7 @@ and nothing leaves on-prem.
   answers. The last 7 days are also in `/api/brain/status`.
 - `GET /api/feedback` and `GET /api/feedback/eval-draft` (admin): the thumbs-down questions as a draft eval set
   in the `backend/evals` format. Fill in `facts` from each note and run it on-prem with
-  `python -m app.evals --set <file>`, so the evals grow from real NOC questions.
+  `python -m app.evals --set <file>`, so the evals grow from real questions from the team.
 
 ## Backup, restore and upgrades
 
