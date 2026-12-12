@@ -183,7 +183,7 @@ services:
   # TLS termination for UI, API, SSE and MCP. Certs: ./tls (see tls/README.md).
   proxy:
     image: nginx:1.27-alpine
-    ports: ["443:443", "80:80"]
+    ports: ["${MAMBA_HTTPS_PORT:-443}:443", "${MAMBA_HTTP_PORT:-80}:80"]
     volumes:
       - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./tls/server.crt:/etc/nginx/tls/server.crt:ro

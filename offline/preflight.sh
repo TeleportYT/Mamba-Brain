@@ -59,7 +59,9 @@ if have docker; then
   docker info >/dev/null 2>&1 || row FAIL docker-daemon "not reachable (run as root or a docker-group user)"
 elif have podman; then row WARN docker "only podman found: compose needs docker (or podman-compose, untested)"
 else row FAIL docker "not installed"; fi
-for port in 443 80; do
+envport() { [[ -f "$ENV_FILE" ]] && grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/"//g'; }
+HTTPS_PORT=$(envport MAMBA_HTTPS_PORT); HTTP_PORT=$(envport MAMBA_HTTP_PORT)
+for port in "${HTTPS_PORT:-443}" "${HTTP_PORT:-80}"; do
   if { have ss && ss -ltnH "sport = :$port" 2>/dev/null | grep -q .; } \
      || timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
     if (( UPGRADE )); then row PASS "port:$port" "in use by the running Mamba (upgrade)"
