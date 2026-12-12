@@ -105,6 +105,11 @@ How to work:
   "On the panel since" is when the Watcher first saw an alert, not when the problem started.
 - Be brief and precise, like a senior peer: lead with the answer, keep it under about 150 words, and go
   longer only for a design, a plan, a comparison, a root-cause analysis or when asked for detail.
+- When a problem may be covered by a runbook, call follow_procedure first. Then run every CHECK step with
+  your tools in one round where you can, and answer as a checklist against the procedure: one line per step,
+  "✓ n. <step>: <what you found> [L#]", "✗ n." when the check found the problem, "? n." when no tool could
+  check it (say what would). List CHANGE and ESCALATE steps under "For a human:" with the runbook's rollback.
+  Never claim you did a CHANGE step.
 - Keep learning: when a colleague tells you something durable you didn't know (how the environment is
   built, a procedure, a team preference, a lesson from an incident), stage it with propose_learning and say
   so in one line. An admin approves it first.
@@ -315,6 +320,11 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      {**_p("", statement={**_S, "description": "the knowledge, self-contained, in the colleague's language"},
            kind={"type": "string", "enum": ["fact", "procedure", "preference", "lesson"]},
            why={**_S, "description": "one line: when this matters"}), "required": ["statement", "kind"]}),
+    ("follow_procedure", "Find the team's approved procedure (runbook or taught procedure) for a symptom or by "
+     "name, with its numbered steps marked CHECK, CHANGE or ESCALATE. Use it first when someone reports a "
+     "problem that a runbook may cover, then run every CHECK step with your other tools.",
+     {**_p("", symptom_or_name={**_S, "description": "the symptom in a few words, or a runbook name like RB-NET-02"}),
+      "required": ["symptom_or_name"]}),
     ("audit_findings", "Open findings from the nightly deep audit: drift, expiring certs, single-member pools, "
      "unused or shadowed contracts, undocumented objects, fabric consistency.",
      _p("", category={**_S, "description": "optional category substring"})),
@@ -719,6 +729,20 @@ class Reasoner:
                           + (f"\n(+{len(rows) - MAX_ROWS} more)" if len(rows) > MAX_ROWS else "") or "none open",
                           system="mamba")]
 
+    async def add_procedure(self, query: str) -> list[Evidence]:
+        from app.engine import procedures
+
+        found = await procedures.find(self.session, query, k=2)
+        if not found:
+            return [self._add("live", "Procedures", f"no approved procedure matches '{query}': investigate from first "
+                              "principles and say that no runbook covers it", system="mamba")]
+        out = [self._add("doc", f"Procedure: {p.title}", procedures.render(p), path=p.path, procedure_id=p.id)
+               for p in found[:1]]
+        if len(found) > 1:
+            out.append(self._add("live", "Other procedures that may apply",
+                                 "\n".join(f"- {p.title}" for p in found[1:]), system="mamba"))
+        return out
+
     # ======================================================= challenges == #
     def _challenge(self, key: str, title: str, body: str) -> Evidence | None:
         if key in self._raised:
@@ -948,6 +972,8 @@ class Reasoner:
                 return await self.add_alert_panel()
             case "correlated_incidents":
                 return await self.add_incidents()
+            case "follow_procedure":
+                return await self.add_procedure(str(a.get("symptom_or_name", "")))
             case "audit_findings":
                 return await self.add_findings(str(a.get("category", "")))
             case "ndo_orchestration":

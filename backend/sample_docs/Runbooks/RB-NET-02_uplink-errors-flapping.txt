@@ -1,0 +1,15 @@
+RB-NET-02  Uplink errors or a flapping fabric link
+
+Symptoms: CRC / input errors rising on a leaf or border-leaf uplink, interface going up and down, recurring
+ACI fault F0532 (port down) on the same port, packet loss for one tenant behind one leaf pair.
+
+1. Check the ACI faults on the node and port (critical and major, then include minor) and when they started.
+2. Check whether the alert keeps coming back (proactive insights: recurring alerts) and how many times this week.
+3. Check the fabric inventory for the node: role, pod, software version and fabric state.
+4. Check the APIC audit log for changes on that node or interface in the last 24 hours.
+5. Check the interface error counters and alerts in Prometheus or Grafana for the port.
+6. Check ServiceNow for an open change or incident on the device (an optic or cable swap may already be planned).
+7. If errors are on one side only, replace the optic or patch cable during a change window (field engineer).
+8. Escalate to the DC vendor TAC if the errors continue after the optic and cable are replaced.
+
+Rollback: re-seat the original optic if the replacement makes it worse.
