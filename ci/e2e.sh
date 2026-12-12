@@ -13,7 +13,11 @@ cd "$ROOT"
 export MAMBA_VERSION="${MAMBA_VERSION:-ci}"
 # The proxy's host ports: 443/80 unless something on this machine already holds them (seen on a GitHub
 # runner), then 9443/9080. Only the host side moves; inside the stack nothing changes.
-busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# A listener on any address counts (a runner held 443 on a non-loopback IP, so a connect to 127.0.0.1 missed it).
+busy() {
+  if command -v ss >/dev/null; then ss -ltnH "sport = :$1" 2>/dev/null | grep -q . && return 0; fi
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
 HTTPS_PORT="${E2E_HTTPS_PORT:-$(busy 443 && echo 9443 || echo 443)}"
 HTTP_PORT="${E2E_HTTP_PORT:-$(busy 80 && echo 9080 || echo 80)}"
 [[ "$HTTPS_PORT" == 443 ]] || { echo "port 443 is in use on this host:"; (sudo ss -ltnp 2>/dev/null || ss -ltn) | grep -E ':(443|80) ' || true; }
