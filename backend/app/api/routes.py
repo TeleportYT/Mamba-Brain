@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -13,12 +14,13 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
+from app import metrics
 from app.auth.ad_ldap import AuthError, Principal, authenticate, current_user, issue_token, require_admin
 from app.config import get_settings
 from app.connectors.grafana import parse_webhook, verify_webhook
 from app.db import get_session, session_scope
 from app.engine import critical_triage as triage
-from app.engine.reasoning import Reasoner, close_clients
+from app.engine.reasoning import Reasoner, _language, close_clients
 from app.events import audit, get_bus
 from app.ingestion.embedder import upsert_document
 from app.ingestion.parsers import ParsedDoc, Section, detect_language
@@ -204,7 +206,7 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
             s.add(ChatTurn(conversation_id=conv, username=user.username, role="user", content=body.message))
             await s.commit()
             r = Reasoner(s)
-            answer, citations = [], []
+            answer, citations, error, started = [], [], "", time.monotonic()
             yield {"event": "meta", "data": json.dumps({"conversation_id": conv})}
             try:
                 async for ev in r.run(body.message, [{"role": h.role, "content": h.content} for h in hist]):
@@ -212,10 +214,13 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
                         answer.append(ev["text"])
                     elif ev["type"] == "citations":
                         citations = ev["citations"]
+                    elif ev["type"] == "error":
+                        error = str(ev.get("message", "error"))
                     yield {"event": ev["type"], "data": json.dumps(ev, default=str)}
             except Exception as exc:  # never drop the stream silently ("Load failed" in Safari)
                 log.exception("chat failed")
                 msg = f"{type(exc).__name__}: {exc}"[:300]
+                error = msg
                 yield {"event": "error", "data": json.dumps({"type": "error", "message": msg})}
                 yield {"event": "done", "data": json.dumps({"type": "done"})}
             finally:
@@ -224,6 +229,8 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
                             citations=citations, trace=r.trace)
             s.add(turn)
             await audit(s, user.username, "chat", conv, question=body.message[:500])
+            await metrics.record(s, r, source="ui", username=user.username, started=started, turn_id=turn.id,
+                                 error=error, language=_language(body.message))
             # after "done": the id the UI rates the answer by (POST /api/chat/turns/{id}/feedback)
             yield {"event": "saved", "data": json.dumps({"type": "saved", "turn_id": turn.id})}
 
@@ -265,18 +272,29 @@ async def _run_mamba_task(task_id: int) -> None:
         s.add(t)
         await s.commit()
         r = Reasoner(s)
-        out = []
+        out, error, started = [], "", time.monotonic()
         try:
             prompt = t.detail if t.detail.startswith(t.title) else f"{t.title}\n{t.detail}".strip()
             async for ev in r.run(prompt):
                 if ev["type"] == "token":
                     out.append(ev["text"])
+                elif ev["type"] == "error":
+                    error = str(ev.get("message", "error"))
         finally:
             await close_clients(r)
+        await metrics.record(s, r, source="task", username=t.created_by, started=started, error=error)
         t.result, t.status = "".join(out), "done"
         s.add(t)
         await s.commit()
     await get_bus().publish("task.done", {"id": task_id})
+
+
+# -------------------------------------------------------------- metrics --- #
+@router.get("/metrics/usage")
+async def usage_metrics(days: int = 30, user: Principal = Depends(current_user),
+                        session: AsyncSession = Depends(get_session)):
+    """Local usage numbers (no egress). Admins also get the per-person breakdown."""
+    return await metrics.usage(session, max(1, min(days, 365)), per_user=user.is_admin)
 
 
 # ----------------------------------------------------------- incidents --- #
