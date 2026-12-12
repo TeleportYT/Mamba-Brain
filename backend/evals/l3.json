@@ -1,5 +1,5 @@
 {
- "about": "L3 set: questions a Level 3 team asks across technologies (fabric, load balancers, firewalls, DNS/IPAM, Kubernetes, monitoring, ITSM, runbooks) plus the read-only and honesty boundaries. Facts come from the synthetic simulator only (app/connectors/fixtures.py, app/sim/integrations.py, sample_docs); tests/test_eval_sets.py checks every fact still exists there. `area` groups results by technology. `tools_any`: in agent mode at least one called tool must start with one of these prefixes (the answer must come from the right system, not a guess). `env` is applied before the run (defaults only: your shell wins). Use it as a dev set: fix the brain in general, never tune prompts to these exact questions.",
+ "about": "L3 set: questions a Level 3 team asks across technologies (fabric, load balancers, firewalls, DNS/IPAM, Kubernetes, monitoring, ITSM, runbooks) plus the read-only and honesty boundaries. Facts come from the synthetic simulator only (app/connectors/fixtures.py, app/sim/integrations.py, app/engine/history.py demo history, sample_docs); tests/test_eval_sets.py checks every fact still exists there. `area` groups results by technology. `tools_any`: in agent mode at least one called tool must start with one of these prefixes (the answer must come from the right system, not a guess). `env` is applied before the run (defaults only: your shell wins). Use it as a dev set: fix the brain in general, never tune prompts to these exact questions.",
  "env": {
   "MAMBA_INTEGRATIONS_SIM": "inproc"
  },
@@ -17,6 +17,24 @@
    ],
    "tools_any": [
     "x_servicenow"
+   ]
+  },
+  {
+   "area": "network+history",
+   "q": "Has leaf-101 eth1/49 gone down before, and what fixed it last time?",
+   "facts": [
+    [
+     "QSFP",
+     "optic"
+    ],
+    [
+     "CHG0004112",
+     "replaced"
+    ]
+   ],
+   "tools_any": [
+    "seen_before",
+    "critical_alerts_panel"
    ]
   },
   {

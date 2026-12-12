@@ -4,6 +4,7 @@
 x-sim-env: &sim-env
   MAMBA_DEMO_MODE: "false"
   MAMBA_AUTH_MODE: demo
+  MAMBA_SEED_DEMO_HISTORY: "true"   # synthetic past incidents for "seen this before"
   MAMBA_APIC_URL: https://sim:8443
   # two ACI sites, each its own APIC cluster (both use the shared secret/mamba/apic cert)
   MAMBA_APIC_SITES: DC1=https://sim:8443,DC2=https://sim:8446

@@ -59,7 +59,11 @@ async def test_scheduler_fires_jobs_on_their_trigger(monkeypatch):
     assert labels["aci_critical"] == "every 1 s"
     sched.start()
     try:
-        await asyncio.sleep(2.5)
+        for _ in range(100):  # the first run fires after 1 s; earlier tests may leave thousands of alerts to clear
+            await asyncio.sleep(0.1)
+            row = await _row("aci_critical")
+            if row and row.last_run and (before is None or before.last_run is None or row.last_run > before.last_run):
+                break
         await worker._sync_rows(sched, labels)
     finally:
         sched.shutdown(wait=False)

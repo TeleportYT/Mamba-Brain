@@ -159,6 +159,10 @@ async def ingest(session: AsyncSession, source: AlertSource, observations: list[
     if full_snapshot:
         for fp, a in existing.items():
             if fp not in seen and a.state != AlertState.resolved:
+                if a.state == AlertState.verified:  # a real problem that cleared: remember it ("seen this before")
+                    from app.engine.history import record
+
+                    session.add(record(a, now))
                 a.state = AlertState.resolved
                 a.consecutive_seen = 0
                 a.transitions = [*a.transitions, {"at": now.isoformat(), "to": "down"}][-20:]
@@ -174,6 +178,10 @@ async def resolve_fingerprints(session: AsyncSession, fingerprints: list[str]) -
     for fp in fingerprints:
         a = (await session.exec(select(Alert).where(Alert.fingerprint == fp))).first()
         if a and a.state != AlertState.resolved:
+            if a.state == AlertState.verified:
+                from app.engine.history import record
+
+                session.add(record(a, _now()))
             a.state = AlertState.resolved
             a.consecutive_seen = 0
             a.transitions = [*(a.transitions or []), {"at": _now().isoformat(), "to": "down"}][-20:]

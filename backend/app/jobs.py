@@ -19,13 +19,16 @@ from app.models import AlertSource, WatcherJob
 
 
 async def aci_critical() -> str:
+    from app.engine import history
+
     apic = ApicFabric.from_settings()
     try:
         obs = await triage.collect_aci(apic)
+        async with session_scope() as s:
+            res = str(await triage.ingest(s, AlertSource.aci, obs))
+            await history.enrich(s, apic)  # APIC changes just before each cleared incident (often the fix)
     finally:
         await apic.aclose()
-    async with session_scope() as s:
-        res = str(await triage.ingest(s, AlertSource.aci, obs))
     if apic.errors:
         res += " | unreachable sites: " + "; ".join(f"{k}: {v}" for k, v in apic.errors.items())
     return res

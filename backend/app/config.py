@@ -178,6 +178,7 @@ class Settings(BaseSettings):
     schedule_job_min_minutes: int = 1  # overrides of built-in jobs (pollers)
     schedule_max: int = 50
     schedule_keep_runs: int = 30
+    seed_demo_history: bool = False  # simulator rehearsal: synthetic past incidents (always on in demo mode)
 
     @property
     def sqlalchemy_url(self) -> str:
