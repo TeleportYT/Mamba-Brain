@@ -13,6 +13,7 @@
   --color-major: #ff9f43;
   --color-warn: #f7d154;
   --color-info: #8fb0ff;
+  --color-ok: #3ddc97;
   --color-edge-2: #1e3d6b;
   /* System font stacks only: nothing is fetched at runtime (air-gapped). */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Hebrew", Arial, sans-serif;

@@ -107,3 +107,33 @@ def test_brain_map():
         assert all("://" not in x["host"] for x in m["connectors"])  # hosts only, never full URLs
     with _client() as anon:  # fresh client: no session cookie
         assert anon.get("/api/brain/map").status_code == 401
+
+
+def test_citation_opens_the_exact_passage():
+    import asyncio
+
+    from app.db import session_scope
+    from app.ingestion.smb_watcher import index_once
+
+    async def index():
+        async with session_scope() as s:
+            await index_once(s)
+
+    asyncio.run(index())
+    with _client() as c:
+        h = _login(c)
+        q = {"message": "What is our standard for BD ARP flooding?"}
+        with c.stream("POST", "/api/chat", headers=h, json=q) as r:
+            body = "".join(r.iter_text())
+        cites = [x for line in body.splitlines() if line.startswith("data:") and '"citations"' in line
+                 for x in json.loads(line[5:])["citations"]]
+        doc = next(x for x in cites if x["kind"] == "doc" and x["source"].get("chunk_id"))
+        r = c.get(f"/api/kb/chunks/{doc['source']['chunk_id']}?around=1", headers=h)
+        assert r.status_code == 200
+        p = r.json()
+        assert p["chunk"]["id"] == doc["source"]["chunk_id"] and p["chunk"]["text"]
+        assert doc["body"][:200] in p["chunk"]["text"]  # the cited text is this passage
+        assert p["document"]["path"] == doc["source"]["path"] and p["document"]["title"]
+        assert all(x["ordinal"] < p["chunk"]["ordinal"] for x in p["before"])
+        assert all(x["ordinal"] > p["chunk"]["ordinal"] for x in p["after"])
+        assert c.get("/api/kb/chunks/99999999", headers=h).status_code == 404

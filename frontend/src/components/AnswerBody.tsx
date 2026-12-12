@@ -1,0 +1,68 @@
+"use client";
+import ReactMarkdown from "react-markdown";
+import type { Citation } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+const VERDICT = /^\s*\*\*Verdict:\*\*\s*(Confirmed|Partly|Contradicted|Unverifiable)\b[\s.:,—-]*/i;
+const VERDICT_STYLE: Record<string, string> = {
+  confirmed: "border-ok/50 bg-ok/10 text-ok",
+  partly: "border-major/50 bg-major/10 text-major",
+  contradicted: "border-crit/50 bg-crit/10 text-crit",
+  unverifiable: "border-edge bg-panel text-muted",
+};
+const KIND_STYLE: Record<Citation["kind"], string> = {
+  doc: "border-info/40 text-info hover:bg-info/10",
+  live: "border-accent/40 text-accent hover:bg-accent/10",
+  challenge: "border-major/40 text-major hover:bg-major/10",
+};
+
+/** [S1] / [L2] / [C3] -> markdown links the renderer turns into buttons (skips refs that are already links). */
+export function linkCitations(md: string): string {
+  return md.replace(/\[([SLC]\d+)\](?!\()/g, "[$1](#cite-$1)");
+}
+
+export function CiteChip({ c, onOpen, long = false }: { c: Citation; onOpen: (c: Citation) => void; long?: boolean }) {
+  return (
+    <button type="button" onClick={() => onOpen(c)} title={c.title}
+            className={cn("rounded border px-1 py-px align-baseline font-mono text-[10px] leading-none transition-colors",
+              KIND_STYLE[c.kind])}>
+      {long ? `[${c.ref}] ${c.title.length > 38 ? c.title.slice(0, 38) + "…" : c.title}` : c.ref}
+    </button>
+  );
+}
+
+/** An answer: the verdict as a badge first, then the text with every citation clickable. */
+export function AnswerBody({ content, citations, onOpen }: {
+  content: string; citations: Citation[]; onOpen: (c: Citation) => void;
+}) {
+  const m = content.match(VERDICT);
+  const verdict = m?.[1];
+  const rest = m ? content.slice(m[0].length) : content;
+  const byRef = new Map(citations.map((c) => [c.ref, c]));
+  return (
+    <div className="prose-mamba">
+      {verdict && (
+        <span className={cn("me-1.5 inline-block rounded border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wider",
+          VERDICT_STYLE[verdict.toLowerCase()])}>
+          {verdict}
+        </span>
+      )}
+      <ReactMarkdown
+        components={{
+          // keep the verdict's reason on the badge's line
+          p: ({ children, node }) => (verdict && node?.position?.start.offset === 0
+            ? <span>{children}</span> : <p>{children}</p>),
+          a: ({ href, children }) => {
+            const ref = href?.startsWith("#cite-") ? href.slice(6) : null;
+            const c = ref ? byRef.get(ref) : undefined;
+            if (ref && c) return <CiteChip c={c} onOpen={onOpen} />;
+            if (ref) return <span className="font-mono text-[10px] text-muted">[{ref}]</span>;
+            return <a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>;
+          },
+        }}
+      >
+        {linkCitations(rest)}
+      </ReactMarkdown>
+    </div>
+  );
+}
