@@ -206,6 +206,7 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
             s.add(ChatTurn(conversation_id=conv, username=user.username, role="user", content=body.message))
             await s.commit()
             r = Reasoner(s)
+            r.asked_by, r.conversation_id = user.username, conv
             answer, citations, error, started = [], [], "", time.monotonic()
             yield {"event": "meta", "data": json.dumps({"conversation_id": conv})}
             try:
@@ -452,6 +453,54 @@ async def review_proposal(pid: int, decision: str, body: ReviewIn | None = None,
                        doc_type="memory", title=parsed.title, language=parsed.language, size_bytes=len(p.content))
         await upsert_document(session, doc, parsed)
     await audit(session, admin.username, f"memory.{decision}", str(pid))
+    return p
+
+
+# ------------------------------------------------------------ knowledge --- #
+class TeachIn(BaseModel):
+    content: str
+    kind: str = "fact"  # fact | procedure | preference | lesson
+    tags: list[str] = []
+
+
+@router.post("/knowledge/teach")
+async def teach(body: TeachIn, user: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """Teach The Watcher something. It is staged for an admin to approve, like every other kind of learning."""
+    from app.engine import learning
+
+    if body.kind not in learning.KINDS:
+        raise HTTPException(400, f"kind must be one of {', '.join(learning.KINDS)}")
+    try:
+        p = await learning.stage(session, body.content, body.kind, "taught", user.username, body.tags)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await get_bus().publish("memory.proposed", {"id": p.id, "by": user.username})
+    return p
+
+
+@router.get("/knowledge/learned")
+async def knowledge_learned(kind: str = "", _: Principal = Depends(current_user),
+                            session: AsyncSession = Depends(get_session)):
+    """What The Watcher has learned (approved), by kind and source, and how often answers used each item."""
+    from app.engine import learning
+
+    return await learning.learned(session, kind)
+
+
+class RetireIn(BaseModel):
+    note: str = ""
+
+
+@router.post("/knowledge/{pid}/retire")
+async def knowledge_retire(pid: int, body: RetireIn | None = None, admin: Principal = Depends(require_admin),
+                           session: AsyncSession = Depends(get_session)):
+    """Take a learned item out of the knowledge base when it is wrong or out of date."""
+    from app.engine import learning
+
+    p = await learning.retire(session, pid, admin.username, (body or RetireIn()).note)
+    if not p:
+        raise HTTPException(404, "no approved knowledge item with that id")
+    await audit(session, admin.username, "knowledge.retire", str(pid))
     return p
 
 

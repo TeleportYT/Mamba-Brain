@@ -105,6 +105,9 @@ How to work:
   "On the panel since" is when the Watcher first saw an alert, not when the problem started.
 - Be brief and precise, like a senior peer: lead with the answer, keep it under about 150 words, and go
   longer only for a design, a plan, a comparison, a root-cause analysis or when asked for detail.
+- Keep learning: when a colleague tells you something durable you didn't know (how the environment is
+  built, a procedure, a team preference, a lesson from an incident), stage it with propose_learning and say
+  so in one line. An admin approves it first.
 - Stop calling tools once you have what you need. Then answer.
 
 {_RULES}
@@ -304,6 +307,14 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "which are in a template but missing on the APIC (not deployed) and which NDO made but no template has any "
      "more (orphaned). Use for 'who owns this object', 'is it stretched', 'is the template deployed'.",
      _p("", tenant=_S, name_contains=_S, site=_SITE)),
+    ("propose_learning", "Stage something durable you learned from a colleague in THIS conversation (a fact about "
+     "the environment, a procedure, a team preference or a lesson from an incident) as team knowledge. An admin "
+     "approves it before it is used. Only for things a colleague stated or confirmed, not your own guesses, and "
+     "never for live state that changes (alerts, health). At most 2 per answer; say in your reply that you "
+     "proposed it.",
+     {**_p("", statement={**_S, "description": "the knowledge, self-contained, in the colleague's language"},
+           kind={"type": "string", "enum": ["fact", "procedure", "preference", "lesson"]},
+           why={**_S, "description": "one line: when this matters"}), "required": ["statement", "kind"]}),
     ("audit_findings", "Open findings from the nightly deep audit: drift, expiring certs, single-member pools, "
      "unused or shadowed contracts, undocumented objects, fabric consistency.",
      _p("", category={**_S, "description": "optional category substring"})),
@@ -337,6 +348,9 @@ class Reasoner:
         self._raised: set[str] = set()
         self.ndo: Any = None  # NdoClient, opened on first use
         self.rest: dict[str, Any] = {}  # config-only integrations: ReadOnlyClient per integration, on first use
+        self.asked_by = ""  # who is asking (for knowledge The Watcher proposes)
+        self.conversation_id = ""
+        self.proposed: list[int] = []  # knowledge proposals staged in this answer
         # where the time goes: one entry per model round, plus when the user saw the first words
         self.timing: dict[str, Any] = {"rounds": [], "first_words_s": None, "total_s": None}
         self.context_used = 0  # characters of tool results sent to the model in this answer
@@ -844,6 +858,30 @@ class Reasoner:
 
         return integrations.describe()
 
+    async def add_learning(self, statement: str, kind: str, why: str = "") -> list[Evidence]:
+        from app.engine import learning
+
+        if len(self.proposed) >= learning.MAX_PER_ANSWER:
+            return [self._add("live", "Knowledge proposal", "not staged: at most "
+                              f"{learning.MAX_PER_ANSWER} proposals per answer", system="mamba")]
+        text_ = statement.strip() + (f"\n\nWhy it matters: {why.strip()}" if why.strip() else "")
+        if self.asked_by:
+            text_ += f"\n(Told to The Watcher by {self.asked_by}.)"
+        try:
+            p = await learning.stage(self.session, text_, kind, "watcher", learning.WATCHER,
+                                     [f"from:{self.asked_by}"] if self.asked_by else [], self.conversation_id)
+        except ValueError as exc:
+            return [self._add("live", "Knowledge proposal", f"not staged: {exc}", system="mamba")]
+        self.proposed.append(p.id or 0)
+        try:
+            from app.events import get_bus
+
+            await get_bus().publish("memory.proposed", {"id": p.id, "by": learning.WATCHER})
+        except Exception:  # noqa: S110 - the proposal is saved; the live event is a nicety
+            pass
+        return [self._add("live", "Knowledge proposal", f"staged as proposal #{p.id} ({kind}); an admin reviews it "
+                          "in Memory before The Watcher uses it", system="mamba", proposal_id=p.id)]
+
     async def add_rest(self, tool: str, args: dict[str, Any]) -> list[Evidence]:
         """A config-only integration endpoint (MAMBA_INTEGRATIONS_DIR): GET, keep the declared fields, cap rows."""
         from app import integrations
@@ -914,6 +952,9 @@ class Reasoner:
                 return await self.add_findings(str(a.get("category", "")))
             case "ndo_orchestration":
                 return await self.add_ndo(str(a.get("tenant", "")), str(a.get("name_contains", "")), s)
+        if name == "propose_learning":
+            return await self.add_learning(str(a.get("statement", "")), str(a.get("kind", "fact")),
+                                           str(a.get("why", "")))
         if name.startswith("x_"):
             return await self.add_rest(name, a)
         raise ValueError(f"unknown tool {name!r}")
