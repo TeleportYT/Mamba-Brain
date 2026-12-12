@@ -53,6 +53,13 @@ export interface BrainMap {
   connectors: { kind: string; name: string; host: string; job: string; last_run: string | null; status: string; enabled: boolean }[];
   memory_approved: number; demo_mode: boolean;
 }
+export interface UsageMetrics {
+  days: number; questions: number; users: number; failed: number; failure_rate: number;
+  latency_s: { median: number | null; p90: number | null; first_words_median: number | null };
+  under_30s: number | null; retries: number; tools: Record<string, number>;
+  feedback: { up: number; down: number; rated_share: number; satisfaction: number | null };
+  daily: { day: string; questions: number; users: number; failed: number; median_s: number | null; up: number; down: number }[];
+}
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
 export interface PassageChunk { id: number; ordinal: number; text: string; meta: Record<string, unknown> }
 export interface Passage {
@@ -100,6 +107,7 @@ export const api = {
   alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
   incidents: () => req<Incident[]>("/api/incidents"),
   brainMap: () => req<BrainMap>("/api/brain/map"),
+  usage: (days = 30) => req<UsageMetrics>(`/api/metrics/usage?days=${days}`),
   suggestions: () => req<{ suggestions: Suggestion[]; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
   suggestionAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) =>
     req<{ suggestion: Suggestion; prompt?: string }>(`/api/suggestions/${id}/${action}`, {
