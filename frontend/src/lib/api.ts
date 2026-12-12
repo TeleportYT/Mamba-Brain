@@ -138,7 +138,8 @@ export const api = {
   watchers: () => req<WatcherJob[]>("/api/watchers"),
   toggleWatcher: (id: string, enabled: boolean) =>
     req<WatcherJob>(`/api/watchers/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
-  runWatcher: (id: string) => req(`/api/watchers/${id}/run`, { method: "POST" }),
+  runWatcher: (id: string) => req<{ queued: string; runs_in: "worker" | "api" }>(`/api/watchers/${id}/run`, { method: "POST" }),
+  workerStatus: () => req<{ worker: "up" | "down" | "unknown"; detail?: string; last_seen?: string }>("/api/watchers/status"),
   rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
       method: "POST", body: JSON.stringify({ rating, reason, correction, comment }),

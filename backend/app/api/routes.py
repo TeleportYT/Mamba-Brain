@@ -564,20 +564,39 @@ async def patch_watcher(job_id: str, body: WatcherPatch, admin: Principal = Depe
     return w
 
 
+async def _worker_state() -> dict:
+    """Is the scheduler process alive? It refreshes a heartbeat in Redis every 30 s."""
+    if await get_bus()._r() is None:
+        return {"worker": "unknown", "detail": "no Redis: jobs run only from Run now, inside the API"}
+    beat = (await get_bus().get_state("worker")).get("worker")
+    if not beat:
+        return {"worker": "down", "detail": "no heartbeat for 90 s: the worker container is not running "
+                "(docker compose ps worker; docker compose logs worker). Scheduled jobs are NOT running."}
+    return {"worker": "up", "last_seen": beat.get("at"), "jobs": beat.get("jobs")}
+
+
+@router.get("/watchers/status")
+async def watchers_status(_: Principal = Depends(current_user)):
+    return await _worker_state()
+
+
 @router.post("/watchers/{job_id}/run")
-async def run_watcher(job_id: str, admin: Principal = Depends(require_admin),
+async def run_watcher(job_id: str, bg: BackgroundTasks, admin: Principal = Depends(require_admin),
                       session: AsyncSession = Depends(get_session)):
+    from app.jobs import run_job
+
     if job_id not in JOBS:
         raise HTTPException(404)
-    r = await get_bus()._r()
-    if r is None:
-        from app.jobs import run_job
-
-        await run_job(job_id, force=True)
-    else:
+    state = await _worker_state()
+    if state["worker"] == "up":
+        r = await get_bus()._r()
         await r.rpush("mamba:commands", json.dumps({"run": job_id}))
-    await audit(session, admin.username, "watcher.run", job_id)
-    return {"queued": job_id}
+        where = "worker"
+    else:  # no worker to pick it up: run it here so Run now always runs
+        bg.add_task(run_job, job_id, force=True)
+        where = "api"
+    await audit(session, admin.username, "watcher.run", job_id, where=where)
+    return {"queued": job_id, "runs_in": where, **state}
 
 
 @router.get("/audit-log")

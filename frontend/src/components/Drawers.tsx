@@ -50,12 +50,39 @@ export function KnowledgeBaseDrawer({ open, onOpenChange }: { open: boolean; onO
 
 export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: boolean; onOpenChange: (b: boolean) => void; isAdmin: boolean }) {
   const [jobs, setJobs] = useState<WatcherJob[]>([]);
-  const load = () => api.watchers().then(setJobs).catch(() => setJobs([]));
-  useEffect(() => { if (open) void load(); }, [open]);
+  const [worker, setWorker] = useState<{ worker: string; detail?: string; last_seen?: string } | null>(null);
+  const [queued, setQueued] = useState<Record<string, string>>({});
+  const load = () => {
+    api.watchers().then(setJobs).catch(() => setJobs([]));
+    api.workerStatus().then(setWorker).catch(() => setWorker(null));
+  };
+  // refresh while open, so a job that just ran (scheduled or Run now) shows its new result
+  useEffect(() => {
+    if (!open) return;
+    void load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [open]);
+  const runNow = async (id: string) => {
+    setQueued((q) => ({ ...q, [id]: "starting…" }));
+    try {
+      const r = await api.runWatcher(id);
+      setQueued((q) => ({ ...q, [id]: r.runs_in === "api" ? "running in the API (worker down)" : "sent to the worker" }));
+    } catch {
+      setQueued((q) => ({ ...q, [id]: "could not start" }));
+    }
+    setTimeout(() => setQueued((q) => { const n = { ...q }; delete n[id]; return n; }), 15000);
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent side title="Scheduled Jobs">
-        <p className="mb-4 text-xs text-muted">All jobs are read-only. {isAdmin ? "" : "Only Mamba-Admins can toggle or run jobs."}</p>
+        <p className="mb-2 text-xs text-muted">All jobs are read-only. {isAdmin ? "" : "Only Mamba-Admins can toggle or run jobs."}</p>
+        {worker && (
+          <div className={`mb-4 rounded-md border px-3 py-2 text-xs ${worker.worker === "down" ? "border-red-500/60 text-red-300" : "border-edge text-muted"}`}>
+            {worker.worker === "up" && <>Scheduler running · heartbeat {timeAgo(worker.last_seen)}</>}
+            {worker.worker !== "up" && <>Scheduler {worker.worker}: {worker.detail}</>}
+          </div>
+        )}
         <div className="space-y-2">
           {jobs.map((j) => (
             <div key={j.id} className="rounded-lg border border-edge bg-panel-2 p-3">
@@ -74,7 +101,8 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
                   <Button size="sm" variant="outline" onClick={async () => { await api.toggleWatcher(j.id, !j.enabled); void load(); }}>
                     {j.enabled ? "Disable" : "Enable"}
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => api.runWatcher(j.id)}><Play size={12} />Run now</Button>
+                  <Button size="sm" variant="ghost" disabled={!!queued[j.id]} onClick={() => void runNow(j.id)}><Play size={12} />Run now</Button>
+                  {queued[j.id] && <span className="self-center font-mono text-[10px] text-muted">{queued[j.id]}</span>}
                 </div>
               )}
             </div>

@@ -77,6 +77,34 @@ echo "==> UI and MCP reachable"
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"e2e","version":"1"}}}' \
   "https://localhost:$HTTPS_PORT/mcp/"
 
+echo "==> scheduled jobs really run in the worker container (heartbeat, warm-start runs, Run now)"
+for i in $(seq 1 30); do
+  "${C[@]}" -H "authorization: Bearer $TOKEN" "https://localhost:$HTTPS_PORT/api/watchers/status" > "$OUT/worker.json"
+  grep -q '"worker":"up"' "$OUT/worker.json" && break
+  sleep 3
+done
+grep -q '"worker":"up"' "$OUT/worker.json" || { echo "worker heartbeat missing:"; cat "$OUT/worker.json"; "${DC[@]}" logs worker | tail -50; exit 1; }
+"${C[@]}" -o /dev/null -X POST -H "authorization: Bearer $TOKEN" "https://localhost:$HTTPS_PORT/api/watchers/proactive_insights/run"
+for i in $(seq 1 40); do
+  "${C[@]}" -H "authorization: Bearer $TOKEN" "https://localhost:$HTTPS_PORT/api/watchers" > "$OUT/jobs.json"
+  python3 - "$OUT/jobs.json" <<'PY' && break
+import json, sys
+jobs = {j["id"]: j for j in json.load(open(sys.argv[1]))}
+need = ["aci_critical", "avi_critical", "grafana_critical", "smb_index", "proactive_insights"]
+sys.exit(0 if all(jobs[j]["last_status"].startswith("ok:") for j in need) else 1)
+PY
+  sleep 3
+done
+python3 - "$OUT/jobs.json" <<'PY'
+import json, sys
+jobs = {j["id"]: j for j in json.load(open(sys.argv[1]))}
+bad = {j: jobs[j]["last_status"] or "never ran" for j in
+       ["aci_critical", "avi_critical", "grafana_critical", "smb_index", "proactive_insights"]
+       if not jobs[j]["last_status"].startswith("ok:")}
+assert not bad, f"jobs did not run in the worker: {bad}"
+print("jobs OK:", ", ".join(f"{k} {v['last_duration_ms']} ms" for k, v in jobs.items() if v["last_run"]))
+PY
+
 echo "==> contract test against the simulator (report must hold no fabric data)"
 "${DC[@]}" exec -T backend python -m app.contract | tee "$OUT/contract.txt"
 grep -q " 0 fail" "$OUT/contract.txt"
