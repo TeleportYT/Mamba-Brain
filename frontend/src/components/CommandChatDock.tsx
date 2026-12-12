@@ -5,6 +5,8 @@ import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCc
 import { api, streamChat, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { AnswerFeedback } from "@/components/AnswerFeedback";
+import { AnswerBody, CiteChip } from "@/components/AnswerBody";
+import { EvidenceViewer } from "@/components/EvidenceViewer";
 import { cn } from "@/lib/utils";
 
 interface Msg { role: "user" | "assistant"; content: string; citations?: Citation[]; trace?: TraceEvent[]; pending?: boolean; error?: string; turnId?: number }
@@ -37,6 +39,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     const [mode, setMode] = useState<"ask" | "task">("ask");
     const [open, setOpen] = useState(true);
     const [busy, setBusy] = useState(false);
+    const [opened, setOpened] = useState<Citation | null>(null);
     const conv = useRef<string | null>(null);
     const abort = useRef<AbortController | null>(null);
     const scroller = useRef<HTMLDivElement>(null);
@@ -114,19 +117,15 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
                       <Loader2 size={10} className="animate-spin" />{m.trace![m.trace!.length - 1].detail}
                     </p>
                   )}
-                  <div className="prose-mamba"><ReactMarkdown>{m.content || (m.pending ? "…" : "")}</ReactMarkdown></div>
+                  {m.role === "assistant" && m.content
+                    ? <AnswerBody content={m.content} citations={m.citations ?? []} onOpen={setOpened} />
+                    : <div className="prose-mamba"><ReactMarkdown>{m.content || (m.pending ? "…" : "")}</ReactMarkdown></div>}
                   {m.error && (
                     <p className="mt-2 rounded border border-crit/40 bg-crit/10 px-2 py-1 font-mono text-[11px] text-crit">{m.error}</p>
                   )}
                   {m.citations && m.citations.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1 border-t border-edge pt-2">
-                      {m.citations.map((c) => (
-                        <span key={c.ref} title={`${c.title}\n\n${c.body.slice(0, 600)}`}
-                              className={cn("cursor-help rounded border px-1.5 py-px font-mono text-[10px]",
-                                c.kind === "doc" ? "border-info/40 text-info" : c.kind === "live" ? "border-accent/40 text-accent" : "border-major/40 text-major")}>
-                          [{c.ref}] {c.title.length > 38 ? c.title.slice(0, 38) + "…" : c.title}
-                        </span>
-                      ))}
+                      {m.citations.map((c) => <CiteChip key={c.ref} c={c} onOpen={setOpened} long />)}
                     </div>
                   )}
                   {m.role === "assistant" && !m.pending && m.turnId && <AnswerFeedback turnId={m.turnId} />}
@@ -147,6 +146,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
             <span className="ms-auto hidden font-mono text-[10px] text-muted 2xl:inline">עברית / English · read-only</span>
           </div>
         )}
+        <EvidenceViewer citation={opened} onClose={() => setOpened(null)} />
         <form onSubmit={submit} className="flex items-end gap-2 p-2.5">
           <div className="flex h-9 shrink-0 items-center rounded-md border border-edge p-0.5">
             <button type="button" onClick={() => setMode("ask")} className={cn("flex items-center gap-1 rounded px-2 py-1 text-[11px]", mode === "ask" ? "bg-panel-2 text-accent" : "text-muted")}>

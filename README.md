@@ -327,6 +327,14 @@ errors, feedback, and tool usage. Admins also see a per-person breakdown. For a 
 ```bash
 docker compose exec backend python -m app.metrics --days 30     # or --json
 ```
+## Answer format
+
+Answers to network, design and change questions lead with a **verdict** (Confirmed, Partly, Contradicted or
+Unverifiable, shown as a coloured badge), then short evidence bullets, pushback and risks, and at most three
+next read-only checks. Small talk and simple lookups stay plain. Every `[S#]`, `[L#]` and `[C#]` in the
+text is clickable: a live reading or a pre-flight check opens its raw data, and a document citation opens
+**the exact passage** the answer used, highlighted between its neighbours, with the file path, heading, page
+and when it was indexed (`GET /api/kb/chunks/{id}?around=1`).
 
 ## Feedback on answers
 

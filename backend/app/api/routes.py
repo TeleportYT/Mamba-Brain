@@ -347,6 +347,31 @@ async def kb_documents(_: Principal = Depends(current_user), session: AsyncSessi
     return {"documents": rows, "sync": job, "share": f"\\\\{s.smb_server}\\{s.smb_share}", "paths": s.smb_path_list}
 
 
+@router.get("/kb/chunks/{chunk_id}")
+async def kb_chunk(chunk_id: int, around: int = 1, _: Principal = Depends(current_user),
+                   session: AsyncSession = Depends(get_session)):
+    """The exact passage behind an [S#] citation, with its neighbours for context and where it lives."""
+    from app.models import DocChunk
+
+    ch = await session.get(DocChunk, chunk_id)
+    if ch is None:
+        raise HTTPException(404, "passage not found (the document may have been re-indexed)")
+    doc = await session.get(Document, ch.document_id)
+    around = max(0, min(around, 3))
+    near = (await session.exec(select(DocChunk).where(
+        DocChunk.document_id == ch.document_id, DocChunk.ordinal >= ch.ordinal - around,
+        DocChunk.ordinal <= ch.ordinal + around).order_by(DocChunk.ordinal))).all()  # type: ignore[arg-type]
+
+    def view(c):
+        return {"id": c.id, "ordinal": c.ordinal, "text": c.text, "meta": c.meta}
+
+    return {"document": {k: getattr(doc, k) for k in ("id", "title", "path", "doc_type", "language", "mtime",
+                                                       "indexed_at", "chunk_count")} if doc else None,
+            "chunk": view(ch),
+            "before": [view(c) for c in near if c.ordinal < ch.ordinal],
+            "after": [view(c) for c in near if c.ordinal > ch.ordinal]}
+
+
 # --------------------------------------------------------------- memory --- #
 class ProposalIn(BaseModel):
     content: str
