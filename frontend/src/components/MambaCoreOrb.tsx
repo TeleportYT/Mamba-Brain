@@ -1,12 +1,13 @@
 "use client";
-import { BookOpen, Cpu, Laptop, Timer, Inbox } from "lucide-react";
+import { BookOpen, Cpu, Laptop, Timer, Inbox, Sparkles } from "lucide-react";
 import type { BrainStatus, TraceEvent } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { MambaGlobe } from "@/components/MambaGlobe";
 
-export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critical }: {
+export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critical, flare = 0, noticed = null }: {
   status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean; beat: number; lastEvent: number | null; critical: number;
+  flare?: number; noticed?: { count: number; at: number } | null;
 }) {
   const running = status?.running_jobs ?? [];
   const busy = thinking || running.length > 0;
@@ -24,11 +25,16 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
         <div className="flex shrink-0 flex-col items-center gap-1">
-          <MambaGlobe busy={busy} beat={beat} alert={critical > 0} className="h-60 w-60 [@media(max-height:960px)]:h-48 [@media(max-height:960px)]:w-48 [@media(max-height:820px)]:h-32 [@media(max-height:820px)]:w-32" />
+          <MambaGlobe busy={busy} beat={beat} alert={critical > 0} flare={flare} className="h-60 w-60 [@media(max-height:960px)]:h-48 [@media(max-height:960px)]:w-48 [@media(max-height:820px)]:h-32 [@media(max-height:820px)]:w-32" />
           <p className={cn("rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]",
             busy ? "border-accent/60 bg-accent/10 text-accent" : critical ? "border-crit/40 text-crit/90" : "border-accent/25 text-accent/85")}>
             {thinking ? "thinking…" : running.length ? `checking ${running.join(", ")}` : critical ? `watching · ${critical} critical open` : "all quiet · watching"}
           </p>
+          {noticed && Date.now() - noticed.at < 10 * 60_000 && (
+            <p className="flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10.5px] text-accent">
+              <Sparkles size={10} />noticed {noticed.count} new thing{noticed.count === 1 ? "" : "s"} · see Suggestions
+            </p>
+          )}
           <p className="font-mono text-[10px] text-muted" suppressHydrationWarning>
             {lastEvent ? `last signal ${timeAgo(new Date(lastEvent).toISOString())}` : `last check ${timeAgo(lastJobRun(status))}`}
           </p>

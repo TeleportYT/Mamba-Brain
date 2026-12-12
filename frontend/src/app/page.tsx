@@ -30,6 +30,8 @@ export default function MissionControl() {
   const [clock, setClock] = useState("");
   const [beat, setBeat] = useState(0);            // bumps on every live event: drives the globe
   const [lastEvent, setLastEvent] = useState<number | null>(null);
+  const [flare, setFlare] = useState(0);
+  const [noticed, setNoticed] = useState<{ count: number; at: number } | null>(null);
   const dock = useRef<ChatDockHandle>(null);
 
   const refresh = useCallback(async () => {
@@ -49,6 +51,10 @@ export default function MissionControl() {
     let pending: ReturnType<typeof setTimeout> | null = null;
     const unsub = subscribeLive((ev) => {
       setBeat((b) => b + 1); setLastEvent(Date.now());
+      if (ev.kind === "insight.new") {
+        setFlare((f) => f + 1);
+        setNoticed({ count: Number((ev.data as { count?: number }).count) || 1, at: Date.now() });
+      }
       if (ev.kind === "brain.trace") setTrace((t) => [...t.slice(-30), ev.data as unknown as TraceEvent]);
       if (!pending) pending = setTimeout(() => { pending = null; void refresh(); }, 800);  // coalesce bursts
     });
@@ -96,7 +102,7 @@ export default function MissionControl() {
       <section className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(280px,1fr)_minmax(360px,1.2fr)_minmax(280px,1fr)] max-lg:[&>*]:h-[70vh]">
         <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} />
         <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent}
-                      critical={alerts.filter((a) => a.severity === "critical").length} />
+                      critical={alerts.filter((a) => a.severity === "critical").length} flare={flare} noticed={noticed} />
         <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} />
       </section>
 
