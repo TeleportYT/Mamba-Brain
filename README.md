@@ -96,6 +96,15 @@ It also shows a live **scheduler heartbeat**: if the worker container is down, t
 | `proactive_insights` | every `MAMBA_INSIGHTS_MINUTES` (60) |
 | `environment_digest` | only when `MAMBA_DIGEST_TIMES` is set |
 
+**Team schedules (from the UI, no rebuild).** In the Jobs panel, admins create, edit, pause, run and delete
+schedules while the system runs. The worker applies changes within seconds.
+* *Watcher checks:* a question The Watcher answers read-only on a schedule (every N minutes, daily at a time,
+  or cron). Results are kept for the last 30 runs. A check that needs attention is marked red, and can email
+  the team (every run, or only on attention) through the Exchange relay.
+* *Built-in job schedules:* give any built-in job a new schedule. Pause or delete it to restore the default.
+* Limits: checks run at most every `MAMBA_SCHEDULE_MIN_MINUTES` (15), and there are at most `MAMBA_SCHEDULE_MAX`
+  (50) schedules. API: `/api/schedules`.
+
 **Run now** (admins) is queued to the worker through Redis. If no worker is alive, the API runs the job itself.
 If jobs look idle: `docker compose ps worker` and `docker compose logs worker`.
 
@@ -192,7 +201,6 @@ the offline bundle (dry run green), preflight, self-check, contract test, backup
   host/sender/recipients, SMB share path.
 * **First real release:** push a `v*` tag and import.
 * OpenBao listener TLS, and per-AD-group scoping of what each group may query.
-* Code connectors for systems that need POST to read (vCenter, Check Point, Elasticsearch), if the team uses them.
-* Reading Outlook/Exchange mail (today it only sends the digest).
-* Team-defined scheduled checks ("every morning, check X and tell me"). Today the schedules are fixed jobs.
+* vCenter (through the ACI VMM domain), Palo Alto context facing the fabric, "seen this before" (past incidents),
+  change review, and knowledge gaps: next, one PR each.
 * Ongoing UI polish.

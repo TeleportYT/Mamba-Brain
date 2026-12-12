@@ -13,6 +13,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 
 from app.config import get_settings
 from app.db import init_db, session_scope
+from app.engine import schedules
 from app.events import get_bus
 from app.jobs import JOBS, run_job
 from app.models import WatcherJob
@@ -36,6 +37,8 @@ def _every(seconds: int) -> str:
 
 
 LABELS: dict[str, str] = {}
+APPLIED = schedules.Applied(sigs={}, defaults={})
+SCHED: list[AsyncIOScheduler] = []  # the running scheduler, for commands that change schedules
 
 
 def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
@@ -65,7 +68,21 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         sched.add_job(run_job, trig, args=[job_id], id=job_id, max_instances=1, coalesce=True,
                       misfire_grace_time=300)
         labels[job_id] = label
+    # team schedules (UI) may later replace these defaults; remember them so pausing an override restores them
+    APPLIED.sigs.clear()
+    APPLIED.defaults.clear()
+    for job_id in JOBS:
+        APPLIED.defaults[job_id] = triggers.get(job_id, (None, ""))
+        APPLIED.sigs[job_id] = ("default",)
     return sched, labels
+
+
+async def sync_schedules(sched: AsyncIOScheduler) -> dict[str, int]:
+    """Apply the team's schedules from the database (no restart needed)."""
+    res = schedules.reconcile(sched, await schedules.load(), APPLIED, LABELS)
+    if any(res.values()):
+        log.info("team schedules applied: %s", res)
+    return res
 
 
 async def _sync_rows(sched: AsyncIOScheduler, labels: dict[str, str]) -> None:
@@ -105,6 +122,11 @@ async def _command_loop() -> None:
             if cmd.get("run") in JOBS:
                 log.info("run now: %s", cmd["run"])
                 spawn(run_job(cmd["run"], force=True))
+            elif cmd.get("run_schedule"):
+                log.info("run now: schedule %s", cmd["run_schedule"])
+                spawn(schedules.run_check(int(cmd["run_schedule"]), force=True))
+            elif cmd.get("reload_schedules") and SCHED:
+                spawn(sync_schedules(SCHED[0]))
         except Exception:
             log.exception("bad command %r", item)
 
@@ -125,6 +147,7 @@ async def main() -> None:
     await init_db()
     sched, labels = build_scheduler()
     LABELS.update(labels)
+    SCHED[:] = [sched]
     sched.start()
     log.info("scheduler started: %s", labels)
     # warm start: index docs and poll once so the UI has data immediately
@@ -143,6 +166,7 @@ async def heartbeat(sched: AsyncIOScheduler) -> None:
     try:
         await get_bus().set_state("worker", {"at": datetime.now(UTC).isoformat(), "jobs": len(sched.get_jobs()),
                                              "running": sched.running}, ttl_s=HEARTBEAT_S * 3)
+        await sync_schedules(sched)
         await _sync_rows(sched, LABELS)
     except Exception:
         log.exception("heartbeat failed")

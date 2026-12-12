@@ -6,6 +6,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { timeAgo } from "@/lib/utils";
+import { TeamSchedules } from "@/components/TeamSchedules";
 
 const ICON: Record<string, typeof FileText> = { docx: FileText, pptx: Presentation, vsdx: Workflow, txt: StickyNote, memory: Share2 };
 
@@ -52,7 +53,9 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
   const [jobs, setJobs] = useState<WatcherJob[]>([]);
   const [worker, setWorker] = useState<{ worker: string; detail?: string; last_seen?: string } | null>(null);
   const [queued, setQueued] = useState<Record<string, string>>({});
+  const [tick, setTick] = useState(0);
   const load = () => {
+    setTick((t) => t + 1);
     api.watchers().then(setJobs).catch(() => setJobs([]));
     api.workerStatus().then(setWorker).catch(() => setWorker(null));
   };
@@ -75,7 +78,7 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent side title="Scheduled Jobs">
+      <DialogContent side title="Jobs and schedules">
         <p className="mb-2 text-xs text-muted">All jobs are read-only. {isAdmin ? "" : "Only Mamba-Admins can toggle or run jobs."}</p>
         {worker && (
           <div className={`mb-4 rounded-md border px-3 py-2 text-xs ${worker.worker === "down" ? "border-red-500/60 text-red-300" : "border-edge text-muted"}`}>
@@ -108,6 +111,7 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
             </div>
           ))}
         </div>
+        <TeamSchedules isAdmin={isAdmin} tick={tick} />
       </DialogContent>
     </Dialog>
   );
