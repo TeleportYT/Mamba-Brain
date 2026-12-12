@@ -49,7 +49,8 @@ def _aci_title() -> str:
             if sites else "Cisco ACI")
 
 
-CORE_TOOLS = ["search_team_docs", "critical_alerts_panel", "correlated_incidents", "audit_findings"]
+CORE_TOOLS = ["search_team_docs", "critical_alerts_panel", "correlated_incidents", "audit_findings",
+              "propose_learning"]
 
 BUILTIN = [
     Integration("aci", "Cisco ACI", "data-center network fabric (APIC)",

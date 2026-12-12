@@ -370,6 +370,22 @@ text is clickable: a live reading or a pre-flight check opens its raw data, and 
 **the exact passage** the answer used, highlighted between its neighbours, with the file path, heading, page
 and when it was indexed (`GET /api/kb/chunks/{id}?around=1`).
 
+## How The Watcher learns
+
+It keeps learning from the team, always through a human: nothing becomes knowledge until an admin approves it
+in **Memory**.
+
+- **Taught**: any engineer teaches it a fact, a procedure, a team preference or a lesson from an incident
+  (`POST /api/knowledge/teach` with `kind` fact | procedure | preference | lesson).
+- **Proposed by The Watcher**: when a colleague tells it something durable in a conversation, it stages it with
+  its `propose_learning` tool (at most two per answer, with who said it and why it matters) and says so.
+- **Corrections**: a thumbs-down with the right answer (below).
+
+Approved knowledge is indexed and retrieved like any team document. `GET /api/knowledge/learned` shows what it
+has learned, by kind and source, who taught it, who approved it and **how many answers have used each item**, so
+unused or stale knowledge stands out. An admin takes an item out with `POST /api/knowledge/{id}/retire`, giving
+a reason that is kept for the record. Its tools grow the same way: new systems are added as integrations (above).
+
 ## Feedback on answers
 
 Every answer in the chat has a thumbs up and a thumbs down. A thumbs down can say why (wrong fact, missing

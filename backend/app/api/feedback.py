@@ -90,7 +90,8 @@ async def give_feedback(turn_id: int, body: FeedbackIn, user: Principal = Depend
                 p = None
         if p is None:
             p = MemoryProposal(submitted_by=user.username, source_client="answer-feedback",
-                               session_id=turn.conversation_id, content="", tags=["correction", "feedback"])
+                               session_id=turn.conversation_id, content="",
+                               tags=["correction", "feedback", "kind:fact", "source:feedback"])
         p.content = correction_text(fb)
         session.add(p)
         await session.flush()
