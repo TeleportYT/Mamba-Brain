@@ -49,7 +49,7 @@ function buildMesh(): Mesh {
   return { pts, edges: Uint16Array.from(edges) };
 }
 
-export function MambaGlobe({ busy, beat = 0, alert = false, className }: { busy: boolean; beat?: number; alert?: boolean; className?: string }) {
+export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, className }: { busy: boolean; beat?: number; alert?: boolean; flare?: number; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -57,6 +57,9 @@ export function MambaGlobe({ busy, beat = 0, alert = false, className }: { busy:
   alertRef.current = alert;
   const burst = useRef(0);   // pulses still to fire from live events
   useEffect(() => { if (beat) burst.current = Math.min(40, burst.current + 10); }, [beat]);
+  // a new insight: a bright wave of pulses and a short halo flash, so a noticed thing is felt at a glance
+  const flash = useRef(0);
+  useEffect(() => { if (flare) { burst.current = 80; flash.current = 1; } }, [flare]);
 
   useEffect(() => {
     const cv = canvas.current;
@@ -88,6 +91,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, className }: { busy:
       last = now;
       // ease toward the target state so switching busy on/off is smooth
       energy += ((busyRef.current ? 1 : 0) - energy) * Math.min(1, dt * 3);
+      flash.current = Math.max(0, flash.current - dt * 0.6);
       if (!still) angle += dt * (0.18 + energy * 0.9);
 
       const w = cv.width, h = cv.height, cx = w / 2, cy = h / 2;
@@ -97,7 +101,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, className }: { busy:
 
       // soft halo behind the sphere
       const halo = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.65);
-      halo.addColorStop(0, `rgba(56,198,255,${0.22 + energy * 0.14})`);
+      halo.addColorStop(0, `rgba(56,198,255,${0.22 + energy * 0.14 + flash.current * 0.35})`);
       halo.addColorStop(0.5, `rgba(40,120,255,${0.1 + energy * 0.08})`);
       halo.addColorStop(1, "rgba(10,40,120,0)");
       ctx.fillStyle = halo;
@@ -154,7 +158,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, className }: { busy:
       // with a critical alert open some pulses run warm so the state is visible at a glance
       const spawn = (n: number) => { for (let q = 0; q < n; q++) pulses.push({ e: (Math.random() * E) | 0, t: 0, hot: alertRef.current && Math.random() < 0.35 }); };
       if (!still && Math.random() < dt * (1.5 + energy * 28)) spawn(1);
-      if (!still && burst.current > 0) { const n = Math.min(burst.current, 3); spawn(n); burst.current -= n; }
+      if (!still && burst.current > 0) { const n = Math.min(burst.current, flash.current > 0 ? 6 : 3); spawn(n); burst.current -= n; }
       for (let k = pulses.length - 1; k >= 0; k--) {
         const pl = pulses[k];
         pl.t += dt * 1.6;

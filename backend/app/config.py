@@ -116,6 +116,9 @@ class Settings(BaseSettings):
     # any other system as read-only REST tools without code (see app/integrations/rest.py).
     integrations_disabled: str = ""
     integrations_dir: str = "/app/integrations.d"
+    # Off-site only: load every shipped template against the simulator ("https://sim:8447") or in-process
+    # ("inproc"). Never set on-prem.
+    integrations_sim: str = ""
     grafana_url: str = "https://grafana.dc.local"
     grafana_verify_tls: bool = True
     smb_server: str = "fileserver.dc.local"
@@ -157,6 +160,20 @@ class Settings(BaseSettings):
     flap_window_minutes: int = 10        # >N state changes in window => flapping
     flap_max_transitions: int = 3
     cert_expiry_warn_days: int = 45
+
+    # Proactive insights (hourly): The Watcher notices problems nobody asked about.
+    insights_minutes: int = 60
+    insight_recurring_count: int = 3  # an alert raised this many times ...
+    insight_recurring_days: int = 7  # ... within this many days is "recurring"
+    insight_trend_days: int = 7  # compare now with this many days ago
+    insight_trend_pct: float = 25.0  # rise that counts as a trend
+    insight_capacity_days: int = 30  # warn when a limit is projected within this many days
+    # Per-site limits for capacity projections, metric=limit, e.g. "aci.endpoints=60000,aci.epgs=15000"
+    capacity_limits: str = ""
+    # When configuration changes are expected (local time). Changes outside are surfaced. Empty = off.
+    # e.g. "Sun-Thu 08:00-18:00" or "Mon 22:00-02:00,Wed 22:00-02:00"
+    change_windows: str = ""
+    insight_retention_days: int = 45
 
     @property
     def sqlalchemy_url(self) -> str:

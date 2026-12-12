@@ -1,0 +1,33 @@
+# Infoblox NIOS WAPI (DDI: DNS, DHCP, IPAM). A read-only API user.
+name: infoblox
+title: Infoblox DDI
+description: DNS records, networks and IP address usage (Infoblox WAPI).
+base_url: https://infoblox.corp.local
+verify_tls: true
+auth:
+  type: basic
+  secret: infoblox        # OpenBao secret/mamba/integrations/infoblox  {username, password} (read-only group)
+endpoints:
+  - name: a_records
+    description: DNS A records whose name contains the text.
+    path: /wapi/v2.12/record:a
+    params:
+      name_contains: {description: part of the DNS name, query: "name~", required: true}
+    fields: [name, ipv4addr, view, comment]
+    max_items: 40
+    contract_params: {name_contains: "."}
+  - name: networks
+    description: IPAM networks with comment and network view. Optional filter on part of the comment.
+    path: /wapi/v2.12/network
+    params:
+      comment_contains: {description: part of the comment, query: "comment~"}
+    fixed_params: {_max_results: 200}
+    fields: [network, comment, network_view]
+    max_items: 60
+  - name: ip_address
+    description: "Who uses one IP: status, DNS names, MAC and the object types that reference it."
+    path: /wapi/v2.12/ipv4address
+    params:
+      ip: {description: IPv4 address, query: ip_address, required: true}
+    fields: [ip_address, status, names, mac_address, types, network]
+    max_items: 5

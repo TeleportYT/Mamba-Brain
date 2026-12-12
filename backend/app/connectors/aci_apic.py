@@ -237,6 +237,20 @@ class ApicClient:
             if a.get("lc", "raised") in ("raised", "soaking", "raised-clearing")
         ]
 
+    async def count(self, cls: str, flt: str = "") -> int:
+        """How many objects of a class (one small GET, rsp-subtree-include=count): for trends and capacity."""
+        q: dict[str, Any] = {"rsp-subtree-include": "count"}
+        if flt:
+            q["query-target-filter"] = flt
+
+        async def get() -> int:
+            data = await self._get(f"/api/node/class/{cls}.json", q)
+            for it in data.get("imdata", []):
+                if "moCount" in it:
+                    return int(it["moCount"]["attributes"].get("count", 0))
+            return int(data.get("totalCount", 0) or 0)
+        return await self._cached(f"count:{cls}:{flt}", get)
+
     async def fabric_health(self) -> dict[str, int]:
         items = await self._class("fabricHealthTotal")
         return {a["dn"]: int(a.get("cur", 0)) for a in _attrs(items, "fabricHealthTotal")}
@@ -362,6 +376,10 @@ class ApicFabric:
                 f.site = site
                 out.append(f)
         return out
+
+    async def counts(self, cls: str, flt: str = "") -> dict[str, int]:
+        """Per site: {site or "": count}. Unreachable sites are left out (and listed in .errors)."""
+        return {site: n for site, n in await self._each(lambda c: c.count(cls, flt))}
 
     async def fabric_health(self) -> dict[str, int]:
         res = await self._each(lambda c: c.fabric_health())

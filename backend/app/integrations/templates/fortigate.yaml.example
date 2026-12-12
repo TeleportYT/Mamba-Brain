@@ -1,0 +1,32 @@
+# Fortinet FortiGate REST API. REST API admin with a read-only profile, token in OpenBao.
+name: fortigate
+title: FortiGate firewall
+description: Firewall policies, interfaces and the routing table (FortiOS REST API).
+base_url: https://fgt.corp.local
+verify_tls: true
+auth:
+  type: bearer
+  secret: fortigate       # OpenBao secret/mamba/integrations/fortigate  {token: <read-only REST API admin key>}
+endpoints:
+  - name: policies
+    description: Firewall policies in order, with interfaces, addresses, services, action and status.
+    path: /api/v2/cmdb/firewall/policy
+    params:
+      vdom: {description: VDOM name (default root)}
+    items: results
+    fields: [policyid, name, srcintf, dstintf, srcaddr, dstaddr, service, action, status, nat]
+    max_items: 60
+  - name: interfaces
+    description: Interfaces with IP, status, type and VDOM.
+    path: /api/v2/cmdb/system/interface
+    items: results
+    fields: [name, ip, status, type, vdom, alias, vlanid]
+    max_items: 80
+  - name: routes
+    description: The active IPv4 routing table (destination, gateway, interface, type).
+    path: /api/v2/monitor/router/ipv4
+    params:
+      vdom: {description: VDOM name (default root)}
+    items: results
+    fields: [ip_mask, gateway, interface, type, distance, metric]
+    max_items: 80

@@ -13,7 +13,7 @@ from app.engine.reasoning import Reasoner, active_tools, close_clients
 from app.integrations import rest
 from tests.test_agent import Script, ask, calls, sse, text
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "integrations" / "examples"
+EXAMPLES = Path(__file__).resolve().parents[1] / "app" / "integrations" / "templates"
 
 NETBOX = {
     "name": "netbox", "title": "NetBox", "description": "Source of truth for devices.",

@@ -19,11 +19,15 @@ async def serve(data_dir: Path, cert: str | None, key: str | None) -> None:
     creds = generate_creds(data_dir)
     apic, avi, grafana = apps_from_creds(creds)
     apic2 = second_apic_from_creds(creds)
+    from app.sim import make_integrations
+
+    ext = make_integrations()
     tls = {"ssl_certfile": cert, "ssl_keyfile": key} if cert and key and Path(cert).is_file() else {}
     servers = [uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port, log_level="warning", **tls))
-               for app, port in ((apic, 8443), (avi, 8444), (grafana, 8445), (apic2, 8446))]
+               for app, port in ((apic, 8443), (avi, 8444), (grafana, 8445), (apic2, 8446), (ext, 8447))]
     logging.getLogger("mamba.sim").info(
-        "simulator up: apic DC1 :8443, avi :8444, grafana :8445, apic DC2 :8446 (tls=%s)", bool(tls))
+        "simulator up: apic DC1 :8443, avi :8444, grafana :8445, apic DC2 :8446, integrations :8447 (tls=%s)",
+        bool(tls))
     await asyncio.gather(*(s.serve() for s in servers))
 
 

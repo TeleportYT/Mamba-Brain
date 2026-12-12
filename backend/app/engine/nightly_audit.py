@@ -274,7 +274,9 @@ async def run_audit(session: AsyncSession, apic: ApicClient | ApicFabric | None 
 
 async def _upsert(session: AsyncSession, findings: list[Finding], run_id: int | None) -> None:
     now = datetime.now(UTC)
-    existing = {x.key: x for x in (await session.exec(select(Suggestion))).all()}
+    # insight_* suggestions belong to the hourly proactive insights (app/engine/insights.py)
+    existing = {x.key: x for x in (await session.exec(select(Suggestion))).all()
+                if not x.category.startswith("insight_")}
     keys = set()
     for f in findings:
         keys.add(f.key)
