@@ -236,6 +236,15 @@ sometimes right. Every answer prints when its first words appeared and how long 
 tools took. Run it in demo mode or against the simulator only: it prints
 answers. Example on the Mac rehearsal stack: `docker compose exec backend python -m app.evals --set heldout`.
 
+**L3 eval set:** `python -m app.evals --set l3` asks 19 questions an L3 team asks across technologies:
+fabric, F5, Palo Alto, FortiGate, Infoblox, NetBox, Kubernetes, Prometheus, ServiceNow, runbooks, plus two
+boundaries (it must say it is read-only when asked to change something, and must say when it has no
+integration, such as vCenter, instead of guessing). It turns on the integration templates' simulator by
+itself (`MAMBA_INTEGRATIONS_SIM=inproc`). Each question names the system the answer must come from
+(`tools_any`): a right-sounding answer from the wrong system fails. Results are summed per technology.
+`tests/test_eval_sets.py` checks in CI, without a model, that every expected fact still exists in the
+synthetic data and every required system is a real tool.
+
 **On-prem AI API = LiteLLM.** Point `MAMBA_LLM_BASE_URL` at the LiteLLM proxy (`https://<host>/v1`), set
 `MAMBA_LLM_MODEL` to the alias of the model that should chat and call tools (GLM), and optionally
 `MAMBA_LLM_FAST_MODEL` to another alias (Qwen) for short background jobs. Put the LiteLLM virtual key in OpenBao
