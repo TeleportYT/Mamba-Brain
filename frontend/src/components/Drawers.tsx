@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { KnowledgeGaps } from "@/components/KnowledgeGaps";
 import { Copy, FileText, Play, Presentation, Share2, StickyNote, Workflow } from "lucide-react";
 import { api, API_URL, type DocumentRow, type WatcherJob } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -10,12 +11,13 @@ import { TeamSchedules } from "@/components/TeamSchedules";
 
 const ICON: Record<string, typeof FileText> = { docx: FileText, pptx: Presentation, vsdx: Workflow, txt: StickyNote, memory: Share2 };
 
-export function KnowledgeBaseDrawer({ open, onOpenChange }: { open: boolean; onOpenChange: (b: boolean) => void }) {
+export function KnowledgeBaseDrawer({ open, onOpenChange, isAdmin = false }: { open: boolean; onOpenChange: (b: boolean) => void; isAdmin?: boolean }) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.documents>> | null>(null);
   useEffect(() => { if (open) api.documents().then(setData).catch(() => setData(null)); }, [open]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent side title="Knowledge Base & SMB Sync">
+        {open && <KnowledgeGaps isAdmin={isAdmin} />}
         <div className="mb-4 grid grid-cols-3 gap-2 text-xs">
           <Info label="Share" value={data?.share ?? "…"} mono />
           <Info label="Paths" value={(data?.paths ?? []).join(", ")} />

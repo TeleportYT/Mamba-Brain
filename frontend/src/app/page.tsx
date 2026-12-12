@@ -111,7 +111,7 @@ export default function MissionControl() {
       {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
       <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} alerts={alerts} suggestions={sugs} />
 
-      <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} />
+      <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} isAdmin={isAdmin} />
       <MemoryReviewModal open={drawer === "memory"} onOpenChange={(b) => setDrawer(b ? "memory" : null)} isAdmin={isAdmin} />
       <WatcherScheduleDrawer open={drawer === "watchers"} onOpenChange={(b) => setDrawer(b ? "watchers" : null)} isAdmin={isAdmin} />
       <ChangeReviewDrawer open={drawer === "changes"} onOpenChange={(b) => setDrawer(b ? "changes" : null)} />

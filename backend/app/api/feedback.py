@@ -26,6 +26,7 @@ from app.models import AnswerFeedback, ChatTurn, MemoryProposal, ProposalStatus,
 router = APIRouter(prefix="/api")
 
 REASONS = ("wrong_fact", "incomplete", "outdated", "not_useful", "slow", "other")
+GAP_REASONS = ("incomplete", "outdated", "wrong_fact")
 MIN_CORRECTION = 20  # same bar as a memory proposal
 
 
@@ -102,6 +103,17 @@ async def give_feedback(turn_id: int, body: FeedbackIn, user: Principal = Depend
     await session.refresh(fb)
     if staged:
         await get_bus().publish("memory.proposed", {"id": fb.proposal_id, "by": user.username})
+    if fb.rating < 0 and fb.reason in GAP_REASONS:
+        from app.engine import gaps
+
+        g = await gaps.record(session, question, "thumbs_down", fb.comment[:400], user.username, turn_id)
+        if g is not None and staged and g.status == "open":  # the correction is already teaching it
+            p = await session.get(MemoryProposal, fb.proposal_id)
+            if p is not None:
+                p.tags = [*p.tags, f"gap:{g.id}"]
+                g.status, g.proposal_id = "pending", p.id
+                session.add_all([p, g])
+                await session.commit()
     await audit(session, user.username, "answer.feedback", str(turn_id), rating=fb.rating, reason=fb.reason,
                 correction=bool(fb.correction))
     return {"feedback": fb, "correction_staged": staged}

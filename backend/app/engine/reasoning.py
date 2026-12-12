@@ -315,6 +315,9 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "rollback and change-window gaps. Use when someone describes a change they intend to make.",
      {**_p("", change={**_S, "description": "the planned change in the team's words (objects, steps, rollback)"}),
       "required": ["change"]}),
+    ("knowledge_gaps", "Questions you (The Watcher) could not answer well before, grouped and ranked by how often "
+     "the team asked, with what was missing. Use for 'what don't you know?', 'what should we document?', or to "
+     "check whether a question was already flagged as a gap.", _p("")),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -757,6 +760,16 @@ class Reasoner:
                           body or "no similar past incident in the last 180 days: this looks new to the team",
                           system="mamba")]
 
+    async def add_gaps(self) -> list[Evidence]:
+        from app.engine import gaps
+
+        rows = await gaps.top(self.session, "open", limit=MAX_ROWS // 2)
+        body = "\n".join(f"- asked {g.times}x by {len(g.asked_by)} engineer(s), last {_when(g.last_seen)}: "
+                         f"{g.question[:200]}" + (f" | missing: {g.missing[:160]}" if g.missing else "")
+                         for g in rows)
+        return [self._add("live", "Knowledge gaps (questions not answered well)",
+                          body or "no open knowledge gaps", system="mamba")]
+
     async def add_change_review(self, change: str) -> list[Evidence]:
         from app.engine import change_review
 
@@ -1081,6 +1094,8 @@ class Reasoner:
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
             case "seen_before":
                 return await self.add_seen_before(str(a.get("symptom", "")))
+            case "knowledge_gaps":
+                return await self.add_gaps()
             case "review_change":
                 return await self.add_change_review(str(a.get("change", "")))
             case "aci_fabric_edge":

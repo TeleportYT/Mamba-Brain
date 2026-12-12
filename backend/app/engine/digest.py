@@ -55,6 +55,7 @@ class DigestFacts:
     certs: list[dict] = field(default_factory=list)
     incidents: list[dict] = field(default_factory=list)  # related open alerts and their possible triggers
     unchecked: list[str] = field(default_factory=list)  # sources that could not be read
+    gaps: list[dict] = field(default_factory=list)  # questions The Watcher couldn't answer, asked in the window
 
 
 # ------------------------------------------------------------------ timing --- #
@@ -114,6 +115,11 @@ async def collect(session: AsyncSession, start: datetime, end: datetime,
     f.open_findings = len(findings)
     f.new_findings = [{"severity": str(x.severity), "category": x.category, "title": x.title}
                       for x in findings if start <= _aware(x.created_at) <= end]
+
+    from app.engine import gaps
+
+    f.gaps = [{"question": g.question[:200], "times": g.times, "askers": len(g.asked_by)}
+              for g in await gaps.top(session, "open", limit=MAX_ITEMS) if start <= _aware(g.last_seen) <= end][:5]
 
     own_apic, own_avi = apic is None, avi is None
     apic = apic or ApicFabric.from_settings()
@@ -206,7 +212,7 @@ async def summarize(f: DigestFacts) -> tuple[str, str]:
 def _facts_json(f: DigestFacts) -> str:
     d = asdict(f)
     d["start"], d["end"] = _local(f.start), _local(f.end)
-    for k in ("open_alerts", "resolved", "changes", "new_findings", "certs", "incidents"):
+    for k in ("open_alerts", "resolved", "changes", "new_findings", "certs", "incidents", "gaps"):
         d[k] = d[k][:MAX_ITEMS]
     return json.dumps(d, ensure_ascii=False)
 
@@ -259,6 +265,9 @@ def _plain(f: DigestFacts, summary: str) -> str:
     if f.certs:
         out.append("תעודות שפגות בקרוב:")
         out += [f"  {c['name']} ({c['cn']}): {c['days_left']} ימים" for c in f.certs[:MAX_ITEMS]]
+    if f.gaps:
+        out.append("שאלות שלא ידעתי לענות עליהן (אפשר ללמד אותי ב-Knowledge):")
+        out += [f"  {g['question']} (נשאל {g['times']} פעמים)" for g in f.gaps]
     out += ["", "The Watcher (קריאה בלבד). לשאלות: צ'אט Mamba Brain."]
     return "\n".join(out)
 
@@ -293,6 +302,8 @@ def _html(f: DigestFacts, summary: str) -> str:
                [[x["severity"], x["category"], x["title"]] for x in f.new_findings[:MAX_ITEMS]]),
         _table("תעודות שפגות בקרוב", ["שם", "CN", "ימים"],
                [[c["name"], c["cn"], c["days_left"]] for c in f.certs[:MAX_ITEMS]]),
+        _table("שאלות שלא ידעתי לענות עליהן (אפשר ללמד אותי ב-Knowledge)", ["שאלה", "פעמים"],
+               [[g["question"], g["times"]] for g in f.gaps]),
     ]
     return (f'<!DOCTYPE html><html lang="he" dir="rtl"><body dir="rtl" style="font-family:Arial,sans-serif;'
             f'color:#1b2430;text-align:right">'
