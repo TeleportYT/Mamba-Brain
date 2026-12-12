@@ -310,6 +310,18 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
 ]]
 
 
+def active_tools() -> list[dict]:
+    """The tools for this deployment: core tools, enabled built-in integrations, and config-only ones."""
+    from app import integrations
+
+    names = integrations.enabled_tool_names()
+    out = [t for t in TOOLS if t["function"]["name"] in names]
+    for spec in integrations.rest_specs()[0]:
+        if spec.name not in integrations.disabled():
+            out += spec.tools()
+    return out
+
+
 class Reasoner:
     def __init__(self, session: AsyncSession, apic: ApicClient | ApicFabric | None = None, avi: AviClient | None = None,
                  grafana: GrafanaClient | None = None):
@@ -324,6 +336,7 @@ class Reasoner:
         self._memo: dict[str, Any] = {}
         self._raised: set[str] = set()
         self.ndo: Any = None  # NdoClient, opened on first use
+        self.rest: dict[str, Any] = {}  # config-only integrations: ReadOnlyClient per integration, on first use
         # where the time goes: one entry per model round, plus when the user saw the first words
         self.timing: dict[str, Any] = {"rounds": [], "first_words_s": None, "total_s": None}
         self.context_used = 0  # characters of tool results sent to the model in this answer
@@ -827,14 +840,26 @@ class Reasoner:
     # ====================================================== agent mode == #
     def _environment(self) -> str:
         """The systems this deployment can read, so the prompt never assumes a product that isn't there."""
-        from app.connectors import ndo
-        parts = [f"Cisco ACI ({len(self.apic.sites)} site(s): {', '.join(self.apic.sites)}, each its own APIC cluster)"
-                 if self.apic.sites else "Cisco ACI"]
-        parts += ["VMware Avi / NSX ALB", "Grafana alerting"]
-        if ndo.configured():
-            parts.append("Cisco NDO (multi-site orchestration)")
-        parts.append("the team's indexed documents and approved knowledge")
-        return "; ".join(parts) + "."
+        from app import integrations
+
+        return integrations.describe()
+
+    async def add_rest(self, tool: str, args: dict[str, Any]) -> list[Evidence]:
+        """A config-only integration endpoint (MAMBA_INTEGRATIONS_DIR): GET, keep the declared fields, cap rows."""
+        from app import integrations
+        from app.integrations import rest
+
+        found = integrations.rest_spec_for_tool(tool)
+        if not found:
+            raise ValueError(f"unknown tool {tool!r}")
+        spec, ep = found
+        if spec.name not in self.rest:
+            self.rest[spec.name] = rest.client_for(spec)
+        key = f"rest:{tool}:{json.dumps(args, sort_keys=True, default=str)}"
+        total, rows = await self._read(key, lambda: rest.query(self.rest[spec.name], ep, args))
+        shown = ", ".join(f"{k}={v}" for k, v in args.items())
+        return [self._add("live", f"{spec.title}: {ep.name}" + (f" ({shown})" if shown else ""),
+                          rest.render(total, rows), system=spec.name, endpoint=ep.name, total=total)]
 
     async def _situation(self) -> str:
         from sqlalchemy import func
@@ -889,6 +914,8 @@ class Reasoner:
                 return await self.add_findings(str(a.get("category", "")))
             case "ndo_orchestration":
                 return await self.add_ndo(str(a.get("tenant", "")), str(a.get("name_contains", "")), s)
+        if name.startswith("x_"):
+            return await self.add_rest(name, a)
         raise ValueError(f"unknown tool {name!r}")
 
     # live reads each tool needs: fetched concurrently before the tools format their results in order
@@ -968,7 +995,7 @@ class Reasoner:
                                         "list what you could not check."))
             buf, flushed, calls = "", False, []
             t_round, self._first_data = time.monotonic(), None
-            stream = (self.llm.stream_events(msgs) if last else self.llm.stream_chat(msgs, TOOLS))
+            stream = (self.llm.stream_events(msgs) if last else self.llm.stream_chat(msgs, active_tools()))
             async for kind, val in self._heartbeat(stream):
                 if kind == "trace":
                     yield val
@@ -1199,7 +1226,7 @@ def _llm_error(exc: Exception) -> str:
 
 
 async def close_clients(r: Reasoner) -> None:
-    for c in (r.apic, r.avi, r.grafana, getattr(r, "ndo", None)):
+    for c in (r.apic, r.avi, r.grafana, getattr(r, "ndo", None), *getattr(r, "rest", {}).values()):
         if c is None:
             continue
         try:

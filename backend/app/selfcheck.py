@@ -281,6 +281,37 @@ async def check_ndo():
     return PASS, f"{len(sites)} site(s), {len(objs)} template object(s) read with the API key (GET only)", d
 
 
+async def check_integrations():
+    """Config-only integrations: every file parses, and each one answers a GET with its credentials."""
+    from app import integrations
+    from app.integrations import rest
+
+    specs, errors = integrations.rest_specs()
+    if not specs and not errors:
+        return SKIP, f"no integration files in {get_settings().integrations_dir}", {}
+    ok, bad = [], list(errors)
+    for spec in specs:
+        if spec.name in integrations.disabled():
+            continue
+        ep = next((e for e in spec.endpoints if all(not p.required or p.name in e.contract_params
+                                                     for p in e.params)), None)
+        if ep is None:
+            ok.append(f"{spec.name} (no parameter-free endpoint to test)")
+            continue
+        c = rest.client_for(spec)
+        try:
+            total, _ = await rest.query(c, ep, ep.contract_params)
+            ok.append(f"{spec.name}.{ep.name}: {total} row(s)")
+        except Exception as exc:
+            bad.append(f"{spec.name}.{ep.name}: {type(exc).__name__}")
+        finally:
+            await c.aclose()
+    d = {"loaded": [s.name for s in specs], "ok": ok, "problems": bad}
+    if bad:
+        return (FAIL if not ok else WARN), "; ".join(bad)[:400], d
+    return PASS, f"{len(specs)} integration(s) answer read-only: " + "; ".join(ok)[:300], d
+
+
 async def check_smb():
     from app.ingestion.smb_watcher import default_source
 
@@ -355,7 +386,7 @@ async def run(args) -> list[Result]:
               ("redis", check_redis()), ("embedder", check_embedder()),
               ("docling", check_docling()), ("llm", check_llm()),
               *_apic_checks(), ("avi", check_avi()), ("grafana", check_grafana()), ("ndo", check_ndo()),
-              ("smb", check_smb()),
+              ("integrations", check_integrations()), ("smb", check_smb()),
               ("ldap", check_ldap(args.ldap_user))]
     if args.check_egress:
         checks.append(("egress", check_egress()))

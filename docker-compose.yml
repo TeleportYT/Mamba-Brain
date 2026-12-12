@@ -61,6 +61,7 @@ x-backend-env: &backend-env
   MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}
   MAMBA_NDO_URL: ${MAMBA_NDO_URL:-}
   MAMBA_NDO_SITE_MAP: ${MAMBA_NDO_SITE_MAP:-}
+  MAMBA_INTEGRATIONS_DISABLED: ${MAMBA_INTEGRATIONS_DISABLED:-}
   MAMBA_SMB_SERVER: ${MAMBA_SMB_SERVER:-fileserver.dc.local}
   MAMBA_SMB_SHARE: ${MAMBA_SMB_SHARE:-NetEng}
   MAMBA_SMB_PATHS: ${MAMBA_SMB_PATHS:-Standards,HLD,Runbooks}
@@ -81,6 +82,7 @@ x-backend-volumes: &backend-volumes
   - approle:/run/mamba-approle:ro
   - ${MAMBA_DOCS_DIR:-./backend/sample_docs}:/docs:ro
   - ./models:/models:ro
+  - ${MAMBA_INTEGRATIONS_HOST_DIR:-./integrations}:/app/integrations.d:ro
   - ./tls/ca.pem:/certs/ca.pem:ro
 
 services:

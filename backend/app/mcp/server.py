@@ -92,6 +92,14 @@ async def search_knowledge(query: str, k: int = 6) -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def list_integrations() -> dict:
+    """The systems The Watcher can read in this deployment (built-in and config-only), and their tools."""
+    from app import integrations
+
+    return integrations.status()
+
+
+@mcp.tool(annotations=RO)
 async def get_critical_alerts() -> list[dict]:
     """Verified critical/major alerts currently shown in the Critical Environment panel (flaps filtered)."""
     async with session_scope() as s:

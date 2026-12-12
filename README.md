@@ -256,6 +256,22 @@ Use it to pick a faster dev model, and run it on-prem to see the real AI API's l
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
 in the trace while it waits.
 
+## Integrations: any system, by config
+
+The Watcher is not tied to specific products. Every system it reads is an **integration** with its own tools:
+
+- **Built-in** connectors: Cisco ACI (many APIC sites), Cisco NDO, VMware Avi and Grafana. A site that doesn't
+  run one turns it off with `MAMBA_INTEGRATIONS_DISABLED=avi,grafana`, so its tools are never offered.
+- **Config-only** integrations: one YAML file per system in `./integrations` adds any JSON REST API (a CMDB,
+  NetBox, vCenter, a firewall manager, ...) as read-only tools, `x_<name>_<endpoint>`. Credentials go in OpenBao
+  `secret/mamba/integrations/<secret>`. No code and no new bundle import: copy the file in and
+  `POST /api/integrations/reload`. See [integrations/README.md](integrations/README.md) and `integrations/examples/`.
+
+Requests always go through the GET-only client. Only the fields a file lists, and at most `max_items` rows,
+reach the model. The prompt names only the systems that are enabled, so The Watcher never assumes a product
+that isn't there. `GET /api/integrations` (and MCP `list_integrations`) lists what is loaded and why a file
+was rejected. The self-check and the contract test cover every integration, with counts and timings only.
+
 ## Environment digest email
 
 At the times you choose (`MAMBA_DIGEST_TIMES`, local time, e.g. `08:00` or `08:00,17:00`) The Watcher emails the
