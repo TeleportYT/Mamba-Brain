@@ -146,3 +146,43 @@ def test_run_now_runs_in_the_api_when_no_worker_is_alive(monkeypatch):
         assert r["runs_in"] == "api" and not fake.lists.get("mamba:commands")
         rows = {j["id"]: j for j in c.get("/api/watchers", headers=h).json()}
     assert rows["nightly_audit"]["last_status"].startswith("ok:")
+
+
+async def test_command_loop_survives_redis_timeouts_and_errors(monkeypatch):
+    """redis-py raises TimeoutError when a BLPOP idles past the socket timeout: that used to end the loop
+    silently after the first quiet seconds, so Run now never reached the worker again."""
+    fake = FakeRedis()
+    calls = {"n": 0}
+    real = fake.blpop
+
+    async def flaky(k, timeout=0):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TimeoutError("idle")
+        if calls["n"] == 2:
+            raise ConnectionError("redis restarting")
+        return await real(k, timeout)
+
+    fake.blpop = flaky
+    nap = asyncio.sleep
+    monkeypatch.setattr(worker.asyncio, "sleep", lambda *_: nap(0))
+    async def _r():
+        return fake
+
+    monkeypatch.setattr(get_bus(), "_r", _r)
+    ran = []
+
+    async def fake_run(job_id, force=False):
+        ran.append(job_id)
+
+    monkeypatch.setattr(worker, "run_job", fake_run)
+    await fake.rpush("mamba:commands", json.dumps({"run": "smb_index"}))
+    loop = asyncio.create_task(worker._command_loop())
+    try:
+        for _ in range(200):
+            await nap(0)
+            if ran:
+                break
+    finally:
+        loop.cancel()
+    assert ran == ["smb_index"] and calls["n"] >= 3

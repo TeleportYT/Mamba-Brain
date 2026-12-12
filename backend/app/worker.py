@@ -88,7 +88,16 @@ async def _command_loop() -> None:
     if r is None:
         return
     while True:
-        item = await r.blpop(COMMANDS, timeout=5)
+        try:
+            # block shorter than the client's socket timeout; a timeout or a Redis blip must not end the loop
+            item = await r.blpop(COMMANDS, timeout=2)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if "Timeout" not in type(exc).__name__:
+                log.warning("run-now queue unavailable (%s); retrying", exc)
+                await asyncio.sleep(2)
+            continue
         if not item:
             continue
         try:

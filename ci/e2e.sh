@@ -95,7 +95,7 @@ sys.exit(0 if all(jobs[j]["last_status"].startswith("ok:") for j in need) else 1
 PY
   sleep 3
 done
-python3 - "$OUT/jobs.json" <<'PY'
+if python3 - "$OUT/jobs.json" <<'PY'
 import json, sys
 jobs = {j["id"]: j for j in json.load(open(sys.argv[1]))}
 bad = {j: jobs[j]["last_status"] or "never ran" for j in
@@ -104,6 +104,7 @@ bad = {j: jobs[j]["last_status"] or "never ran" for j in
 assert not bad, f"jobs did not run in the worker: {bad}"
 print("jobs OK:", ", ".join(f"{k} {v['last_duration_ms']} ms" for k, v in jobs.items() if v["last_run"]))
 PY
+then :; else "${DC[@]}" logs worker | grep -v httpx | tail -60; exit 1; fi
 
 echo "==> contract test against the simulator (report must hold no fabric data)"
 "${DC[@]}" exec -T backend python -m app.contract | tee "$OUT/contract.txt"
