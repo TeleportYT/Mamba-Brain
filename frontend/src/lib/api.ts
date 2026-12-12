@@ -66,6 +66,12 @@ export interface Integration {
 export interface IntegrationsStatus {
   integrations: Integration[]; core_tools: string[]; config_errors: (string | { file?: string; error?: string })[]; integrations_dir: string;
 }
+export type LearnedKind = "fact" | "procedure" | "preference" | "lesson";
+export interface LearnedItem {
+  id: number; kind: LearnedKind | string; source: "taught" | "watcher" | "feedback" | "client" | string; content: string; tags: string[];
+  taught_by: string; approved_by: string; approved_at: string | null; used_in_answers: number;
+}
+export interface Learned { items: LearnedItem[]; by_kind: Record<string, number>; pending: number; never_used: number }
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
 export interface PassageChunk { id: number; ordinal: number; text: string; meta: Record<string, unknown> }
 export interface Passage {
@@ -109,6 +115,10 @@ export const api = {
     req<{ token: string; user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => req("/api/auth/logout", { method: "POST" }),
   me: () => req<User>("/api/auth/me"),
+  learned: (kind = "") => req<Learned>(`/api/knowledge/learned${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
+  teach: (content: string, kind: LearnedKind, tags: string[] = []) =>
+    req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags }) }),
+  retireKnowledge: (id: number, note = "") => req<unknown>(`/api/knowledge/${id}/retire`, { method: "POST", body: JSON.stringify({ note }) }),
   mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
   alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
   incidents: () => req<Incident[]>("/api/incidents"),

@@ -5,6 +5,7 @@ import { api, type MemoryProposal } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { KindBadge, SOURCE } from "@/components/LearnedPanel";
 import { timeAgo } from "@/lib/utils";
 
 export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boolean; onOpenChange: (b: boolean) => void; isAdmin: boolean }) {
@@ -20,10 +21,10 @@ export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boole
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title={`Pending PC Memory Approvals (${items.length})`}>
+      <DialogContent title={`Pending memory approvals (${items.length})`}>
         <p className="mb-4 text-xs text-muted">
-          Insights staged by teammates&apos; Claude Code sessions. Approved items are embedded into the knowledge base and
-          become citable. {isAdmin ? "Edit before approving if needed." : "Only Mamba-Admins can approve."}
+          Things The Watcher was taught or noticed, and insights from teammates&apos; Claude Code sessions. Approved items are
+          embedded into the knowledge base and become citable. {isAdmin ? "Edit before approving if needed." : "Only Mamba-Admins can approve."}
         </p>
         {items.length === 0 && <p className="py-8 text-center text-xs text-muted">Nothing pending.</p>}
         <div className="space-y-3">
@@ -33,7 +34,13 @@ export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boole
                 <span className="font-mono text-accent-2">{p.submitted_by}</span>
                 <span>· {p.source_client || "client"}</span>
                 <span>· {timeAgo(p.created_at)}</span>
-                <span className="ml-auto flex gap-1">{p.tags.map((t) => <Badge key={t}>{t}</Badge>)}</span>
+                <span className="ml-auto flex flex-wrap justify-end gap-1">
+                  {p.tags.filter((t) => t.startsWith("kind:")).map((t) => <KindBadge key={t} kind={t.slice(5)} />)}
+                  {p.tags.filter((t) => t.startsWith("source:")).map((t) => (
+                    <span key={t} className="rounded border border-edge px-1.5 py-px font-mono text-[10px] text-text/80">{SOURCE[t.slice(7)] ?? t.slice(7)}</span>
+                  ))}
+                  {p.tags.filter((t) => !t.startsWith("kind:") && !t.startsWith("source:")).map((t) => <Badge key={t}>{t}</Badge>)}
+                </span>
               </div>
               <textarea
                 dir="auto" disabled={!isAdmin} defaultValue={p.content}

@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 import {
   Activity, ArrowLeft, BookOpen, Database, Globe, Plug, FileText, Network, Radar, Scale, Search, ShieldCheck, Sparkles, ThumbsUp, Wrench,
 } from "lucide-react";
-import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics, type IntegrationsStatus, type Integration } from "@/lib/api";
+import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics, type IntegrationsStatus, type Integration, type Learned, type User } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { KnowledgeMap, docColor } from "@/components/KnowledgeMap";
 import { MambaGlobe } from "@/components/MambaGlobe";
+import { LearnedPanel } from "@/components/LearnedPanel";
 import { cn, timeAgo } from "@/lib/utils";
 
 const PIPELINE = [
@@ -28,13 +29,17 @@ export default function BrainPage() {
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [usage, setUsage] = useState<UsageMetrics | null>(null);
   const [integ, setInteg] = useState<IntegrationsStatus | null>(null);
+  const [learned, setLearned] = useState<Learned | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [tab, setTab] = useState<"sources" | "learned">("sources");
   const [trace, setTrace] = useState<TraceEvent[]>([]);
   const [hover, setHover] = useState<number | null>(null);
   const [pulse, setPulse] = useState(0);
   const [err, setErr] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    const [m, s, u, g] = await Promise.allSettled([api.brainMap(), api.brain(), api.usage(30), api.integrations()]);
+    const [m, s, u, g, l] = await Promise.allSettled([api.brainMap(), api.brain(), api.usage(30), api.integrations(), api.learned()]);
+    setLearned(l.status === "fulfilled" && Array.isArray(l.value?.items) ? l.value : null);
     setInteg(g.status === "fulfilled" && Array.isArray(g.value?.integrations) ? g.value : null);
     // older backends have no /api/metrics/usage: the vital-signs strip just stays hidden
     setUsage(u.status === "fulfilled" && u.value && typeof u.value.questions === "number" ? u.value : null);
@@ -45,6 +50,7 @@ export default function BrainPage() {
 
   useEffect(() => {
     if (!getToken()) { router.replace("/login"); return; }
+    api.me().then(setUser).catch(() => {});
     void refresh();
     const poll = setInterval(refresh, 60_000);
     const unsub = subscribeLive((ev) => {
@@ -102,13 +108,28 @@ export default function BrainPage() {
       <section className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(260px,330px)_minmax(0,1fr)_minmax(280px,350px)]">
         {/* ---------------------------------------------------------- memory */}
         <Card className="flex min-h-0 flex-col">
-          <CardHeader><CardTitle><BookOpen size={12} className="text-accent" />Knowledge index</CardTitle></CardHeader>
+          <CardHeader>
+            <CardTitle><BookOpen size={12} className="text-accent" />Knowledge</CardTitle>
+            {learned && (
+              <div className="flex rounded-md border border-edge p-0.5">
+                {(["sources", "learned"] as const).map((t) => (
+                  <button key={t} type="button" onClick={() => setTab(t)}
+                          className={cn("rounded px-2 py-0.5 text-[10.5px] capitalize", tab === t ? "bg-panel-2 text-accent" : "text-muted hover:text-text")}>
+                    {t}{t === "learned" ? ` ${learned.items.length}` : ""}
+                  </button>
+                ))}
+              </div>
+            )}
+          </CardHeader>
           <CardContent className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="grid grid-cols-3 gap-2">
               <Kpi label="Docs" value={map?.documents.length ?? "…"} />
               <Kpi label="Chunks" value={map?.total_chunks ?? "…"} />
-              <Kpi label="Memory" value={map?.memory_approved ?? "…"} />
+              <Kpi label="Learned" value={learned ? learned.items.length : map?.memory_approved ?? "…"} />
             </div>
+            {tab === "learned" && learned ? (
+              <LearnedPanel data={learned} isAdmin={user?.role === "admin"} onChange={refresh} />
+            ) : (<>
             <p className="rounded-lg border border-edge bg-bg/40 px-3 py-2 text-[11.5px] leading-relaxed text-muted">
               Documents are split into chunks and stored as <span className="text-text">{map?.dims ?? 1024}-dimension vectors</span>{" "}
               ({map?.embedder ?? "…"}). For each question The Watcher pulls only the{" "}
@@ -140,6 +161,7 @@ export default function BrainPage() {
             {memoryDocs === 0 && map && (
               <p className="text-[11px] text-muted">Approved team insights appear here as <Sparkles size={10} className="inline text-accent" /> memory.</p>
             )}
+            </>)}
           </CardContent>
         </Card>
 
