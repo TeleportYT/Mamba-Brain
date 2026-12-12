@@ -342,3 +342,24 @@ class ChangeReview(SQLModel, table=True):
     impact: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
     review: str = Field(default="", sa_column=Column(Text))
     duration_ms: int = 0
+
+
+class KnowledgeGap(SQLModel, table=True):
+    """A question The Watcher could not answer well: it said the evidence was missing, its verdict was
+    Unverifiable, or the engineer gave a thumbs down. Similar questions are grouped, so the team sees what
+    is asked most and teaches it once (through the usual admin-approved learning)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    question: str = Field(default="", sa_column=Column(Text))  # the first way it was asked
+    words: list[str] = Field(default_factory=list, sa_column=Column(JSON))  # for grouping similar questions
+    reason: str = ""  # unverifiable | said_missing | thumbs_down
+    missing: str = Field(default="", sa_column=Column(Text))  # what The Watcher said was missing
+    asked_by: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    turn_ids: list[int] = Field(default_factory=list, sa_column=Column(JSON))
+    times: int = 1
+    first_seen: datetime = Field(default_factory=utcnow)
+    last_seen: datetime = Field(default_factory=utcnow, index=True)
+    status: str = Field(default="open", index=True)  # open | pending (taught, awaiting approval) | closed | dismissed
+    proposal_id: int | None = None
+    closed_by: str = ""
+    closed_at: datetime | None = None

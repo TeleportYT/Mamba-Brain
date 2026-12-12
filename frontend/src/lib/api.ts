@@ -165,6 +165,10 @@ export const api = {
   changeReview: (id: number) => req<ChangeReviewRow>(`/api/change-reviews/${id}`),
   submitChange: (text: string, title = "", ticket = "", planned_at: string | null = null) =>
     req<ChangeReviewRow>("/api/change-reviews", { method: "POST", body: JSON.stringify({ text, title, ticket, planned_at }) }),
+  knowledgeGaps: (status = "open") => req<{ gaps: KnowledgeGapRow[]; counts: Record<string, number> }>(`/api/knowledge/gaps?status=${status}`),
+  teachGap: (id: number, content: string, kind = "fact") =>
+    req<{ proposal_id: number }>(`/api/knowledge/gaps/${id}/teach`, { method: "POST", body: JSON.stringify({ content, kind }) }),
+  dismissGap: (id: number) => req(`/api/knowledge/gaps/${id}/dismiss`, { method: "POST" }),
   workerStatus: () => req<{ worker: "up" | "down" | "unknown"; detail?: string; last_seen?: string }>("/api/watchers/status"),
   rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
@@ -236,4 +240,10 @@ export type ChangeReviewRow = {
   status: "analyzing" | "reviewing" | "done" | "error"; risk: "" | "low" | "medium" | "high"; duration_ms: number;
   text?: string; review?: string; findings?: number;
   impact?: { targets: Record<string, string[]>; findings: ChangeFinding[]; destructive: boolean; has_rollback: boolean; in_window: boolean | null };
+};
+
+export type KnowledgeGapRow = {
+  id: number; question: string; reason: "unverifiable" | "said_missing" | "thumbs_down"; missing: string;
+  asked_by: string[]; askers: number; times: number; first_seen: string; last_seen: string;
+  status: "open" | "pending" | "closed" | "dismissed"; proposal_id: number | null; closed_by: string;
 };

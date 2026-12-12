@@ -278,6 +278,10 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
             await audit(s, user.username, "chat", conv, question=body.message[:500])
             await metrics.record(s, r, source="ui", username=user.username, started=started, turn_id=turn.id,
                                  error=error, language=_language(body.message))
+            from app.engine import gaps
+
+            if await gaps.observe(s, body.message, turn.content, user.username, turn.id, error):
+                await get_bus().publish("knowledge.gap", {"turn_id": turn.id})
             # after "done": the id the UI rates the answer by (POST /api/chat/turns/{id}/feedback)
             yield {"event": "saved", "data": json.dumps({"type": "saved", "turn_id": turn.id})}
 
@@ -490,6 +494,9 @@ async def review_proposal(pid: int, decision: str, body: ReviewIn | None = None,
         p.content = body.content
     session.add(p)
     await session.commit()
+    from app.engine import gaps
+
+    await gaps.on_review(session, p.tags, p.status == ProposalStatus.approved, admin.username)
     if p.status == ProposalStatus.approved:
         import hashlib
 
@@ -531,6 +538,71 @@ async def knowledge_learned(kind: str = "", _: Principal = Depends(current_user)
     from app.engine import learning
 
     return await learning.learned(session, kind)
+
+
+@router.get("/knowledge/gaps")
+async def knowledge_gaps(status: str = "open", _: Principal = Depends(current_user),
+                         session: AsyncSession = Depends(get_session)):
+    """Questions The Watcher could not answer well, grouped and ranked by how often the team asked."""
+    from sqlalchemy import func as sfunc
+
+    from app.engine import gaps
+    from app.models import KnowledgeGap
+
+    if status not in ("open", "pending", "closed", "dismissed", "all"):
+        raise HTTPException(400, "status: open | pending | closed | dismissed | all")
+    counts = dict((await session.exec(select(KnowledgeGap.status, sfunc.count())
+                                      .group_by(KnowledgeGap.status))).all())
+    return {"gaps": [gaps.as_dict(g) for g in await gaps.top(session, status)], "counts": counts}
+
+
+class TeachGapIn(BaseModel):
+    content: str
+    kind: str = "fact"
+
+
+@router.post("/knowledge/gaps/{gid}/teach")
+async def teach_gap(gid: int, body: TeachGapIn, user: Principal = Depends(current_user),
+                    session: AsyncSession = Depends(get_session)):
+    """Answer a gap. Staged for an admin like any learning; the gap closes when it is approved."""
+    from app.engine import learning
+    from app.models import KnowledgeGap
+
+    g = await session.get(KnowledgeGap, gid)
+    if g is None or g.status not in ("open", "pending"):
+        raise HTTPException(404, "no open gap with that id")
+    if body.kind not in learning.KINDS:
+        raise HTTPException(400, f"kind must be one of {', '.join(learning.KINDS)}")
+    content = f"Q: {g.question.strip()}\nA: {body.content.strip()}"
+    try:
+        if len(body.content.strip()) < learning.MIN_CHARS:
+            raise ValueError(f"too short to be knowledge (at least {learning.MIN_CHARS} characters)")
+        p = await learning.stage(session, content, body.kind, "taught", user.username, [f"gap:{gid}"])
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    g.status, g.proposal_id = "pending", p.id
+    session.add(g)
+    await session.commit()
+    await session.refresh(g)
+    await audit(session, user.username, "knowledge.gap.teach", str(gid), proposal=p.id)
+    await get_bus().publish("memory.proposed", {"id": p.id, "by": user.username})
+    return {"gap": g, "proposal_id": p.id}
+
+
+@router.post("/knowledge/gaps/{gid}/dismiss")
+async def dismiss_gap(gid: int, admin: Principal = Depends(require_admin),
+                      session: AsyncSession = Depends(get_session)):
+    """Not a real gap (out of scope, small talk, already answered elsewhere)."""
+    from app.models import KnowledgeGap
+
+    g = await session.get(KnowledgeGap, gid)
+    if g is None:
+        raise HTTPException(404, "no such gap")
+    g.status, g.closed_by, g.closed_at = "dismissed", admin.username, utcnow()
+    session.add(g)
+    await session.commit()
+    await audit(session, admin.username, "knowledge.gap.dismiss", str(gid))
+    return g
 
 
 class RetireIn(BaseModel):
