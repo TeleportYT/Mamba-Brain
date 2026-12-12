@@ -205,6 +205,34 @@ async def get_aci_recent_changes(hours: int = 24, contains: str = "", user: str 
 
 
 @mcp.tool(annotations=RO)
+async def get_ndo_orchestration(tenant: str = "", name_contains: str = "") -> dict:
+    """Nexus Dashboard Orchestrator vs each site's APIC for EPGs and BDs: managed by an NDO template (and
+    stretched), site-local only, in a template but not deployed, or made by NDO but in no template any more."""
+    from app.connectors import ndo
+
+    if not ndo.configured():
+        return {"configured": False, "note": "MAMBA_NDO_URL not set: every object is managed per site"}
+    n, apic = ndo.NdoClient.from_settings(), ApicFabric.from_settings()
+    try:
+        objs = await n.objects()
+        by_site: dict[str, dict[str, list[dict]]] = {}
+        for kind, rows in (("epg", await apic.epgs()), ("bd", await apic.bridge_domains())):
+            for x in rows:
+                by_site.setdefault(x.get("site", ""), {"epg": [], "bd": []})[kind].append(x)
+    finally:
+        await n.aclose()
+        await apic.aclose()
+    own = ndo.compare(objs, by_site)
+    t, q = tenant.lower(), name_contains.lower()
+
+    def keep(rows: list[dict]) -> list[dict]:
+        return [r for r in rows if t in r["tenant"].lower() and (q in r["name"].lower() or q in r["anp"].lower())][:200]
+
+    return {"configured": True, "managed": keep(own.managed), "not_deployed": keep(own.not_deployed),
+            "site_local": keep(own.site_local), "orphaned": keep(own.orphaned), "errors": _site_errors(apic)}
+
+
+@mcp.tool(annotations=RO)
 async def find_aci_endpoint(ip_or_mac: str, site: str = "") -> list[dict]:
     """Where is this IP/MAC learned (site, EPG, encap)? Searches every ACI site unless `site` is given."""
     apic = ApicFabric.from_settings(site or None)

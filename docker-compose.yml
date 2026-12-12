@@ -59,6 +59,8 @@ x-backend-env: &backend-env
   MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
   MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
   MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}
+  MAMBA_NDO_URL: ${MAMBA_NDO_URL:-}
+  MAMBA_NDO_SITE_MAP: ${MAMBA_NDO_SITE_MAP:-}
   MAMBA_SMB_SERVER: ${MAMBA_SMB_SERVER:-fileserver.dc.local}
   MAMBA_SMB_SHARE: ${MAMBA_SMB_SHARE:-NetEng}
   MAMBA_SMB_PATHS: ${MAMBA_SMB_PATHS:-Standards,HLD,Runbooks}

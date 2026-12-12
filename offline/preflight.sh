@@ -120,6 +120,8 @@ else
 fi
 probe avi "$(getv MAMBA_AVI_URL)" 443 yes
 probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes
+NDO=$(getv MAMBA_NDO_URL)
+[[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes
 LLM=$(getv MAMBA_LLM_BASE_URL)
 [[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes
 LDAP=$(getv MAMBA_LDAP_URL)

@@ -259,6 +259,28 @@ async def check_grafana(g=None):
     return PASS, f"{len(alerts)} active alert(s) read; token has {len(perms)} read-only permission(s)", d
 
 
+async def check_ndo():
+    from app.connectors import ndo
+    from app.connectors.aci_apic import configured_sites
+
+    s = get_settings()
+    if not s.ndo_url:
+        return SKIP, "MAMBA_NDO_URL not set (NDO not used)", {}
+    n = ndo.NdoClient.from_settings()
+    try:
+        sites = await n.sites()
+        objs = await n.objects()
+    finally:
+        await n.aclose()
+    apic = {name.lower() for name, _ in configured_sites()}
+    unknown = sorted(x for x in set(sites.values()) if x.lower() not in apic)
+    d = {"sites": len(sites), "objects": len(objs), "unmapped_sites": unknown}
+    if unknown:
+        return WARN, (f"NDO sites not in MAMBA_APIC_SITES: {unknown} (set MAMBA_NDO_SITE_MAP); "
+                      f"{len(objs)} template object(s) read"), d
+    return PASS, f"{len(sites)} site(s), {len(objs)} template object(s) read with the API key (GET only)", d
+
+
 async def check_smb():
     from app.ingestion.smb_watcher import default_source
 
@@ -332,7 +354,8 @@ async def run(args) -> list[Result]:
     checks = [("tls-ca-bundle", check_tls_bundle()), ("openbao", check_openbao()), ("postgres", check_postgres()),
               ("redis", check_redis()), ("embedder", check_embedder()),
               ("docling", check_docling()), ("llm", check_llm()),
-              *_apic_checks(), ("avi", check_avi()), ("grafana", check_grafana()), ("smb", check_smb()),
+              *_apic_checks(), ("avi", check_avi()), ("grafana", check_grafana()), ("ndo", check_ndo()),
+              ("smb", check_smb()),
               ("ldap", check_ldap(args.ldap_user))]
     if args.check_egress:
         checks.append(("egress", check_egress()))
