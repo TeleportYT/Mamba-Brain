@@ -318,6 +318,11 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
     ("audit_findings", "Open findings from the nightly deep audit: drift, expiring certs, single-member pools, "
      "unused or shadowed contracts, undocumented objects, fabric consistency.",
      _p("", category={**_S, "description": "optional category substring"})),
+    ("proactive_insights", "What The Watcher noticed on its own, with the numbers behind it: alerts that keep "
+     "coming back, counts that keep rising (faults, endpoints, EPGs, services down), capacity projected to hit "
+     "a limit, and APIC changes made outside the change windows. Use for 'anything I should know?', 'what is "
+     "getting worse?', 'are we running out of X?', health reviews and planning.",
+     _p("", kind={"type": "string", "enum": ["", "recurring", "trend", "capacity", "unplanned_change"]})),
 ]]
 
 
@@ -719,6 +724,22 @@ class Reasoner:
                           + (f"\n(+{len(rows) - MAX_ROWS} more)" if len(rows) > MAX_ROWS else "") or "none open",
                           system="mamba")]
 
+    async def add_insights(self, kind: str = "") -> list[Evidence]:
+        from app.models import Suggestion, SuggestionStatus
+
+        rows = [x for x in (await self.session.exec(select(Suggestion).where(
+            Suggestion.status.in_([SuggestionStatus.open, SuggestionStatus.investigating,  # type: ignore[attr-defined]
+                                   SuggestionStatus.assigned])))).all()
+                if x.category.startswith("insight_" + kind)]
+        rows.sort(key=lambda x: (str(x.severity) != "critical", str(x.severity) != "major", x.title))
+        body = "\n".join(f"- {x.severity} {x.category.removeprefix('insight_')}: {x.title}. "
+                         f"{x.detail.splitlines()[0][:220] if x.detail else ''}" for x in rows[:MAX_ROWS])
+        if len(rows) > MAX_ROWS:
+            body += f"\n(+{len(rows) - MAX_ROWS} more)"
+        return [self._add("live", "Proactive insights (noticed without being asked)",
+                          body or "nothing noticed: no recurring alerts, rising trends, capacity risks or "
+                          "unplanned changes right now", system="mamba")]
+
     # ======================================================= challenges == #
     def _challenge(self, key: str, title: str, body: str) -> Evidence | None:
         if key in self._raised:
@@ -948,6 +969,8 @@ class Reasoner:
                 return await self.add_alert_panel()
             case "correlated_incidents":
                 return await self.add_incidents()
+            case "proactive_insights":
+                return await self.add_insights(str(a.get("kind", "")))
             case "audit_findings":
                 return await self.add_findings(str(a.get("category", "")))
             case "ndo_orchestration":

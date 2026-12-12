@@ -256,6 +256,27 @@ Use it to pick a faster dev model, and run it on-prem to see the real AI API's l
 allows up to `MAMBA_LLM_TIMEOUT_S` (180 s) of silence while the model is queued or thinking. It shows progress
 in the trace while it waits.
 
+## Proactive insights
+
+The Watcher doesn't wait to be asked. Every hour (`proactive_insights` job) it records a few counts per ACI site
+and controller (faults by severity, endpoints, EPGs, BDs, contracts, inactive nodes, Avi services down,
+degraded pools) using small APIC count queries, and looks for:
+
+- **Recurring alerts**: the same alert raised `MAMBA_INSIGHT_RECURRING_COUNT` (3) times in
+  `MAMBA_INSIGHT_RECURRING_DAYS` (7) days. Every raise is kept for weeks, so a fault that clears and returns
+  stands out instead of being cleared again.
+- **Trends**: a count up by `MAMBA_INSIGHT_TREND_PCT` (25%) over a week, beyond a minimum absolute rise.
+- **Capacity**: with `MAMBA_CAPACITY_LIMITS` (e.g. `aci.endpoints=60000,aci.epgs=15000`, per site) it projects
+  the two-week growth and warns before a limit is reached, or at 80%.
+- **Unplanned changes**: with `MAMBA_CHANGE_WINDOWS` (e.g. `Sun-Thu 08:00-18:00,Mon 22:00-02:00`) it lists APIC
+  configuration changes made outside them in the last 24 hours, by whom.
+
+Insights appear in the Suggestions panel (category `insight_*`) with the numbers behind them, in the
+environment digest, and in The Watcher's `proactive_insights` tool, so "anything I should know?" gets a real
+answer. Reruns update the same item, a person's Dismiss/Assign is kept, and an insight that no longer holds is
+resolved. Counts stay on-prem and are pruned after `MAMBA_INSIGHT_RETENTION_DAYS` (45). Certificates, drift and
+standards checks stay in the nightly audit.
+
 ## Integrations: any system, by config
 
 The Watcher is not tied to specific products. Every system it reads is an **integration** with its own tools:

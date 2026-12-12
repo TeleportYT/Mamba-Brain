@@ -70,12 +70,20 @@ async def environment_digest() -> str:
     return f"sent to {len(r['to'])} recipient(s): {r['counts']} (summary by {r['summary_by']})"
 
 
+async def proactive_insights() -> str:
+    from app.engine import insights
+
+    async with session_scope() as s:
+        return str(await insights.run(s))
+
+
 JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
     "aci_critical": (aci_critical, "ACI critical/major faults poller"),
     "avi_critical": (avi_critical, "Avi VS down/degraded poller"),
     "grafana_critical": (grafana_critical, "Grafana active alerts reconcile"),
     "smb_index": (smb_index, "SMB share incremental indexer (SHA-256)"),
     "nightly_audit": (nightly_audit, "Nightly infrastructure & drift audit"),
+    "proactive_insights": (proactive_insights, "Proactive insights: recurring, trends, capacity, unplanned changes"),
     "environment_digest": (environment_digest, "Hebrew environment digest email (Exchange relay)"),
 }
 

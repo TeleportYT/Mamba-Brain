@@ -112,6 +112,9 @@ async def apic_rows() -> list[Row]:
             rows.append(await _run(sysname, "contracts + providers/consumers", c.contracts,
                                    ["name", "dn", "tenant", "filters", "providers", "consumers"]))
             rows.append(await _run(sysname, "fabric health", lambda c=c: _dict_items(c.fabric_health()), None, True))
+            # proactive insights count objects with rsp-subtree-include=count (one small GET per class)
+            rows.append(await _run(sysname, "object counts (insights)",
+                                   lambda c=c: _counts(c), None, True))
             # the read-only account must be allowed to read the audit log for "what changed?"
             since = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S")
             rows.append(await _run(sysname, "audit log (7 days)", lambda c=c, since=since: c.audit_log(since),
@@ -119,6 +122,14 @@ async def apic_rows() -> list[Row]:
         finally:
             await c.aclose()
     return rows
+
+
+async def _counts(c) -> list[int]:
+    """EPG and endpoint counts; the row fails if the APIC doesn't answer count queries as expected."""
+    epgs, eps = await c.count("fvAEPg"), await c.count("fvCEp")
+    if epgs <= 0:
+        raise ValueError("EPG count query returned 0")
+    return [epgs, eps]
 
 
 async def _dict_items(coro) -> list:
