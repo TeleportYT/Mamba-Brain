@@ -175,6 +175,39 @@ async def ndo_rows() -> list[Row]:
         await n.aclose()
 
 
+async def rest_rows() -> list[Row]:
+    """Config-only integrations: one row per endpoint (counts and timings only, like every other row)."""
+    from app import integrations
+    from app.integrations import rest
+
+    specs, errors = integrations.rest_specs()
+    rows = [Row("integrations", "config file", FAIL, note=e.split(":")[0] + ": invalid (see /api/integrations)")
+            for e in errors]
+    for spec in specs:
+        if spec.name in integrations.disabled():
+            continue
+        try:
+            c = rest.client_for(spec)
+        except Exception as exc:
+            rows.append(Row(f"x_{spec.name}", "credentials", FAIL, note=_safe_error(exc)))
+            continue
+        try:
+            for ep in spec.endpoints:
+                if any(p.required and p.name not in ep.contract_params for p in ep.params):
+                    rows.append(Row(f"x_{spec.name}", ep.name, OK, note="needs a parameter: set contract_params "
+                                    "to test it"))
+                    continue
+
+                async def call(ep=ep, c=c) -> list[dict]:
+                    _, rows_ = await rest.query(c, ep, ep.contract_params)
+                    return rows_
+
+                rows.append(await _run(f"x_{spec.name}", ep.name, call, ep.fields or None))
+        finally:
+            await c.aclose()
+    return rows
+
+
 async def _objs(n) -> list[dict]:
     return [o.__dict__ for o in await n.objects()]
 
@@ -225,7 +258,9 @@ async def llm_rows() -> list[Row]:
 async def tool_calling_row(llm) -> Row:
     """Can the model call tools? The Watcher's agent mode needs it; without it, it falls back to guided checks."""
     from app.config import ToolsUnsupported
-    from app.engine.reasoning import TOOLS
+    from app.engine.reasoning import active_tools
+
+    TOOLS = active_tools()  # noqa: N806
 
     msgs = [ChatMessage("system", "You are a network assistant. Use the tools to answer; never guess."),
             ChatMessage("user", "Are any Avi virtual services down right now?")]
@@ -255,7 +290,7 @@ async def run() -> list[Row]:
     if get_settings().demo_mode:
         print("demo mode: nothing real to test (set MAMBA_DEMO_MODE=false)", file=sys.stderr)
     rows = []
-    for part in (apic_rows, avi_rows, grafana_rows, ndo_rows, llm_rows):
+    for part in (apic_rows, avi_rows, grafana_rows, ndo_rows, rest_rows, llm_rows):
         rows += await part()
     return rows
 

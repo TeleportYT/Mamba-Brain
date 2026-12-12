@@ -1,0 +1,41 @@
+# NetBox: source of truth for sites, racks, devices, cables and IP space.
+name: netbox
+title: NetBox (DCIM / IPAM)
+description: Source of truth for sites, racks, devices, interfaces and IP prefixes/addresses.
+base_url: https://netbox.corp.local
+verify_tls: true
+auth:
+  type: header
+  secret: netbox          # OpenBao secret/mamba/integrations/netbox  {token: <read-only API token>}
+  header: Authorization
+  prefix: "Token "
+endpoints:
+  - name: devices
+    description: Devices with site, rack, role, platform, status and primary IP. Filter with q (free text), site or role.
+    path: /api/dcim/devices/
+    params:
+      q: {description: free-text search, e.g. a hostname part}
+      site: {description: site slug}
+      role: {description: device role slug}
+    fixed_params: {limit: 100}
+    items: results
+    fields: [name, site.name, rack.name, role.name, platform.name, status.value, primary_ip.address]
+    max_items: 40
+    contract_params: {limit: 1}
+  - name: prefixes
+    description: IP prefixes with VRF, VLAN, site, status and description. Filter with q or contains (an IP).
+    path: /api/ipam/prefixes/
+    params:
+      q: {description: free-text search}
+      contains: {description: an IP address the prefix must contain}
+    fixed_params: {limit: 100}
+    items: results
+    fields: [prefix, vrf.name, vlan.vid, scope.name, status.value, description]
+    max_items: 40
+    contract_params: {limit: 1}
+  - name: device
+    description: One device by its numeric NetBox id, with every field.
+    path: /api/dcim/devices/{id}/
+    params:
+      id: {description: "numeric device id, from the devices tool", in_path: true}
+    max_items: 1

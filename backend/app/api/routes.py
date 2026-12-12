@@ -297,6 +297,28 @@ async def usage_metrics(days: int = 30, user: Principal = Depends(current_user),
     return await metrics.usage(session, max(1, min(days, 365)), per_user=user.is_admin)
 
 
+# -------------------------------------------------------- integrations --- #
+@router.get("/integrations")
+async def integrations_status(_: Principal = Depends(current_user)):
+    """Every system The Watcher can read: built-ins and config-only REST integrations, enabled or not,
+    their tools, and any integration file that failed to load (with the reason)."""
+    from app import integrations
+
+    return integrations.status()
+
+
+@router.post("/integrations/reload")
+async def integrations_reload(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
+    """Re-read MAMBA_INTEGRATIONS_DIR after adding or editing a file (no restart needed)."""
+    from app import integrations
+
+    integrations.reload()
+    st = integrations.status()
+    await audit(session, admin.username, "integrations.reload", "",
+                loaded=[i["name"] for i in st["integrations"] if not i["builtin"]], errors=len(st["config_errors"]))
+    return st
+
+
 # ----------------------------------------------------------- incidents --- #
 @router.get("/incidents")
 async def incidents(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):

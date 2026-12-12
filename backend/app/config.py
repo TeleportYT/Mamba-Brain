@@ -111,6 +111,11 @@ class Settings(BaseSettings):
     ndo_url: str = ""
     ndo_verify_tls: bool = True
     ndo_site_map: str = ""  # NDO_SITE_NAME=MAMBA_SITE,... when NDO names sites differently
+
+    # Integrations: built-ins a site doesn't run (e.g. "avi,grafana"), and the folder of YAML files that add
+    # any other system as read-only REST tools without code (see app/integrations/rest.py).
+    integrations_disabled: str = ""
+    integrations_dir: str = "/app/integrations.d"
     grafana_url: str = "https://grafana.dc.local"
     grafana_verify_tls: bool = True
     smb_server: str = "fileserver.dc.local"

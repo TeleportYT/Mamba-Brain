@@ -1,0 +1,17 @@
+# Template for any JSON REST API with a bearer token (vCenter REST, a CMDB, a firewall manager, ...).
+name: mysystem
+title: My System
+description: What this system is the source of truth for, in one sentence (the model reads it).
+base_url: https://mysystem.corp.local
+auth:
+  type: bearer
+  secret: mysystem        # OpenBao secret/mamba/integrations/mysystem  {token: <read-only token>}
+endpoints:
+  - name: items
+    description: What a row is, which fields matter and how to filter.
+    path: /api/v1/items
+    params:
+      search: {description: free-text filter}
+    items: data           # where the list is in the JSON body
+    fields: [name, status, owner, updated_at]
+    max_items: 30
