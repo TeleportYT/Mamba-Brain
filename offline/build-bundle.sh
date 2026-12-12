@@ -26,6 +26,7 @@ done
 need() { command -v "$1" >/dev/null || { echo "missing: $1"; exit 1; }; }
 need docker; need python3; need npm; need sha256sum
 mkdir -p "$OUT"/{images,models,clients}
+OUT="$(cd "$OUT" && pwd)"  # absolute: docker -v needs it (a relative --out was taken as a volume name)
 
 echo "==> 1/5 building Mamba images ($PLATFORM, INSTALL_ML=true)"
 export DOCKER_DEFAULT_PLATFORM="$PLATFORM" MAMBA_VERSION="$VERSION" INSTALL_ML=true
