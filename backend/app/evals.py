@@ -82,6 +82,14 @@ async def warm_demo() -> list[str]:
 
 
 async def one(item: dict) -> dict:
+    from app.config import get_settings
+
+    if get_settings().demo_mode:
+        # the simulator's faults and changes sit at fixed times before it started; a set takes an hour or
+        # more on a slow endpoint, so "what changed in the last hour" would find nothing by the end
+        from app.connectors import fixtures
+
+        fixtures.reanchor()
     t0 = time.perf_counter()
     async with session_scope() as s:
         r = Reasoner(s)

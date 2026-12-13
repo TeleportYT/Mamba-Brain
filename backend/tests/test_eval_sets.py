@@ -134,3 +134,15 @@ async def test_warm_demo_fills_a_fresh_database():
         for model in (DocChunk, Alert, PastIncident, KnowledgeGap):
             assert (await s.exec(select(func.count()).select_from(model))).one() > 0, model.__name__
     assert await warm_demo()  # safe to repeat
+
+
+async def test_each_question_sees_the_simulator_story_at_the_same_age(monkeypatch):
+    from app import evals
+    from app.connectors import fixtures
+
+    old = fixtures._EPOCH
+    monkeypatch.setattr(fixtures, "_EPOCH", old.replace(year=old.year - 1))
+    monkeypatch.setattr(evals, "Reasoner", None)  # stop right after the clock is reset
+    with pytest.raises(TypeError):
+        await evals.one({"q": "x"})
+    assert fixtures._EPOCH >= old

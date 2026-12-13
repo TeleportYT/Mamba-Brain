@@ -23,6 +23,12 @@ def _now() -> datetime:
 _EPOCH = _now()
 
 
+def reanchor() -> None:
+    """Move the story's "now" to the real now (evals: a long run must not age the faults out of "last hour")."""
+    global _EPOCH
+    _EPOCH = _now()
+
+
 def _ago(**delta: float) -> datetime:
     return _EPOCH - timedelta(**delta)
 
