@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useCanEdit } from "@/lib/role";
 import { BookMarked, CheckCheck, GraduationCap, Heart, Lightbulb, ListChecks, Plus, Send, Trash2, X } from "lucide-react";
 import { api, type Confidence, type Learned, type LearnedKind } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,7 @@ export function LearnedPanel({ data, isAdmin, onChange }: { data: Learned; isAdm
   const [kind, setKind] = useState<string>("");
   const [onlyStale, setOnlyStale] = useState(false);
   const [teaching, setTeaching] = useState(false);
+  const canEdit = useCanEdit();
   const [retiring, setRetiring] = useState<number | null>(null);
   const [note, setNote] = useState("");
   const items = data.items.filter((i) => (!kind || i.kind === kind) && (!onlyStale || i.stale));
@@ -76,7 +78,7 @@ export function LearnedPanel({ data, isAdmin, onChange }: { data: Learned; isAdm
         {data.pending} waiting for admin approval · {data.never_used} never used in an answer yet
       </p>
 
-      {teaching ? <TeachForm onDone={() => { setTeaching(false); onChange(); }} />
+      {!canEdit ? null : teaching ? <TeachForm onDone={() => { setTeaching(false); onChange(); }} />
         : <Button size="sm" variant="outline" className="w-full" onClick={() => setTeaching(true)}><Plus size={12} />Teach The Watcher</Button>}
 
       <ul className="-mx-1 min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1">

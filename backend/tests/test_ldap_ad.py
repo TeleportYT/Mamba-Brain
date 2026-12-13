@@ -59,3 +59,19 @@ def test_untrusted_directory_certificate_is_refused(monkeypatch, tmp_path):
     monkeypatch.setattr(get_settings(), "ca_bundle", str(other))
     with pytest.raises(ad_ldap.AuthError):
         ad_ldap._ldap_authenticate_sync("alice", "Al1ce-Passw0rd!")
+
+
+def test_group_lists_dns_and_page_rules(monkeypatch):
+    s = get_settings()
+    # several groups with ';', one given as a full DN; the nested chain still works
+    monkeypatch.setattr(s, "ldap_admin_group", "No-Such-Group; CN=Mamba-Admins,CN=Users,DC=corp,DC=local")
+    p = ad_ldap._ldap_authenticate_sync("alice", "Al1ce-Passw0rd!")
+    assert p.role == "admin" and "CN=Mamba-Admins,CN=Users,DC=corp,DC=local" in p.groups
+    # a rule added on the Access page lifts bob to admin
+    assert ad_ldap._ldap_authenticate_sync("bob", "B0b-Passw0rd!xx", [("Mamba-Engineers", "admin")]).role == "admin"
+
+
+def test_viewer_level(monkeypatch):
+    monkeypatch.setattr(get_settings(), "ldap_viewer_group", "Mamba-Leads")  # alice is in it, carol is not
+    monkeypatch.setattr(get_settings(), "ldap_admin_group", "Nobody-Here")
+    assert ad_ldap._ldap_authenticate_sync("alice", "Al1ce-Passw0rd!").role == "viewer"

@@ -21,7 +21,7 @@ export default function LoginPage() {
       setToken(r.token);
       router.replace("/");
     } catch {
-      setErr("Login failed. Use your AD account (must be in Mamba-Engineers or Mamba-Admins).");
+      setErr("Sign-in failed. Use your AD account; it must be in one of the groups that give access to Mamba.");
     } finally { setBusy(false); }
   }
 

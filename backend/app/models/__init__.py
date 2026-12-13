@@ -75,8 +75,35 @@ class User(SQLModel, table=True):
     username: str = Field(index=True, unique=True)
     display_name: str = ""
     email: str = ""
-    role: str = "engineer"  # admin | engineer
+    role: str = "engineer"  # viewer | engineer | admin
     last_login: datetime = Field(default_factory=utcnow)
+    groups: list[str] = Field(default_factory=list, sa_column=Column(JSON))  # AD groups that granted access
+    login_count: int = 0
+
+
+class AccessRule(SQLModel, table=True):
+    """An extra AD group -> access level rule added by an admin (the .env groups are the bootstrap)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    group: str = Field(index=True, unique=True)  # CN or full DN
+    role: str  # viewer | engineer | admin
+    note: str = ""
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class AccessToken(SQLModel, table=True):
+    """A personal PC (MCP) token. Only its id is stored, never the token; revoking refuses it at once."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    jti: str = Field(index=True, unique=True)
+    username: str = Field(index=True)
+    role: str = ""
+    issued_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime = Field(default_factory=utcnow)
+    last_used_at: datetime | None = None
+    revoked_at: datetime | None = None
+    revoked_by: str = ""
 
 
 class Alert(SQLModel, table=True):

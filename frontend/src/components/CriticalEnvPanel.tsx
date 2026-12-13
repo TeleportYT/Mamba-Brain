@@ -78,9 +78,11 @@ function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
               className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2.5 text-start">
         <Link2 size={13} className="text-muted" />
         <span className="text-[13.5px] font-semibold">Linked incident</span>
-        <span className="text-[12px] text-muted">{members.length} alerts · {timeAgo(inc.started)}</span>
-        <SevPill severity={top} className="ms-auto" />
-        <ChevronDown size={14} className={cn("text-muted transition-transform", open && "rotate-180")} />
+        <span className="text-[12px] text-muted">{members.length} alert{members.length === 1 ? "" : "s"} · {timeAgo(inc.started)}</span>
+        <span className="ms-auto flex shrink-0 items-center gap-1.5">
+          <SevPill severity={top} />
+          <ChevronDown size={14} className={cn("text-muted transition-transform", open && "rotate-180")} />
+        </span>
       </button>
       {open && (
         <div className="px-2.5">

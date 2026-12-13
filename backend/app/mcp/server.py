@@ -17,7 +17,7 @@ from fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from sqlmodel import select
 
-from app.auth.ad_ldap import AuthError, Principal, decode_token
+from app.auth.ad_ldap import AuthError, Principal, check_token, decode_token
 from app.connectors.aci_apic import ApicFabric, configured_sites
 from app.connectors.avi_lb import AviClient
 from app.db import session_scope
@@ -393,6 +393,7 @@ class McpAuth:
             if not auth.lower().startswith("bearer "):
                 raise AuthError("missing bearer token")
             principal = decode_token(auth[7:])
+            await check_token(principal)
         except AuthError as exc:
             body = json.dumps({"error": "unauthorized", "detail": str(exc)}).encode()
             await send({"type": "http.response.start", "status": 401,
