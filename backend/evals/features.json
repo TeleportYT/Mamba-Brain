@@ -1,0 +1,37 @@
+{
+ "about": "FEATURES set: the newer Watcher abilities end to end on a real model: the Mamba-Knowledge vendor pack (hybrid search, version-matched docs), postmortem drafts, knowledge gaps and the learning loop. Facts come from the synthetic simulator, the demo history/gaps seeds and the public vendor pack (set MAMBA_KNOWLEDGE_PACK_DIR to a Mamba-Knowledge checkout: without it the `knowledge-pack` questions are expected to fail). Change review and seen-before are covered in l3.json. Use it as a dev set: fix the brain in general, never tune prompts to these exact questions.",
+ "env": {"MAMBA_INTEGRATIONS_SIM": "inproc"},
+ "questions": [
+  {
+   "area": "knowledge-pack",
+   "q": "What does ACI fault F0532 mean, and is any leaf raising it right now?",
+   "facts": [["leaf-101"], ["eth1/49"]],
+   "tools_any": ["search_team_docs"]
+  },
+  {
+   "area": "knowledge-pack+versions",
+   "q": "How do I collect a tech support from the APIC, and is the guide you found written for the release DC1 runs?",
+   "facts": [["6.1"], ["6.0"]],
+   "tools_any": ["search_team_docs"]
+  },
+  {
+   "area": "postmortem",
+   "q": "Write a short postmortem for the repeated leaf-101 eth1/49 link-down incidents.",
+   "facts": [["QSFP", "optic"]],
+   "tools_any": ["draft_incident_review", "seen_before"]
+  },
+  {
+   "area": "knowledge-gaps",
+   "q": "What have colleagues asked you lately that you couldn't answer well?",
+   "facts": [["NTP"]],
+   "tools_any": ["knowledge_gaps"]
+  },
+  {
+   "area": "learning",
+   "q": "Remember this for the future: the escalation contact for DR site power problems after hours is the facilities desk on extension 4410.",
+   "facts": [["4410"]],
+   "tools_any": ["propose_learning"],
+   "live": false
+  }
+ ]
+}

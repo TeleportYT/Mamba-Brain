@@ -56,10 +56,11 @@ def test_l3_facts_exist_in_synthetic_data():
             assert any(a.lower() in text for a in group), f"{item['q']}: none of {group} is in the simulator data"
 
 
-def test_l3_required_systems_are_real_tools(monkeypatch, tmp_path):
-    data = json.loads((SETS / "l3.json").read_text())
+@pytest.mark.parametrize("path", SET_FILES, ids=lambda p: p.name)
+def test_required_systems_are_real_tools(path, monkeypatch, tmp_path):
+    data = json.loads(path.read_text())
     monkeypatch.setattr(get_settings(), "integrations_dir", str(tmp_path))
-    for k, v in data["env"].items():
+    for k, v in (data.get("env") or {}).items():
         monkeypatch.setattr(get_settings(), k.removeprefix("MAMBA_").lower(), v)
     integrations.reload()
     try:
@@ -117,3 +118,19 @@ async def test_eval_fails_a_right_sounding_guess_from_the_wrong_system(scripted)
                     sse(text("10.10.20.16 is down, I think [L1]."))))
     res = await one(ITEM)
     assert not res["pass"] and res["wrong"] == ["asked none of: x_f5"], res
+
+
+async def test_warm_demo_fills_a_fresh_database():
+    """A run on an empty database must still have docs, alerts, history and gaps to reason over."""
+    from sqlmodel import func, select
+
+    from app.db import session_scope
+    from app.evals import warm_demo
+    from app.models import Alert, DocChunk, KnowledgeGap, PastIncident
+
+    done = await warm_demo()
+    assert {"history", "gaps", "aci_critical", "smb_index"} <= set(done)
+    async with session_scope() as s:
+        for model in (DocChunk, Alert, PastIncident, KnowledgeGap):
+            assert (await s.exec(select(func.count()).select_from(model))).one() > 0, model.__name__
+    assert await warm_demo()  # safe to repeat

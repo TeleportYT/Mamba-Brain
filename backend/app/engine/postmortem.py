@@ -159,7 +159,7 @@ async def write(f: dict[str, Any], language: str = "English") -> tuple[str, str]
         if text.strip().startswith("##"):
             return text.strip(), "model"
     except Exception as exc:
-        log.warning("postmortem by model failed, using the template: %s", exc)
+        log.warning("postmortem by model failed, using the template: %r", exc)
     return template(f), "template"
 
 
