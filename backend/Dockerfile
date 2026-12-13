@@ -6,6 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HOME=/mod
     FASTMCP_CHECK_FOR_UPDATES=off OTEL_SDK_DISABLED=true
 
 WORKDIR /app
+# curl: for a site's LiteLLM login script (llm-auth/README.md); nothing in Mamba itself uses it
+RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml ./
 COPY app ./app

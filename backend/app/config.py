@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import shlex
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -76,6 +78,13 @@ class Settings(BaseSettings):
     # DEV ONLY (e.g. NVIDIA build.nvidia.com trial API from the connected PC). On-prem the
     # key, if any, comes from OpenBao secret/mamba/llm:api_key. Never commit it.
     llm_api_key: str = ""
+    # LiteLLM keys that a login script issues and that expire: the command prints the key (or JSON with
+    # key/token/access_token/api_key and optional expires_in) on stdout. It runs in the backend container with the
+    # keys of OpenBao secret/mamba/llm as MAMBA_LLM_AUTH_<KEY> env vars (e.g. username, password). The key is
+    # cached for llm_token_ttl_s (or expires_in minus a minute) and fetched again at once on a 401.
+    # Scripts go in ./llm-auth on the host (mounted read-only at /app/llm-auth).
+    llm_token_command: str = ""
+    llm_token_ttl_s: int = 3000
 
     # Embeddings
     embedder: str = "bge-m3"  # bge-m3 | hash
@@ -318,6 +327,92 @@ class ChatMessage:
 
 RETRY_STATUS = {429, 502, 503, 504}
 
+TOKEN_JSON_KEYS = ("key", "api_key", "token", "access_token")
+
+
+class CommandToken:
+    """An LLM key issued by a site login script (MAMBA_LLM_TOKEN_COMMAND), cached until it expires.
+    The key is never logged; a failing script logs only its exit code."""
+
+    def __init__(self, command: str, ttl_s: int, base_url: str = "", timeout_s: float = 60.0):
+        self.command, self.ttl_s, self.base_url = command, ttl_s, base_url
+        self.timeout_s = min(max(timeout_s, 10.0), 120.0)
+        self._key = ""
+        self._expires = 0.0
+        self._lock: asyncio.Lock | None = None
+
+    def _env(self) -> dict[str, str]:
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "LANG": "C.UTF-8",
+               "MAMBA_LLM_BASE_URL": self.base_url}
+        ca = os.environ.get("MAMBA_CA_BUNDLE", "")
+        if ca:  # so curl, requests and Python's ssl trust the internal CA like Mamba does
+            env.update(SSL_CERT_FILE=ca, REQUESTS_CA_BUNDLE=ca, CURL_CA_BUNDLE=ca)
+        try:
+            for k, v in (get_secrets().read("llm") or {}).items():
+                if k != "placeholder" and isinstance(v, str):
+                    env[f"MAMBA_LLM_AUTH_{re.sub(r'[^A-Za-z0-9]', '_', k).upper()}"] = v
+        except Exception as exc:  # no OpenBao (dev): the script may not need credentials
+            log.warning("LLM login script: OpenBao secret/mamba/llm unreadable: %s", type(exc).__name__)
+        return env
+
+    def parse(self, out: str) -> tuple[str, float]:
+        """stdout -> (key, ttl seconds). Plain text: the last non-empty line. JSON: a key field + expires_in."""
+        text = out.strip()
+        ttl = float(self.ttl_s)
+        if text.startswith("{"):
+            try:
+                data = json.loads(text)
+            except ValueError:
+                data = None
+            if isinstance(data, dict):
+                key = next((str(data[k]) for k in TOKEN_JSON_KEYS if data.get(k)), "")
+                exp = data.get("expires_in")
+                if isinstance(exp, int | float) and exp > 0:
+                    ttl = min(ttl, max(float(exp) - 60, 30.0))
+                return key.removeprefix("Bearer ").strip(), ttl
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        return (lines[-1].removeprefix("Bearer ").strip() if lines else ""), ttl
+
+    async def get(self, refresh: bool = False) -> str:
+        if self._lock is None:
+            self._lock = asyncio.Lock()
+        async with self._lock:
+            if refresh or not self._key or time.monotonic() >= self._expires:
+                self._key, ttl = await self._run()
+                self._expires = time.monotonic() + ttl
+            return self._key
+
+    async def _run(self) -> tuple[str, float]:
+        proc = await asyncio.create_subprocess_exec(
+            *shlex.split(self.command), env=self._env(), stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), self.timeout_s)
+        except TimeoutError:
+            proc.kill()
+            raise RuntimeError(f"LLM login script timed out after {self.timeout_s:.0f}s") from None
+        if proc.returncode != 0:
+            raise RuntimeError(f"LLM login script failed (exit {proc.returncode}): run it by hand in the backend "
+                               "container to see why")
+        key, ttl = self.parse(out.decode("utf-8", "replace"))
+        if not key:
+            raise RuntimeError("LLM login script printed no key")
+        return key, ttl
+
+
+class _CommandAuth(httpx.Auth):
+    """Bearer key from CommandToken; on a 401 the key is fetched again and the request retried once."""
+
+    def __init__(self, source: CommandToken):
+        self.source = source
+
+    async def async_auth_flow(self, request: httpx.Request):
+        request.headers["Authorization"] = f"Bearer {await self.source.get()}"
+        response = yield request
+        if response.status_code == 401:
+            request.headers["Authorization"] = f"Bearer {await self.source.get(refresh=True)}"
+            yield request
+
 
 class ToolsUnsupported(RuntimeError):
     """The endpoint rejected a request carrying `tools` (served without a tool-call parser)."""
@@ -347,6 +442,7 @@ class LLMClient:
     tools_supported: bool = field(default=True)
     retries: int = 2  # extra attempts when the endpoint times out or is overloaded before answering
     retry_backoff_s: float = 2.0  # 2 s, then 8 s
+    token_source: CommandToken | None = field(default=None, repr=False)  # expiring keys from a login script
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
@@ -355,7 +451,8 @@ class LLMClient:
 
             self._http = httpx.AsyncClient(base_url=self.base_url.rstrip("/") + "/",
                                            timeout=httpx.Timeout(self.timeout_s, connect=10.0),
-                                           headers=headers, verify=ssl_context(self.verify))
+                                           headers=headers, verify=ssl_context(self.verify),
+                                           auth=_CommandAuth(self.token_source) if self.token_source else None)
         return self._http
 
     async def health(self) -> dict[str, Any]:
@@ -579,6 +676,13 @@ def _stub_completion(messages: list[ChatMessage], json_mode: bool) -> str:
 
 
 @lru_cache
+def _token_source() -> CommandToken:
+    """One shared key for every LLM client (main and fast), so the login script runs once per expiry."""
+    s = get_settings()
+    return CommandToken(s.llm_token_command, s.llm_token_ttl_s, s.llm_base_url, s.llm_timeout_s)
+
+
+@lru_cache
 def get_llm(role: str = "main") -> LLMClient:
     """role "main": the model that answers chat and calls tools (MAMBA_LLM_MODEL).
     role "fast": short background jobs such as extraction and summaries (MAMBA_LLM_FAST_MODEL,
@@ -593,7 +697,9 @@ def get_llm(role: str = "main") -> LLMClient:
         timeout_s=s.llm_timeout_s,
         max_tokens=s.llm_max_tokens,
         reasoning_effort=s.llm_reasoning_effort,
-        api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", "")) if s.llm_provider != "stub" else "",
+        api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", ""))
+        if s.llm_provider != "stub" and not s.llm_token_command else "",
+        token_source=_token_source() if s.llm_provider != "stub" and s.llm_token_command else None,
         verify=s.tls_verify(),
         tools_supported=s.llm_tools.lower() != "off",
         retries=s.llm_retries,

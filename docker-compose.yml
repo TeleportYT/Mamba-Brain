@@ -42,6 +42,8 @@ x-backend-env: &backend-env
   MAMBA_LLM_RETRIES: ${MAMBA_LLM_RETRIES:-2}
   MAMBA_LLM_CONTEXT_CHARS: ${MAMBA_LLM_CONTEXT_CHARS:-60000}
   MAMBA_LLM_HISTORY_CHARS: ${MAMBA_LLM_HISTORY_CHARS:-6000}
+  MAMBA_LLM_TOKEN_COMMAND: ${MAMBA_LLM_TOKEN_COMMAND:-}   # LiteLLM key from a site login script (./llm-auth)
+  MAMBA_LLM_TOKEN_TTL_S: ${MAMBA_LLM_TOKEN_TTL_S:-3000}
   MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_DENYLIST_FILE: /run/mamba-denylist   # real names that must never leave (app.leakcheck); empty = none
@@ -65,6 +67,13 @@ x-backend-env: &backend-env
   MAMBA_INTEGRATIONS_DISABLED: ${MAMBA_INTEGRATIONS_DISABLED:-}
   MAMBA_CAPACITY_LIMITS: ${MAMBA_CAPACITY_LIMITS:-}
   MAMBA_CHANGE_WINDOWS: ${MAMBA_CHANGE_WINDOWS:-}
+  MAMBA_INSIGHT_RECURRING_COUNT: ${MAMBA_INSIGHT_RECURRING_COUNT:-3}
+  MAMBA_INSIGHT_RECURRING_DAYS: ${MAMBA_INSIGHT_RECURRING_DAYS:-7}
+  MAMBA_INSIGHT_TREND_PCT: ${MAMBA_INSIGHT_TREND_PCT:-25}
+  MAMBA_CORRELATION_WINDOW_H: ${MAMBA_CORRELATION_WINDOW_H:-6}
+  MAMBA_CORRELATION_CHANGE_LEAD_MIN: ${MAMBA_CORRELATION_CHANGE_LEAD_MIN:-120}
+  MAMBA_SCHEDULE_MIN_MINUTES: ${MAMBA_SCHEDULE_MIN_MINUTES:-15}
+  MAMBA_SCHEDULE_MAX: ${MAMBA_SCHEDULE_MAX:-50}
   MAMBA_SMB_SERVER: ${MAMBA_SMB_SERVER:-fileserver.dc.local}
   MAMBA_SMB_SHARE: ${MAMBA_SMB_SHARE:-NetEng}
   MAMBA_SMB_PATHS: ${MAMBA_SMB_PATHS:-Standards,HLD,Runbooks}
@@ -92,6 +101,7 @@ x-backend-volumes: &backend-volumes
   - ${MAMBA_IMPORT_HOST_DIR:-./imports}:/imports:ro   # on-prem data to teach The Watcher (docs/ONPREM-DATA.md)
   - ${MAMBA_INTEGRATIONS_HOST_DIR:-./integrations}:/app/integrations.d:ro
   - ${MAMBA_SKILLS_HOST_DIR:-./skills}:/app/skills.d:ro   # SKILL.md instruction packs (skills/README.md)
+  - ${MAMBA_LLM_AUTH_HOST_DIR:-./llm-auth}:/app/llm-auth:ro   # site login script for LiteLLM keys (optional)
   - ./tls/ca.pem:/certs/ca.pem:ro
   - ${MAMBA_DENYLIST_HOST_FILE:-/dev/null}:/run/mamba-denylist:ro
 
