@@ -88,6 +88,9 @@ async def search_knowledge(query: str, k: int = 6) -> list[dict]:
     await _log("search_knowledge", query=query[:200])
     async with session_scope() as s:
         hits = await search(s, query, k=min(k, 20))
+    from app.engine import versions
+
+    hits = versions.rerank(hits, versions.cached()[0])  # same-product docs for the live release first
     return [{"title": h.title, "path": h.path, "score": round(h.score, 3), "via": h.via, "meta": h.meta,
              "text": h.text[:1500]}
             for h in hits]

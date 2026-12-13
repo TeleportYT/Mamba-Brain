@@ -129,6 +129,8 @@ class Settings(BaseSettings):
     knowledge_pack_dir: str = "/knowledge-pack"
     # Learned knowledge not re-confirmed for this many days is flagged "to re-check" (0 = never).
     knowledge_stale_days: int = 180
+    # How long the live product versions (APIC, Avi, vCenter) used to prefer matching docs are cached.
+    live_versions_ttl_s: int = 1800
 
     # Active Directory
     ldap_url: str = "ldaps://dc01.corp.local:636"

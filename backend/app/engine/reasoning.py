@@ -425,16 +425,26 @@ class Reasoner:
     # Each adds live/doc evidence and returns what it added. Used by both modes.
 
     async def add_docs(self, query: str, k: int = 6) -> list[Evidence]:
+        from app.engine import versions
+
         out = []
         known = {e.source.get("chunk_id") for e in self.evidence if e.kind == "doc"}
-        for h in await search(self.session, query, k=k):
+        live, raw = versions.cached()  # never waits; refreshes in the background when old
+        hits = versions.rerank(await search(self.session, query, k=k), live)
+        products = set()
+        for h in hits:
             if h.score < 0.05 or h.chunk_id in known:
                 continue
+            if "version_fit" in h.meta:
+                products.add(versions.product_of(h.meta))
             loc = ", ".join(f"{k} {v}" for k, v in h.meta.items()
-                            if k in ("heading", "slide", "page", "table", "product", "version", "confidence",
-                                     "applies_to", "last_verified"))
+                            if k in ("heading", "slide", "page", "table", "product", "version", "version_fit",
+                                     "confidence", "applies_to", "last_verified"))
             out.append(self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
                                  path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3)))
+        lines = [f"{versions.NAMES.get(p, p)}: {', '.join(raw[p])}" for p in sorted(products) if raw.get(p)]
+        if lines and not any(e.title == "Live software versions" for e in self.evidence):
+            out.append(self._add("live", "Live software versions", "\n".join(lines), system="versions"))
         return out
 
     async def add_fabric_inventory(self, site: str = "", name_contains: str = "") -> list[Evidence]:

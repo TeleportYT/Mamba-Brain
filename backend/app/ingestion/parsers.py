@@ -252,7 +252,7 @@ def parse_txt(data: bytes, filename: str = "") -> ParsedDoc:
 # Front-matter keys copied onto every chunk, so search results can say which product and version a passage is
 # about. Mamba-Knowledge uses vendor/product/version/doc_type/source_url; team pages may add applies_to etc.
 MD_META_KEYS = ("vendor", "product", "version", "doc_type", "source_url", "applies_to", "confidence",
-                "last_verified", "area")
+                "last_verified", "area", "product_id", "versions")
 _FRONT = re.compile(r"\A\ufeff?---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
 _FENCE = re.compile(r"^[ \t]*(```|~~~)")
