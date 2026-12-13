@@ -57,6 +57,9 @@ F5 = {
          "monitor": "default"},
         {"name": "10.10.20.16:443", "address": "10.10.20.16", "state": "down", "session": "monitor-enabled",
          "monitor": "default"}]},
+    "/mgmt/tm/ltm/pool/~Common~crm_pool/members": {"items": [
+        {"name": "10.10.40.10:80", "address": "10.10.40.10", "state": "up", "session": "monitor-enabled",
+         "monitor": "default"}]},
     "/mgmt/tm/sys/file/ssl-cert": {"items": [
         {"name": "shop.corp.local.crt", "partition": "Common", "subject": "CN=shop.corp.local",
          "expirationString": "Jan 20 12:00:00 2027 GMT", "issuer": "CN=Corp Issuing CA"},
