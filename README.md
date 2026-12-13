@@ -160,7 +160,8 @@ e2e gate and builds the amd64 offline bundle (images, models, preflight, contrac
 The bundle also carries the knowledge pack (Mamba-Knowledge at `MAMBA_KNOWLEDGE_REF`, checksums verified).
 The repo is private, so the bundle workflow needs a read-only token for it in the secret `KNOWLEDGE_PACK_TOKEN`;
 without it the bundle is built without the pack and the run shows a warning.
-Import that one bundle, then on-prem run:
+Import that one bundle and follow **[docs/ONPREM-INSTALL.md](docs/ONPREM-INSTALL.md)** (step by step: download,
+import, install, configure, credentials, verify, first login). The checks it runs on-prem:
 
 ```bash
 offline/preflight.sh                              # DNS/TCP/TLS to every system
