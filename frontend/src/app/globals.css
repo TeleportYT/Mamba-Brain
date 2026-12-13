@@ -50,6 +50,14 @@ body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 
 .prose-mamba ul { list-style: disc; padding-inline-start: 1.2rem; margin: .3rem 0; }
 .prose-mamba strong { color: var(--color-text); font-weight: 600; }
 .prose-mamba code { font-family: var(--font-mono); font-size: .85em; background: #1f252e; padding: 0 .25rem; border-radius: 3px; }
+.prose-mamba ol { list-style: decimal; padding-inline-start: 1.4rem; margin: .3rem 0; }
+.prose-mamba :is(h1, h2, h3, h4) { font-weight: 600; margin: .5rem 0 .25rem; }
+/* mixed Hebrew + English: blocks take their own direction (dir set per block), text aligns to its start,
+   and commands / IPs / interface names stay one left-to-right run inside Hebrew sentences */
+.prose-mamba :is(p, li, h1, h2, h3, h4, blockquote, td, th) { text-align: start; }
+.prose-mamba code { direction: ltr; unicode-bidi: isolate; }
+.prose-mamba pre { direction: ltr; text-align: left; overflow-x: auto; background: #1f252e; padding: .5rem .6rem; border-radius: 4px; margin: .4rem 0; }
+.prose-mamba pre code { background: none; padding: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   .orb-pulse, .orb-spin, .orb-spin-fast, .animate-pulse, .animate-spin { animation: none !important; }

@@ -1,11 +1,12 @@
 "use client";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
 import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
 import { api, streamChat, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { AnswerFeedback } from "@/components/AnswerFeedback";
 import { AnswerBody, CiteChip } from "@/components/AnswerBody";
+import { BidiMarkdown } from "@/components/BidiMarkdown";
+import { textDir } from "@/lib/bidi";
 import { EvidenceViewer } from "@/components/EvidenceViewer";
 import { cn } from "@/lib/utils";
 
@@ -117,7 +118,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
             {msgs.map((m, i) => (
               <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
                 <div className={cn("max-w-[min(88%,900px)] rounded-md px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                  m.role === "user" ? "bg-panel-2 text-text" : "border border-edge")} dir="auto">
+                  m.role === "user" ? "bg-panel-2 text-text" : "border border-edge")} dir={textDir(m.content) ?? "auto"}>
                   {m.role === "assistant" && m.pending && (m.trace?.length ?? 0) > 0 && (
                     <p className="mb-1 flex items-center gap-1.5 font-mono text-[10.5px] text-accent">
                       <Loader2 size={10} className="animate-spin" />{m.trace![m.trace!.length - 1].detail}
@@ -125,7 +126,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
                   )}
                   {m.role === "assistant" && m.content
                     ? <AnswerBody content={m.content} citations={m.citations ?? []} onOpen={setOpened} />
-                    : <div className="prose-mamba"><ReactMarkdown>{m.content || (m.pending ? "…" : "")}</ReactMarkdown></div>}
+                    : <div className="prose-mamba"><BidiMarkdown>{m.content || (m.pending ? "…" : "")}</BidiMarkdown></div>}
                   {m.error && (
                     <p className="mt-2 rounded border border-crit/40 bg-crit/10 px-2 py-1 font-mono text-[11px] text-crit">{m.error}</p>
                   )}
@@ -156,7 +157,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
         <EvidenceViewer citation={opened} onClose={() => setOpened(null)} />
         <form onSubmit={submit}>
           <textarea
-            value={input} onChange={(e) => setInput(e.target.value)} dir="auto" rows={1}
+            value={input} onChange={(e) => setInput(e.target.value)} dir={textDir(input) ?? "auto"} rows={1}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
             placeholder={mode === "ask" ? "Ask The Watcher… it checks live data and your premise before answering" : "Describe a read-only investigation for The Watcher…"}
             className="block max-h-32 min-h-11 w-full resize-none bg-transparent px-4 py-3 text-[14px] outline-none placeholder:text-muted/70"

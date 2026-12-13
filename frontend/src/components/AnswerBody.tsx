@@ -1,5 +1,6 @@
 "use client";
-import ReactMarkdown from "react-markdown";
+import { BidiMarkdown } from "@/components/BidiMarkdown";
+import { nodeText, textDir } from "@/lib/bidi";
 import type { Citation } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
@@ -26,7 +27,7 @@ export function CiteChip({ c, onOpen, long = false }: { c: Citation; onOpen: (c:
     <button type="button" onClick={() => onOpen(c)} title={c.title}
             className={cn("rounded border px-1 py-px align-baseline font-mono text-[10px] leading-none transition-colors",
               KIND_STYLE[c.kind])}>
-      {long ? `[${c.ref}] ${c.title}` : c.ref}
+      {long ? <>[{c.ref}] <bdi>{c.title}</bdi></> : c.ref}
     </button>
   );
 }
@@ -37,21 +38,25 @@ export function AnswerBody({ content, citations, onOpen }: {
 }) {
   const m = content.match(VERDICT);
   const verdict = m?.[1];
-  const rest = m ? content.slice(m[0].length) : content;
+  const rest = (m ? content.slice(m[0].length) : content).trimStart();
   const byRef = new Map(citations.map((c) => [c.ref, c]));
+  const badge = verdict && (
+    <span className={cn("me-1.5 inline-block rounded border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wider",
+      VERDICT_STYLE[verdict.toLowerCase()])}>
+      {verdict}
+    </span>
+  );
   return (
     <div className="prose-mamba">
-      {verdict && (
-        <span className={cn("me-1.5 inline-block rounded border px-1.5 py-px text-[10.5px] font-semibold uppercase tracking-wider",
-          VERDICT_STYLE[verdict.toLowerCase()])}>
-          {verdict}
-        </span>
-      )}
-      <ReactMarkdown
+      {verdict && !rest.trim() && <p>{badge}</p>}
+      <BidiMarkdown
         components={{
-          // keep the verdict's reason on the badge's line
-          p: ({ children, node }) => (verdict && node?.position?.start.offset === 0
-            ? <span>{children}</span> : <p>{children}</p>),
+          // the verdict badge starts the first paragraph, on its reading side (right in Hebrew)
+          p: ({ children, node }) => (
+            <p dir={textDir(nodeText(node))}>
+              {verdict && node?.position?.start.offset === 0 && badge}{children}
+            </p>
+          ),
           a: ({ href, children }) => {
             const ref = href?.startsWith("#cite-") ? href.slice(6) : null;
             const c = ref ? byRef.get(ref) : undefined;
@@ -62,7 +67,7 @@ export function AnswerBody({ content, citations, onOpen }: {
         }}
       >
         {linkCitations(rest)}
-      </ReactMarkdown>
+      </BidiMarkdown>
     </div>
   );
 }
