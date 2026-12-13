@@ -708,10 +708,10 @@ async def run_watcher(job_id: str, bg: BackgroundTasks, admin: Principal = Depen
     state = await _worker_state()
     if state["worker"] == "up":
         r = await get_bus()._r()
-        await r.rpush("mamba:commands", json.dumps({"run": job_id}))
+        await r.rpush("mamba:commands", json.dumps({"run": job_id, "by": admin.username}))
         where = "worker"
     else:  # no worker to pick it up: run it here so Run now always runs
-        bg.add_task(run_job, job_id, force=True)
+        bg.add_task(run_job, job_id, force=True, trigger="run_now", by=admin.username)
         where = "api"
     await audit(session, admin.username, "watcher.run", job_id, where=where)
     return {"queued": job_id, "runs_in": where, **state}

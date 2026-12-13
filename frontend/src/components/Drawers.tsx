@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
 import { KnowledgeGaps } from "@/components/KnowledgeGaps";
-import { Copy, FileText, Play, Presentation, Share2, StickyNote, Workflow } from "lucide-react";
+import { Copy, FileText, History, Play, Presentation, Share2, StickyNote, Workflow } from "lucide-react";
 import { api, API_URL, type DocumentRow, type WatcherJob } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { timeAgo } from "@/lib/utils";
 import { TeamSchedules } from "@/components/TeamSchedules";
+import { fmtMs, JobRuns } from "@/components/JobRuns";
 
 const ICON: Record<string, typeof FileText> = { docx: FileText, pptx: Presentation, vsdx: Workflow, txt: StickyNote, memory: Share2 };
 
@@ -55,6 +56,7 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
   const [jobs, setJobs] = useState<WatcherJob[]>([]);
   const [worker, setWorker] = useState<{ worker: string; detail?: string; last_seen?: string } | null>(null);
   const [queued, setQueued] = useState<Record<string, string>>({});
+  const [history, setHistory] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const load = () => {
     setTick((t) => t + 1);
@@ -96,11 +98,20 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
                 <span className="text-sm font-medium">{j.description || j.id}</span>
                 <span className="ml-auto font-mono text-[10px] text-muted">{j.trigger}</span>
               </div>
-              <div className="mt-1 grid grid-cols-3 gap-2 font-mono text-[10px] text-muted">
-                <span>last: {timeAgo(j.last_run)} ({j.last_duration_ms} ms)</span>
+              <div className="mt-1 flex flex-wrap gap-x-4 font-mono text-[10px] text-muted">
+                <span>last: {timeAgo(j.last_run)}{j.last_run ? ` · took ${fmtMs(j.last_duration_ms)}` : ""}</span>
                 <span>next: {j.next_run ? new Date(j.next_run.endsWith("Z") || j.next_run.includes("+") ? j.next_run : j.next_run + "Z").toLocaleString() : "—"}</span>
-                <span className="truncate" title={j.last_status}>{j.last_status}</span>
               </div>
+              {j.last_status && (
+                <p className={`mt-1 text-[11.5px] leading-snug ${j.last_status.startsWith("error") ? "text-crit" : ""}`} dir="auto">
+                  {j.last_status.replace(/^ok: /, "")}
+                </p>
+              )}
+              <button onClick={() => setHistory(history === j.id ? null : j.id)}
+                      className="mt-1.5 flex items-center gap-1 text-[11px] text-accent hover:underline">
+                <History size={12} />{history === j.id ? "Hide runs" : "Runs: what ran and what it found"}
+              </button>
+              {history === j.id && <JobRuns job={j.id} tick={tick} />}
               {isAdmin && (
                 <div className="mt-2 flex gap-2">
                   <Button size="sm" variant="outline" onClick={async () => { await api.toggleWatcher(j.id, !j.enabled); void load(); }}>

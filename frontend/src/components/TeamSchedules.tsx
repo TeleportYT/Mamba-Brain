@@ -4,6 +4,7 @@ import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, ApiError, type TeamSchedule, type TeamScheduleIn } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo } from "@/lib/utils";
+import { JobRuns } from "@/components/JobRuns";
 
 type When = "every" | "daily" | "cron";
 const DAYS: [string, string][] = [["0-4", "Sun–Thu"], ["*", "Every day"], ["0-6", "Sun–Sat"], ["1-5", "Mon–Fri"]];
@@ -54,7 +55,7 @@ export function TeamSchedules({ isAdmin, tick }: { isAdmin: boolean; tick: numbe
           <div key={s.id} className={cn("rounded-lg border bg-panel-2 p-3", s.last_attention ? "border-crit/60" : "border-edge")}>
             <div className="flex items-center gap-2">
               <span className={`h-2 w-2 rounded-full ${s.enabled ? "bg-accent" : "bg-muted"}`} />
-              <button className="truncate text-left text-sm font-medium" onClick={() => setOpen(open === s.id ? null : s.id)}>{s.name}</button>
+              <button className="truncate text-left text-sm font-medium hover:text-accent" title="Show runs" onClick={() => setOpen(open === s.id ? null : s.id)}>{s.name}</button>
               <span className="rounded border border-edge px-1 font-mono text-[9px] uppercase text-muted">{s.kind === "check" ? "check" : s.job_id}</span>
               <span className="ml-auto font-mono text-[10px] text-muted">{s.schedule}</span>
             </div>
@@ -67,7 +68,8 @@ export function TeamSchedules({ isAdmin, tick }: { isAdmin: boolean; tick: numbe
               <div className="mt-2 space-y-1 text-[11.5px]">
                 {s.prompt && <p className="text-muted" dir="auto">“{s.prompt}”</p>}
                 {s.notify !== "none" && <p className="text-muted">Email {s.notify === "always" ? "every run" : "when it needs attention"} to {s.notify_to}</p>}
-                {s.last_result && <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded bg-bg p-2 text-[11px]" dir="auto">{s.last_result}</pre>}
+                {s.kind === "job" && <p className="text-muted">Runs of this job, whichever schedule fired them:</p>}
+                <JobRuns job={s.kind === "check" ? `check:${s.id}` : s.job_id} tick={tick} answer={s.kind === "check"} />
               </div>
             )}
             {isAdmin && (

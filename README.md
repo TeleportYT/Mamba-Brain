@@ -117,6 +117,11 @@ schedules while the system runs. The worker applies changes within seconds.
 **Run now** (admins) is queued to the worker through Redis. If no worker is alive, the API runs the job itself.
 If jobs look idle: `docker compose ps worker` and `docker compose logs worker`.
 
+**Run history.** Every run of a job or team check is kept (last `MAMBA_JOB_KEEP_RUNS`=50 per job) with its time,
+duration, status, trigger (schedule, team schedule, Run now, worker start), the steps it performed and what it found
+(severity, object, site, evidence, link to the alert or suggestion). Open "Runs" on a job in the Jobs panel.
+API: `GET /api/job-runs?job=<id>` and `GET /api/job-runs/{id}` (team checks are `check:<schedule id>`).
+
 ## 7. Configuration and secrets
 
 * `.env` holds **settings only** (URLs, schedules, limits): copy `.env.example`. Anything that may differ

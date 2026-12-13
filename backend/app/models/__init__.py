@@ -306,6 +306,29 @@ class ScheduleRun(SQLModel, table=True):
     duration_ms: int = 0
 
 
+class JobRun(SQLModel, table=True):
+    """One run of a built-in job or a team check: when, why, how long, the steps it took and what it found.
+
+    `job_id` is a built-in job id (aci_critical, nightly_audit, ...) or `check:<schedule id>`.
+    `trigger`: schedule | team | run_now | startup. Kept for the last MAMBA_JOB_KEEP_RUNS runs per job."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    job_id: str = Field(index=True)
+    schedule_id: int | None = None  # the team schedule that fired it, if any
+    trigger: str = "schedule"
+    triggered_by: str = ""  # username for Run now, schedule name for team schedules
+    started_at: datetime = Field(default_factory=utcnow, index=True)
+    finished_at: datetime | None = None
+    duration_ms: int = 0
+    status: str = "running"  # running | ok | attention | error
+    summary: str = Field(default="", sa_column=Column(Text))
+    error: str = Field(default="", sa_column=Column(Text))
+    steps: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    findings: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    finding_count: int = 0
+    stats: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))
+
+
 class PastIncident(SQLModel, table=True):
     """'Seen this before': every verified alert that cleared, with how long it lasted, what changed on the
     APIC around the time it cleared, and the fix the team wrote down. Matched against new alerts."""

@@ -32,6 +32,7 @@ from app.config import get_settings
 from app.connectors.aci_apic import ApicFabric
 from app.connectors.avi_lb import AviClient
 from app.engine.nightly_audit import Finding
+from app.engine.runlog import rec
 from app.events import get_bus
 from app.models import AlertEvent, MetricSample, Severity, Suggestion, SuggestionStatus
 
@@ -317,16 +318,25 @@ async def run(session: AsyncSession, apic: ApicFabric | None = None, avi: AviCli
     if avi is None and "avi" not in {x.strip() for x in s.integrations_disabled.split(",")}:
         avi = AviClient.from_settings()
     changes: list[dict] = []
+    r = rec()
     try:
         if take_sample:
-            for row in await sample(apic, avi):
-                session.add(row)
-            await session.commit()
+            with r.timed("Sample fabric and load-balancer counters", "fault counts, endpoints, EPGs, BDs, "
+                         "contracts, inactive nodes, Avi VS down, degraded pools") as st:
+                rows = await sample(apic, avi)
+                for row in rows:
+                    session.add(row)
+                await session.commit()
+                st["count"] = len(rows)
         if s.change_windows.strip():
             try:
                 changes = await apic.audit_log((now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%S"))
+                r.step("Read APIC changes from the last 24 h", count=len(changes))
             except Exception as exc:
                 log.info("insights: APIC audit log unreadable: %s", exc)
+                r.step("Read APIC changes from the last 24 h", f"unreadable: {exc}"[:300], ok=False)
+        else:
+            r.step("Unplanned changes check", "off: set MAMBA_CHANGE_WINDOWS to compare changes with the windows")
     finally:
         if own_apic:
             await apic.aclose()
@@ -341,11 +351,28 @@ async def run(session: AsyncSession, apic: ApicFabric | None = None, avi: AviCli
     events = (await session.exec(select(AlertEvent).where(
         AlertEvent.at >= now - timedelta(days=s.insight_recurring_days)))).all()
     ser = series(list(samples))
-    findings = (check_recurring(list(events), now, s.insight_recurring_days, s.insight_recurring_count)
-                + check_trends(ser, now, s.insight_trend_days, s.insight_trend_pct)
-                + check_capacity(ser, parse_limits(s.capacity_limits), s.insight_capacity_days)
-                + check_unplanned_changes(changes, parse_windows(s.change_windows), s.tz))
+    r.step("Load history", f"{len(samples)} metric samples, {len(events)} alert events", count=len(samples))
+    checks = [
+        (f"Recurring alerts ({s.insight_recurring_count}+ times in {s.insight_recurring_days} days)",
+         lambda: check_recurring(list(events), now, s.insight_recurring_days, s.insight_recurring_count)),
+        (f"Trends (rise over {s.insight_trend_pct:g}% in {s.insight_trend_days} days)",
+         lambda: check_trends(ser, now, s.insight_trend_days, s.insight_trend_pct)),
+        (f"Capacity (limit reached within {s.insight_capacity_days} days)",
+         lambda: check_capacity(ser, parse_limits(s.capacity_limits), s.insight_capacity_days)),
+        ("Changes outside the change windows", lambda: check_unplanned_changes(changes, parse_windows(s.change_windows),
+                                                                             s.tz)),
+    ]
+    findings: list[Finding] = []
+    for name, fn in checks:
+        with r.timed(name) as st:
+            got = fn()
+            st["count"] = len(got)
+        findings += got
+    from app.engine.nightly_audit import record_suggestion_findings, suggestion_states
+
+    before = await suggestion_states(session, lambda c: c.startswith(PREFIX))
     stats = await upsert(session, findings)
+    await record_suggestion_findings(session, findings, before)
     if stats["new"]:
         await get_bus().publish("insight.new", {"count": stats["new"],
                                                 "titles": [f.title for f in findings][:5]})

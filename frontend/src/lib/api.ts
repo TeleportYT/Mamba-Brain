@@ -30,6 +30,19 @@ export interface TeamSchedule {
   last_result: string; schedule: string; next_run: string | null;
 }
 export type TeamScheduleIn = Pick<TeamSchedule, "name" | "kind" | "job_id" | "prompt" | "every_minutes" | "cron" | "enabled" | "notify" | "notify_to">;
+export interface JobRunRow {
+  id: number; job_id: string; schedule_id: number | null; trigger: string; trigger_label: string; triggered_by: string;
+  started_at: string; finished_at: string | null; duration_ms: number; status: "running" | "ok" | "attention" | "error" | string;
+  summary: string; error: string; finding_count: number; steps: number; by_severity: Record<string, number>;
+}
+export interface JobRunStep { name: string; detail: string; count: number | null; ok: boolean; ms: number | null }
+export interface JobRunFinding {
+  severity: string; title: string; object: string; site: string; category: string; change: string; detail: string;
+  evidence: Record<string, unknown>; link: { kind: "alert" | "suggestion" | "past_incident" | string; id: number; now?: string } | null;
+}
+export interface JobRunDetail extends Omit<JobRunRow, "steps" | "by_severity"> {
+  steps: JobRunStep[]; findings: JobRunFinding[]; stats: Record<string, unknown>; schedule_name?: string;
+}
 export interface BrainStatus {
   running_jobs: string[]; jobs: WatcherJob[]; mcp_clients: { user: string; client: string }[];
   indexed_docs: number; docs_by_type: Record<string, number>; pending_memory: number;
@@ -151,6 +164,8 @@ export const api = {
   toggleWatcher: (id: string, enabled: boolean) =>
     req<WatcherJob>(`/api/watchers/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
   runWatcher: (id: string) => req<{ queued: string; runs_in: "worker" | "api" }>(`/api/watchers/${id}/run`, { method: "POST" }),
+  jobRuns: (job: string, limit = 30) => req<{ job: string; runs: JobRunRow[] }>(`/api/job-runs?job=${encodeURIComponent(job)}&limit=${limit}`),
+  jobRun: (id: number) => req<JobRunDetail>(`/api/job-runs/${id}`),
   schedules: () => req<{ schedules: TeamSchedule[]; jobs: { id: string; description: string }[] }>("/api/schedules"),
   previewSchedule: (b: TeamScheduleIn) => req<{ next_runs: string[] }>("/api/schedules/preview", { method: "POST", body: JSON.stringify(b) }),
   createSchedule: (b: TeamScheduleIn) => req<TeamSchedule>("/api/schedules", { method: "POST", body: JSON.stringify(b) }),

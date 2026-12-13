@@ -59,3 +59,6 @@ body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 
 @media (prefers-reduced-motion: reduce) {
   .orb-pulse, .orb-spin, .orb-spin-fast, .animate-pulse, .animate-spin { animation: none !important; }
 }
+/* a job run's finding link scrolled the dashboard to this item */
+@keyframes focus-flash { 0%, 60% { box-shadow: 0 0 0 2px var(--color-accent), 0 0 24px -4px var(--color-accent) } 100% { box-shadow: none } }
+.focus-flash { animation: focus-flash 2.4s ease-out; }

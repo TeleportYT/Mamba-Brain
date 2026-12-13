@@ -29,11 +29,12 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.config import get_settings
 from app.db import session_scope
 from app.events import get_bus
-from app.models import Schedule, ScheduleRun
+from app.models import JobRun, Schedule, ScheduleRun
 
 log = logging.getLogger("mamba.schedules")
 PREFIX = "sched:"
 EMAIL = re.compile(r"^[^@\s,]+@[^@\s,]+$")
+HEARTBEAT = re.compile(r"^(Still |Model is reasoning|First words after)")
 ATTENTION = re.compile(r"^\s*\**\s*status\s*:?\s*\**\s*:?\s*attention", re.I | re.M)
 CHECK_RULES = (
     "This is a scheduled check the team set up; nobody is waiting in the chat. Check it now with your read-only "
@@ -121,7 +122,7 @@ def needs_attention(answer: str) -> bool:
     return bool(ATTENTION.search(answer[:400]))
 
 
-async def run_check(schedule_id: int, *, force: bool = False) -> str:
+async def run_check(schedule_id: int, *, force: bool = False, trigger: str = "team", by: str = "") -> str:
     """Ask The Watcher the scheduled question, keep the result, and notify if asked to."""
     from app import metrics
     from app.engine.reasoning import Reasoner, close_clients
@@ -135,13 +136,24 @@ async def run_check(schedule_id: int, *, force: bool = False) -> str:
     await get_bus().publish("schedule.started", {"id": schedule_id, "name": name})
     t0, started = time.perf_counter(), time.monotonic()
     out: list[str] = []
+    steps: list[dict] = []
     error = ""
+    async with session_scope() as session:
+        jr = JobRun(job_id=f"check:{schedule_id}", schedule_id=schedule_id, trigger=trigger,
+                    triggered_by=(by or name)[:120])
+        session.add(jr)
+        await session.commit()
+        await session.refresh(jr)
+        run_id = jr.id
     async with session_scope() as session:
         r = Reasoner(session)
         try:
             async for ev in r.run(f"{prompt}\n\n{CHECK_RULES}"):
                 if ev["type"] == "token":
                     out.append(ev["text"])
+                elif ev["type"] == "trace" and not HEARTBEAT.match(str(ev.get("detail", ""))) and len(steps) < 60:
+                    steps.append({"name": str(ev.get("step", "")), "detail": str(ev.get("detail", ""))[:300],
+                                  "count": None, "ok": True, "ms": None})
                 elif ev["type"] == "error":
                     error = str(ev.get("message", "error"))
         except Exception as exc:  # a broken check must never stop the worker
@@ -164,7 +176,17 @@ async def run_check(schedule_id: int, *, force: bool = False) -> str:
         session.add(row)
         session.add(ScheduleRun(schedule_id=schedule_id, status=status, attention=attention,
                                 result=answer or error, duration_ms=ms))
+        jr = await session.get(JobRun, run_id)
+        if jr is not None:
+            jr.finished_at, jr.duration_ms = datetime.now(UTC), ms
+            jr.status = "error" if error else ("attention" if attention else "ok")
+            jr.summary, jr.error, jr.steps = answer, error[:2000], steps
+            jr.stats = {"question": prompt[:2000]}
+            session.add(jr)
         await session.commit()
+        from app.jobs import prune_runs
+
+        await prune_runs(session, f"check:{schedule_id}", s.job_keep_runs)
         await _prune(session, schedule_id, s.schedule_keep_runs)
         notify, to = row.notify, [x.strip() for x in row.notify_to.split(",") if x.strip()]
     await get_bus().publish("schedule.finished", {"id": schedule_id, "name": name, "status": status,
@@ -242,8 +264,8 @@ def reconcile(sched: Any, rows: list[Schedule], applied: Applied, labels: dict[s
             sched.reschedule_job(job_id, trigger=trig)
             changed += 1
         else:
-            sched.add_job(run_check, trig, args=[r.id], id=job_id, max_instances=1, coalesce=True,
-                          misfire_grace_time=600)
+            sched.add_job(run_check, trig, args=[r.id], kwargs={"trigger": "team", "by": r.name}, id=job_id,
+                          max_instances=1, coalesce=True, misfire_grace_time=600)
             added += 1
         applied.sigs[job_id] = sig
     for job_id in [j.id for j in sched.get_jobs() if j.id.startswith(PREFIX) and j.id not in want]:
@@ -271,6 +293,9 @@ def reconcile(sched: Any, rows: list[Schedule], applied: Applied, labels: dict[s
         else:
             sched.add_job(run_job, trig, args=[job_id], id=job_id, max_instances=1, coalesce=True,
                           misfire_grace_time=300)
+        if trig is not None and hasattr(sched, "modify_job"):  # say in each run's record which schedule fired it
+            sched.modify_job(job_id, kwargs={"trigger": "team", "by": r.name, "schedule_id": r.id} if r
+                             else {"trigger": "schedule"})
         if trig is not None:
             labels[job_id] = f"team: {label(r)} ({r.name})" if r else default_label
         applied.sigs[job_id] = sig
