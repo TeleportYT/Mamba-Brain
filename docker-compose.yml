@@ -84,6 +84,7 @@ x-backend-volumes: &backend-volumes
   - approle:/run/mamba-approle:ro
   - ${MAMBA_DOCS_DIR:-./backend/sample_docs}:/docs:ro
   - ./models:/models:ro
+  - ${MAMBA_KNOWLEDGE_PACK_HOST_DIR:-./knowledge-pack}:/knowledge-pack:ro   # Mamba-Knowledge, from the bundle
   - ${MAMBA_INTEGRATIONS_HOST_DIR:-./integrations}:/app/integrations.d:ro
   - ./tls/ca.pem:/certs/ca.pem:ro
 

@@ -11,6 +11,7 @@ out/
 openbao/runtime/
 .DS_Store
 .env.dev
+/knowledge-pack/
 models/*
 !models/README.md
 !models/.gitignore

@@ -100,6 +100,17 @@ docker compose --env-file .env.dev up -d
 Open **KB / SMB sync**, click Sync, and confirm that the files and chunk counts appear. Ask a question only those docs answer.
 Hebrew `.txt` files in cp1255 should display correctly.
 
+**The knowledge pack.** Point the stack at your Mamba-Knowledge clone, sync, then run the golden queries:
+
+```bash
+echo 'MAMBA_KNOWLEDGE_PACK_HOST_DIR=/Volumes/Vivi ssd/Mamba-Knowledge' >> .env.dev
+docker compose --env-file .env.dev up -d
+docker compose exec backend python -m app.retrieval --set pack   # after the sync finished
+```
+
+Expect 24/24. With the hash embedder this mostly tests the keyword half; section 11 (bge-m3) tests both halves.
+Then ask something only the pack answers, e.g. "what does fault F199144 mean?".
+
 ## 8. Memory approvals and watchers
 
 - **Pending PC Memory Approvals**: approve one and reject one. The approved one is used in later answers.

@@ -92,7 +92,47 @@ class LocalSource:
         return Path(path).read_bytes()
 
 
-def default_source() -> Source:
+class PackSource(LocalSource):
+    """The Mamba-Knowledge pack: like a local folder, minus the repo's own README/manifest files."""
+
+    SKIP_TOP = {"readme.md", "manifest.csv", "sha256sums.txt"}
+
+    def walk(self) -> Iterator[FileInfo]:
+        for fi in super().walk():
+            rel = Path(fi.path).relative_to(self.root)
+            if len(rel.parts) == 1 and rel.name.lower() in self.SKIP_TOP:
+                continue
+            if any(p.startswith(".") or p in ("scripts", "_raw") for p in rel.parts[:-1]):
+                continue
+            yield fi
+
+
+class MultiSource:
+    """Several sources indexed as one (paths stay unique: each source has its own root)."""
+
+    def __init__(self, sources: list[Source]):
+        self.sources = sources
+        self._owner: dict[str, Source] = {}
+
+    def walk(self) -> Iterator[FileInfo]:
+        for src in self.sources:
+            for fi in src.walk():
+                self._owner[fi.path] = src
+                yield fi
+
+    def read(self, path: str) -> bytes:
+        return self._owner[path].read(path)
+
+
+def knowledge_pack() -> PackSource | None:
+    root = Path(get_settings().knowledge_pack_dir)
+    try:
+        return PackSource(root) if root.is_dir() and any(root.iterdir()) else None
+    except OSError:
+        return None
+
+
+def _primary_source() -> Source:
     s = get_settings()
     local = os.environ.get("MAMBA_LOCAL_DOCS_DIR")
     if local:
@@ -101,6 +141,12 @@ def default_source() -> Source:
         return LocalSource(SAMPLE_DOCS)
     sec = get_secrets().read("smb")
     return SmbSource(s.smb_server, s.smb_share, s.smb_path_list, sec["username"], sec["password"])
+
+
+def default_source() -> Source:
+    primary = _primary_source()
+    pack = knowledge_pack()
+    return MultiSource([primary, pack]) if pack else primary
 
 
 @dataclass

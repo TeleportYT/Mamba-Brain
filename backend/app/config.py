@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     smb_server: str = "fileserver.dc.local"
     smb_share: str = "NetEng"
     smb_paths: str = "Standards,HLD,Runbooks"
+    # The offline vendor/standards knowledge pack (Mamba-Knowledge repo), shipped in the bundle and mounted
+    # read-only. Indexed next to the team's own documents; skipped when the folder is missing or empty.
+    knowledge_pack_dir: str = "/knowledge-pack"
 
     # Active Directory
     ldap_url: str = "ldaps://dc01.corp.local:636"
