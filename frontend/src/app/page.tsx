@@ -44,6 +44,22 @@ export default function MissionControl() {
     setIncidents(i.status === "fulfilled" && Array.isArray(i.value) ? i.value : []);
   }, []);
 
+  // a finding in a job run links to its alert or suggestion: close the drawer and show it on the dashboard
+  useEffect(() => {
+    const onFocus = (e: Event) => {
+      const { kind, id } = (e as CustomEvent<{ kind: string; id: number }>).detail;
+      setDrawer(null);
+      setTimeout(() => {
+        const el = document.getElementById(`${kind === "alert" ? "alert" : "sug"}-${id}`);
+        if (!el) return;
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.classList.remove("focus-flash"); void el.offsetWidth; el.classList.add("focus-flash");
+      }, 250);
+    };
+    window.addEventListener("mamba:focus", onFocus);
+    return () => window.removeEventListener("mamba:focus", onFocus);
+  }, []);
+
   useEffect(() => {
     if (!getToken()) { router.replace("/login"); return; }
     api.me().then(setUser).catch(() => router.replace("/login"));

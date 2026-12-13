@@ -113,7 +113,7 @@ function TriggerLine({ t }: { t: IncidentTrigger }) {
 function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
   const S = SRC[a.source] ?? SRC.aci;
   return (
-    <div style={{ ["--stripe" as string]: `var(--color-${STRIPE[a.severity] ?? "edge-2"})` }}
+    <div id={`alert-${a.id}`} style={{ ["--stripe" as string]: `var(--color-${STRIPE[a.severity] ?? "edge-2"})` }}
          className={cn("sev-stripe rounded-lg border bg-panel-2/80 ps-3.5 pe-3", compact ? "py-2" : "py-2.5",
            a.severity === "critical" && !compact ? "border-crit/30 bg-crit/[.04]" : "border-edge")}>
       <div className="flex items-center gap-2">

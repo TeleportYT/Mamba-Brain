@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+
+from sqlmodel import delete, select
 
 from app.connectors.aci_apic import ApicFabric
 from app.connectors.avi_lb import AviClient
@@ -13,71 +16,211 @@ from app.connectors.grafana import GrafanaClient
 from app.db import session_scope
 from app.engine import critical_triage as triage
 from app.engine.nightly_audit import run_audit
+from app.engine.runlog import Recorder, plural, rec, recording
 from app.events import get_bus
 from app.ingestion.smb_watcher import index_once
-from app.models import AlertSource, WatcherJob
+from app.models import AlertSource, JobRun, WatcherJob
+
+
+async def _poll(source: AlertSource, what: str, obs: list[triage.Observation]) -> str:
+    """Apply one poll and describe it in plain words: what is active, what changed, and why something
+    is held back (pending confirmation or suppressed as flapping)."""
+    from app.config import get_settings
+    from app.models import Alert, AlertState, PastIncident
+
+    r = rec()
+    cfg = get_settings()
+    async with session_scope() as s:
+        before = {a.fingerprint: a.state for a in (await s.exec(select(Alert).where(Alert.source == source))).all()}
+        with r.timed("Verify against earlier polls (noise filter)",
+                     f"verified after {cfg.flap_confirm_polls} polls in a row; suppressed when it flaps more than "
+                     f"{cfg.flap_max_transitions} times in {cfg.flap_window_minutes} min") as st:
+            stats = await triage.ingest(s, source, obs)
+            st["count"] = len(obs)
+        r.stats = dict(stats)
+        rows = (await s.exec(select(Alert).where(Alert.source == source))).all()
+        cleared_fps = [a.fingerprint for a in rows if a.state == AlertState.resolved
+                       and before.get(a.fingerprint) not in (None, AlertState.resolved)]
+        past: dict[str, int] = {}
+        if cleared_fps:
+            for p in (await s.exec(select(PastIncident).where(PastIncident.fingerprint.in_(cleared_fps))  # type: ignore[union-attr]
+                                   .order_by(PastIncident.id))).all():
+                past[p.fingerprint] = p.id  # newest wins
+    order = {"new": 0, "came back": 1, "now verified": 2, "now suppressed": 3, "cleared": 4}
+    counts = {"new": 0, "came back": 0, "now verified": 0, "now suppressed": 0, "cleared": 0}
+    active = {"verified": 0, "pending": 0, "suppressed": 0}
+    items = []
+    for a in rows:
+        prev, now = before.get(a.fingerprint), a.state
+        if now == AlertState.resolved and prev in (None, AlertState.resolved):
+            continue
+        if prev is None:
+            change = "new"
+        elif prev == AlertState.resolved:
+            change = "came back"
+        elif now == AlertState.resolved:
+            change = "cleared"
+        elif now != prev and now in (AlertState.verified, AlertState.suppressed):
+            change = f"now {now}"
+        else:
+            change = f"still {now}"
+        if change in counts:
+            counts[change] += 1
+        if now != AlertState.resolved:
+            active[str(now)] = active.get(str(now), 0) + 1
+        items.append((order.get(change, 9), SEV_ORDER.get(str(a.severity), 9), change, a))
+    items.sort(key=lambda x: (x[0], x[1], x[3].title))
+    for _, _, change, a in items:
+        site = str((a.raw or {}).get("site") or "")
+        obj = a.object_dn[len(site) + 1:] if site and a.object_dn.startswith(site + ":") else a.object_dn
+        link = ({"kind": "past_incident", "id": past[a.fingerprint]} if a.fingerprint in past else None) \
+            if change == "cleared" else {"kind": "alert", "id": a.id}
+        r.finding(severity=str(a.severity), title=a.title, object=obj, site=site, category=str(source),
+                  change=change, detail=a.detail, link=link,
+                  evidence={"verification": a.verification, "state": str(a.state), "first_seen": a.first_seen,
+                            "last_seen": a.last_seen, "polls_in_a_row": a.consecutive_seen,
+                            "up_down_changes_recent": len(a.transitions or [])})
+    n_active = sum(active.values())
+    head = (f"{plural(n_active, 'active ' + what)}: {active['verified']} verified, "
+            f"{active['pending']} waiting for confirmation, {active['suppressed']} suppressed as flapping."
+            if n_active else f"No active {what}s.")
+    changed = [f"{v} {k}" for k, v in counts.items() if v]
+    tail = ("This poll: " + ", ".join(changed) + ".") if changed else "Nothing changed since the previous poll."
+    why = (f" Suppressed means it went up and down more than {cfg.flap_max_transitions} times in "
+           f"{cfg.flap_window_minutes} min; it stays out of the Critical panel until it settles."
+           if active["suppressed"] or counts["now suppressed"] else "")
+    return f"{head} {tail}{why}"
+
+
+SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "warning": 3, "info": 4}
 
 
 async def aci_critical() -> str:
     from app.engine import history
 
+    r = rec()
     apic = ApicFabric.from_settings()
     try:
-        obs = await triage.collect_aci(apic)
+        with r.timed("Read critical and major faults from every APIC site") as st:
+            obs = await triage.collect_aci(apic)
+            per_site = Counter(str(o.raw.get("site") or "main") for o in obs)
+            st["count"] = len(obs)
+            st["detail"] = ", ".join(f"{site}: {per_site.get(site if site else 'main', 0)}"
+                                     for site in (apic.sites or [""]) if site not in apic.errors) or "no site answered"
+        res = await _poll(AlertSource.aci, "ACI fault", obs)
         async with session_scope() as s:
-            res = str(await triage.ingest(s, AlertSource.aci, obs))
-            await history.enrich(s, apic)  # APIC changes just before each cleared incident (often the fix)
+            with r.timed("Look up APIC changes just before each cleared incident (often the fix)") as st:
+                st["count"] = await history.enrich(s, apic)
     finally:
         await apic.aclose()
+    for site, err in apic.errors.items():
+        r.step(f"Site {site} unreachable", err, ok=False)
+        r.finding(severity="major", title=f"APIC site {site} could not be read", site=site, category="aci",
+                  change="unreachable", detail=err, evidence={"error": err})
     if apic.errors:
-        res += " | unreachable sites: " + "; ".join(f"{k}: {v}" for k, v in apic.errors.items())
+        res += " Unreachable: " + "; ".join(f"{k} ({v})" for k, v in apic.errors.items()) + "."
     return res
 
 
 async def avi_critical() -> str:
+    r = rec()
     avi = AviClient.from_settings()
     try:
-        obs = await triage.collect_avi(avi)
+        with r.timed("Read virtual services and pools from Avi", "down = OPER_DOWN, degraded = health below 60") as st:
+            obs = await triage.collect_avi(avi)
+            st["count"] = len(obs)
     finally:
         await avi.aclose()
-    async with session_scope() as s:
-        return str(await triage.ingest(s, AlertSource.avi, obs))
+    return await _poll(AlertSource.avi, "Avi virtual-service problem", obs)
 
 
 async def grafana_critical() -> str:
+    r = rec()
     g = GrafanaClient.from_settings()
     try:
-        obs = await triage.collect_grafana(g)
+        with r.timed("Read firing alerts from Grafana", "critical and major only") as st:
+            obs = await triage.collect_grafana(g)
+            st["count"] = len(obs)
     finally:
         await g.aclose()
-    async with session_scope() as s:
-        return str(await triage.ingest(s, AlertSource.grafana, obs))
+    return await _poll(AlertSource.grafana, "Grafana alert", obs)
 
 
 async def smb_index() -> str:
+    from app.models import Document
+
+    r = rec()
+    t0 = datetime.now(UTC)
     async with session_scope() as s:
-        return str((await index_once(s)).__dict__)
+        with r.timed("Walk the share and hash every file (SHA-256)") as st:
+            stats = await index_once(s)
+            st["count"] = stats.scanned
+        r.step("Indexed new or changed files", count=stats.indexed)
+        r.step("Unchanged (same hash, skipped)", count=stats.unchanged)
+        r.step("Removed (gone from the share)", count=stats.removed)
+        r.step("Failed to parse", count=stats.failed, ok=not stats.failed)
+        r.stats = dict(stats.__dict__)
+        docs = (await s.exec(select(Document).where(Document.indexed_at >= t0))).all() if stats.indexed else []
+        failed = (await s.exec(select(Document).where(Document.error != ""))).all() if stats.failed else []
+    for d in failed:
+        r.finding(severity="warning", title=f"Could not index {d.title or d.path}", object=d.path,
+                  category="document", change="failed", detail=d.error, evidence={"type": d.doc_type})
+    for d in docs:
+        if not d.error:
+            r.finding(severity="info", title=f"Indexed {d.title or d.path}", object=d.path, category="document",
+                      change="indexed", evidence={"type": d.doc_type, "language": d.language,
+                                                  "chunks": d.chunk_count})
+    return (f"Scanned {plural(stats.scanned, 'file')}: {stats.indexed} new or changed indexed, "
+            f"{stats.unchanged} unchanged, {stats.removed} removed, {stats.failed} failed.")
 
 
 async def nightly_audit() -> str:
+    r = rec()
     async with session_scope() as s:
         run = await run_audit(s)
-        return f"run {run.id}: {run.status}, {run.findings} findings"
+    if run.status != "ok":
+        raise RuntimeError(f"audit run {run.id} failed: {run.status}")
+    return f"Audit run {run.id}: " + describe_findings(r, "finding")
+
+
+def describe_findings(r: Recorder, word: str) -> str:
+    """'34 findings (3 new, 31 still open; 2 resolved since the last run): 1 critical, 5 major, ...'"""
+    ch = Counter(f["change"] for f in r.findings)
+    sev = Counter(f["severity"] for f in r.findings)
+    total = len(r.findings) + r.dropped
+    parts = [f"{v} {k}" for k, v in ch.most_common()]
+    resolved = r.stats.get("resolved", 0)
+    if resolved:
+        parts.append(f"{resolved} resolved since the last run")
+    by_sev = ", ".join(f"{sev[k]} {k}" for k in SEV_ORDER if sev.get(k))
+    return plural(total, word) + (f" ({', '.join(parts)})" if parts else "") + (f": {by_sev}." if by_sev else ".")
 
 
 async def environment_digest() -> str:
     from app.engine import digest
 
+    r = rec()
     async with session_scope() as s:
-        r = await digest.run(s)
-    return f"sent to {len(r['to'])} recipient(s): {r['counts']} (summary by {r['summary_by']})"
+        with r.timed("Gather alerts, changes and insights since the last digest") as st:
+            res = await digest.run(s)
+            st["detail"] = ", ".join(f"{k}: {v}" for k, v in res["counts"].items())
+    r.step("Write the summary", f"by {res['summary_by']}")
+    r.step("Email through the on-prem relay", ", ".join(res["to"]), count=len(res["to"]),
+           ok=bool(res.get("sent", True)))
+    r.stats = {"counts": res["counts"], "summary_by": res["summary_by"], "to": len(res["to"])}
+    counts = ", ".join(f"{v} {k}" for k, v in res["counts"].items())
+    return (f"Sent '{res['subject']}' to {plural(len(res['to']), 'recipient')}: {counts} "
+            f"(summary by {res['summary_by']}).")
 
 
 async def proactive_insights() -> str:
     from app.engine import insights
 
+    r = rec()
     async with session_scope() as s:
-        return str(await insights.run(s))
+        res = await insights.run(s)
+    r.stats.update(res)
+    return describe_findings(r, "insight") + f" Based on {plural(res['samples'], 'metric sample')}."
 
 
 JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
@@ -93,20 +236,33 @@ JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
 log = logging.getLogger("mamba.jobs")
 
 
-async def run_job(job_id: str, *, force: bool = False) -> None:
+async def run_job(job_id: str, *, force: bool = False, trigger: str = "schedule", by: str = "",
+                  schedule_id: int | None = None) -> None:
+    """Run a built-in job and keep a record of the run: trigger, duration, steps and findings."""
+    from app.config import get_settings
+
     fn, _ = JOBS[job_id]
     async with session_scope() as s:
         row = await s.get(WatcherJob, job_id)
         if row is not None and not row.enabled and not force:
             return
-    await get_bus().publish("job.started", {"job": job_id})
+        jr = JobRun(job_id=job_id, trigger=trigger, triggered_by=by[:120], schedule_id=schedule_id)
+        s.add(jr)
+        await s.commit()
+        await s.refresh(jr)
+        run_id = jr.id
+    await get_bus().publish("job.started", {"job": job_id, "run": run_id, "trigger": trigger})
     await get_bus().set_state(f"job_running:{job_id}", True, ttl_s=600)
     t0 = time.perf_counter()
-    try:
-        status = "ok: " + await fn()
-    except Exception as exc:
-        log.exception("job %s failed", job_id)
-        status = f"error: {type(exc).__name__}: {exc}"
+    error = ""
+    with recording() as r:
+        try:
+            summary = await fn()
+            status = "ok: " + summary
+        except Exception as exc:
+            log.exception("job %s failed", job_id)
+            error = f"{type(exc).__name__}: {exc}"
+            summary, status = "", f"error: {error}"
     ms = int((time.perf_counter() - t0) * 1000)
     await get_bus().set_state(f"job_running:{job_id}", False, ttl_s=5)
     async with session_scope() as s:
@@ -114,5 +270,40 @@ async def run_job(job_id: str, *, force: bool = False) -> None:
         row.last_run = datetime.now(UTC)
         row.last_status, row.last_duration_ms = status[:500], ms
         s.add(row)
+        jr = await s.get(JobRun, run_id)
+        if jr is not None:
+            jr.finished_at, jr.duration_ms = datetime.now(UTC), ms
+            jr.status = "error" if error else "ok"
+            jr.summary, jr.error = summary, error[:2000]
+            jr.steps, jr.findings, jr.stats = r.steps, r.findings, _jsonable(r.stats)
+            jr.finding_count = len(r.findings) + r.dropped
+            s.add(jr)
         await s.commit()
-    await get_bus().publish("job.finished", {"job": job_id, "status": status[:200], "ms": ms})
+        await prune_runs(s, job_id, get_settings().job_keep_runs)
+    await get_bus().publish("job.finished", {"job": job_id, "run": run_id, "status": status[:200], "ms": ms})
+
+
+async def prune_runs(session, job_id: str, keep: int) -> None:
+    ids = (await session.exec(select(JobRun.id).where(JobRun.job_id == job_id)
+                              .order_by(JobRun.id.desc()).offset(keep))).all()  # type: ignore[union-attr]
+    if ids:
+        await session.exec(delete(JobRun).where(JobRun.id.in_(ids)))  # type: ignore[union-attr]
+        await session.commit()
+
+
+async def mark_interrupted() -> int:
+    """Runs left 'running' by a worker that stopped mid-run (restart, crash) are not running any more."""
+    async with session_scope() as s:
+        rows = (await s.exec(select(JobRun).where(JobRun.status == "running"))).all()
+        for jr in rows:
+            jr.status, jr.error = "error", "interrupted: the process stopped before the run finished"
+            jr.finished_at = jr.finished_at or datetime.now(UTC)
+            s.add(jr)
+        await s.commit()
+        return len(rows)
+
+
+def _jsonable(v):
+    from app.engine.runlog import _small
+
+    return _small(v) if isinstance(v, dict) else {}

@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.brain_map import router as brain_map_router
 from app.api.change_review import router as change_review_router
 from app.api.feedback import router as feedback_router
+from app.api.job_runs import router as job_runs_router
 from app.api.routes import router
 from app.api.schedules import router as schedules_router
 from app.config import get_settings
@@ -42,4 +43,5 @@ app.include_router(feedback_router)
 app.include_router(brain_map_router)
 app.include_router(schedules_router)
 app.include_router(change_review_router)
+app.include_router(job_runs_router)
 app.mount("/mcp", McpAuth(mcp_app))

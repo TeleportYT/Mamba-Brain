@@ -21,6 +21,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from app.config import get_settings
 from app.connectors.aci_apic import ApicClient, ApicFabric, site_key
 from app.connectors.avi_lb import AviClient
+from app.engine.runlog import rec
 from app.events import get_bus
 from app.models import AuditRun, DocChunk, Severity, Suggestion, SuggestionStatus
 
@@ -254,13 +255,38 @@ async def run_audit(session: AsyncSession, apic: ApicClient | ApicFabric | None 
     try:
         prev = (await session.exec(select(AuditRun).where(AuditRun.status == "ok")
                                    .order_by(AuditRun.id.desc()))).first()  # type: ignore[union-attr]
-        snap = await take_snapshot(apic, avi)
-        findings = (check_cert_expiry(snap, s.cert_expiry_warn_days) + check_single_member_pools(snap)
-                    + check_fabric(snap)
-                    + check_contracts(snap) + check_bd_standards(snap)
-                    + check_drift(prev.snapshot if prev else None, snap)
-                    + await check_missing_docs(session, snap))
+        r = rec()
+        with r.timed("Take a read-only snapshot of APIC and Avi") as st:
+            snap = await take_snapshot(apic, avi)
+            st["detail"] = (f"{len(snap['apic_sites']) or 1} APIC site(s): {len(snap['nodes'])} nodes, "
+                            f"{len(snap['bds'])} BDs, {len(snap['epgs'])} EPGs, {len(snap['contracts'])} contracts; "
+                            f"Avi: {len(snap['vs'])} virtual services, {len(snap['pools'])} pools, "
+                            f"{len(snap['certs'])} certificates")
+            st["count"] = len(snap["nodes"]) + len(snap["bds"]) + len(snap["epgs"]) + len(snap["contracts"]) \
+                + len(snap["vs"]) + len(snap["pools"]) + len(snap["certs"])
+        checks = [
+            (f"Certificates expiring within {s.cert_expiry_warn_days} days",
+             lambda: check_cert_expiry(snap, s.cert_expiry_warn_days)),
+            ("Pools without redundancy (fewer than 2 enabled members)", lambda: check_single_member_pools(snap)),
+            ("Fabric health: unreachable sites, inactive nodes, mixed software", lambda: check_fabric(snap)),
+            ("Contracts: unused, permit-any in PROD, duplicates", lambda: check_contracts(snap)),
+            ("Bridge domains against the BD standard", lambda: check_bd_standards(snap)),
+            ("Config drift since the previous audit" + ("" if prev else " (first audit: nothing to compare)"),
+             lambda: check_drift(prev.snapshot if prev else None, snap)),
+        ]
+        findings: list[Finding] = []
+        for name, fn in checks:
+            with r.timed(name) as st:
+                got = fn()
+                st["count"] = len(got)
+            findings += got
+        with r.timed("Objects no document mentions (knowledge base)") as st:
+            got = await check_missing_docs(session, snap)
+            st["count"] = len(got)
+        findings += got
+        before = await suggestion_states(session, lambda c: not c.startswith("insight_"))
         await _upsert(session, findings, run.id)
+        await record_suggestion_findings(session, findings, before)
         run.snapshot, run.findings, run.status = snap, len(findings), "ok"
     except Exception as exc:
         log.exception("audit failed")
@@ -305,3 +331,30 @@ def _plain(v: Any) -> Any:
     if isinstance(v, datetime):
         return v.isoformat()
     return v
+
+
+async def suggestion_states(session: AsyncSession, keep) -> dict[str, str]:
+    return {x.key: str(x.status) for x in (await session.exec(select(Suggestion))).all() if keep(x.category)}
+
+
+async def record_suggestion_findings(session: AsyncSession, findings: list[Finding], before: dict[str, str]) -> None:
+    """Note each finding on the current job run with what changed and a link to its suggestion."""
+    from app.engine.runlog import rec
+
+    r = rec()
+    keys = {f.key for f in findings}
+    after = {x.key: x for x in (await session.exec(select(Suggestion))).all() if x.key in keys or x.key in before}
+    r.stats["resolved"] = sum(1 for k, st in before.items() if k not in keys and k in after
+                              and st != str(SuggestionStatus.resolved)
+                              and after[k].status == SuggestionStatus.resolved)
+    sev = {"critical": 0, "major": 1, "minor": 2, "warning": 3, "info": 4}
+    for f in sorted(findings, key=lambda f: (sev.get(str(f.severity), 9), f.category, f.title)):
+        prev, row = before.get(f.key), after.get(f.key)
+        status = str(row.status) if row else ""
+        change = ("new" if prev is None else "came back" if prev == str(SuggestionStatus.resolved)
+                  else f"still {status}" if status else "still open")
+        ev = f.evidence or {}
+        obj = str(ev.get("name") or ev.get("dn") or ev.get("cn") or "")
+        r.finding(severity=str(f.severity), title=f.title, object=obj, site=str(ev.get("site") or ""),
+                  category=f.category, change=change, detail=f.detail, evidence=_plain(ev),
+                  link={"kind": "suggestion", "id": row.id, "status": status} if row else None)

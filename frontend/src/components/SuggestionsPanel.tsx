@@ -45,7 +45,7 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
           const trendDown = s.category === "insight_trend" && Number((s.evidence as { now?: number }).now) < Number((s.evidence as { then?: number }).then);
           const C = trendDown ? { icon: TrendingDown, label: "Trend" } : CAT[s.category] ?? { icon: FileWarning, label: s.category };
           return (
-            <div key={s.id} className={insight
+            <div key={s.id} id={`sug-${s.id}`} className={insight
               ? "group relative overflow-hidden rounded-lg border border-accent/35 bg-[linear-gradient(135deg,rgba(56,198,255,.09),rgba(109,155,255,.03)_55%,transparent)] px-3 py-2.5 shadow-[0_0_24px_-14px_var(--color-accent)]"
               : "group rounded-lg border border-edge bg-panel-2/80 px-3 py-2.5 transition-colors hover:border-edge-2"}>
               {insight && (

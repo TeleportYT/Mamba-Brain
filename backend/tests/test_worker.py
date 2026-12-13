@@ -124,7 +124,8 @@ async def test_run_now_goes_through_redis_to_the_worker(monkeypatch):
         h = _admin(c)
         assert c.get("/api/watchers/status", headers=h).json()["worker"] == "up"
         r = c.post("/api/watchers/smb_index/run", headers=h).json()
-    assert r["runs_in"] == "worker" and json.loads(fake.lists["mamba:commands"][0]) == {"run": "smb_index"}
+    assert r["runs_in"] == "worker"
+    assert json.loads(fake.lists["mamba:commands"][0]) == {"run": "smb_index", "by": "admin"}
     loop = asyncio.create_task(worker._command_loop())
     try:
         for _ in range(100):
@@ -176,7 +177,7 @@ async def test_command_loop_survives_redis_timeouts_and_errors(monkeypatch):
     monkeypatch.setattr(get_bus(), "_r", _r)
     ran = []
 
-    async def fake_run(job_id, force=False):
+    async def fake_run(job_id, force=False, **_):
         ran.append(job_id)
 
     monkeypatch.setattr(worker, "run_job", fake_run)

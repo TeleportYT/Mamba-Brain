@@ -16,7 +16,7 @@ from app.db import get_session
 from app.engine import schedules as eng
 from app.events import audit, get_bus
 from app.jobs import JOBS
-from app.models import Schedule, ScheduleRun
+from app.models import JobRun, Schedule, ScheduleRun
 
 router = APIRouter(prefix="/api/schedules", tags=["schedules"])
 
@@ -136,6 +136,8 @@ async def delete(schedule_id: int, admin: Principal = Depends(require_admin),
         raise HTTPException(404)
     for run in (await session.exec(select(ScheduleRun).where(ScheduleRun.schedule_id == schedule_id))).all():
         await session.delete(run)
+    for jr in (await session.exec(select(JobRun).where(JobRun.job_id == f"check:{schedule_id}"))).all():
+        await session.delete(jr)
     await session.delete(row)
     await session.commit()
     await audit(session, admin.username, "schedule.delete", str(schedule_id), name=row.name)
@@ -152,12 +154,12 @@ async def run_now(schedule_id: int, bg: BackgroundTasks, admin: Principal = Depe
     if row is None:
         raise HTTPException(404)
     payload = {"run_schedule": row.id} if row.kind == "check" else {"run": row.job_id}
-    where = "worker" if await _tell_worker(payload) else "api"
+    where = "worker" if await _tell_worker({**payload, "by": admin.username}) else "api"
     if where == "api":
         if row.kind == "check":
-            bg.add_task(eng.run_check, row.id, force=True)
+            bg.add_task(eng.run_check, row.id, force=True, trigger="run_now", by=admin.username)
         else:
-            bg.add_task(run_job, row.job_id, force=True)
+            bg.add_task(run_job, row.job_id, force=True, trigger="run_now", by=admin.username)
     await audit(session, admin.username, "schedule.run", str(row.id), where=where)
     return {"queued": row.id, "runs_in": where}
 

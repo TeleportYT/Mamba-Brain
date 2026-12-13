@@ -178,6 +178,7 @@ class Settings(BaseSettings):
     schedule_job_min_minutes: int = 1  # overrides of built-in jobs (pollers)
     schedule_max: int = 50
     schedule_keep_runs: int = 30
+    job_keep_runs: int = 50              # run history (steps + findings) kept per job in the Jobs panel
     seed_demo_history: bool = False  # simulator rehearsal: synthetic past incidents (always on in demo mode)
 
     @property

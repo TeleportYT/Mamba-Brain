@@ -65,8 +65,8 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         triggers["environment_digest"] = (trig, "at " + ", ".join(t.strftime("%H:%M") for t in times) + f" {s.tz}")
     labels = {}
     for job_id, (trig, label) in triggers.items():
-        sched.add_job(run_job, trig, args=[job_id], id=job_id, max_instances=1, coalesce=True,
-                      misfire_grace_time=300)
+        sched.add_job(run_job, trig, args=[job_id], kwargs={"trigger": "schedule"}, id=job_id, max_instances=1,
+                      coalesce=True, misfire_grace_time=300)
         labels[job_id] = label
     # team schedules (UI) may later replace these defaults; remember them so pausing an override restores them
     APPLIED.sigs.clear()
@@ -121,10 +121,11 @@ async def _command_loop() -> None:
             cmd = json.loads(item[1])
             if cmd.get("run") in JOBS:
                 log.info("run now: %s", cmd["run"])
-                spawn(run_job(cmd["run"], force=True))
+                spawn(run_job(cmd["run"], force=True, trigger="run_now", by=str(cmd.get("by", ""))))
             elif cmd.get("run_schedule"):
                 log.info("run now: schedule %s", cmd["run_schedule"])
-                spawn(schedules.run_check(int(cmd["run_schedule"]), force=True))
+                spawn(schedules.run_check(int(cmd["run_schedule"]), force=True, trigger="run_now",
+                                          by=str(cmd.get("by", ""))))
             elif cmd.get("reload_schedules") and SCHED:
                 spawn(sync_schedules(SCHED[0]))
         except Exception:
@@ -142,15 +143,19 @@ async def _warm_kb_and_audit() -> None:
             await history.seed_demo(s)
             await gaps.seed_demo(s)
 
-    await run_job("smb_index")
+    await run_job("smb_index", trigger="startup")
     async with session_scope() as s:
         has_run = (await s.exec(select(AuditRun).where(AuditRun.status == "ok"))).first()
     if not has_run:  # first boot: don't leave the Suggestions panel empty until 02:00
-        await run_job("nightly_audit")
+        await run_job("nightly_audit", trigger="startup")
 
 
 async def main() -> None:
     await init_db()
+    from app.jobs import mark_interrupted
+
+    if n := await mark_interrupted():
+        log.info("%d run(s) interrupted by the last stop marked as such", n)
     sched, labels = build_scheduler()
     LABELS.update(labels)
     SCHED[:] = [sched]
@@ -158,7 +163,7 @@ async def main() -> None:
     log.info("scheduler started: %s", labels)
     # warm start: index docs and poll once so the UI has data immediately
     for job_id in ("aci_critical", "avi_critical", "grafana_critical"):
-        spawn(run_job(job_id))
+        spawn(run_job(job_id, trigger="startup"))
     spawn(_warm_kb_and_audit())
     spawn(_command_loop())
     while True:
