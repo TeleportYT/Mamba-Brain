@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { BidiMarkdown } from "@/components/BidiMarkdown";
 import { Bot, ChevronDown, ChevronRight, Loader2, User } from "lucide-react";
 import { api, subscribeLive, type TaskRow } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -58,7 +58,7 @@ export function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChang
                   <div className="border-t border-edge p-3 text-sm" dir="auto">
                     {t.detail && t.detail !== t.title && <p className="mb-2 whitespace-pre-wrap text-xs text-muted">{t.detail}</p>}
                     {t.result
-                      ? <div className="prose-mamba"><ReactMarkdown>{t.result}</ReactMarkdown></div>
+                      ? <div className="prose-mamba"><BidiMarkdown>{t.result}</BidiMarkdown></div>
                       : <p className="text-xs text-muted">{t.assignee === "mamba" ? "Investigation in progress…" : "Waiting on the assignee."}</p>}
                   </div>
                 )}

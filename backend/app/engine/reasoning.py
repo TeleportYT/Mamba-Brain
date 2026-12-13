@@ -41,7 +41,6 @@ from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaClient
 from app.events import get_bus
 from app.ingestion.embedder import search
-from app.ingestion.parsers import detect_language
 
 log = logging.getLogger("mamba.reasoning")
 
@@ -59,7 +58,10 @@ _RULES = """Rules:
   single-member pools / no redundancy, expiring certificates, and drift between docs and live state.
 - You are READ-ONLY. Never claim you changed anything. You may propose a change plan for a human to execute,
   and it must include pre-checks, the change, verification, and rollback.
-- Answer in {language}. Keep CLI/object names (EPG, BD, VS, pool names) in their original form."""
+- Answer in {language}, headings included, except the literal "**Verdict:**" label and its English word
+  (Confirmed / Partly / Contradicted / Unverifiable), which the UI turns into a badge. Keep CLI/object names
+  (EPG, BD, VS, pool names) in their original form, and put commands, IPs, interfaces and object names in
+  `backticks` so they stay readable inside Hebrew text."""
 
 _FORMAT = """Format for questions about the environment, a design or a change (make it easy to skim):
 **Verdict:** one of Confirmed / Partly / Contradicted / Unverifiable, then why, on the same line.
@@ -214,8 +216,16 @@ def extract_entities(text: str) -> dict[str, list[str]]:
     return out
 
 
+_WORD = re.compile(r"[^\W\d_]\w*")  # "L3Out", "F0467" are one word each
+_HEB_WORD = re.compile(r"^[\u0590-\u05FF]")
+
+
 def _language(text: str) -> str:
-    return "Hebrew" if detect_language(text) == "he" else "English"
+    """Reply language = the question's. A Hebrew question is full of English terms (BGP, leaf-101, EPG names),
+    so count words, not letters: Hebrew words are short, and a letter ratio called such questions English."""
+    words = _WORD.findall(re.sub(r"`[^`]*`", " ", text or ""))
+    heb = sum(1 for w in words if _HEB_WORD.match(w))
+    return "Hebrew" if heb and heb * 2 >= len(words) - heb else "English"
 
 
 def _has(hay: str, needle: str) -> bool:

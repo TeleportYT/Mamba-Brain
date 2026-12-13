@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { BidiMarkdown } from "@/components/BidiMarkdown";
 import { ChevronDown, ChevronRight, Loader2, ShieldAlert } from "lucide-react";
 import { api, subscribeLive, type ChangeReviewRow } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -123,7 +123,7 @@ export function ChangeReviewDrawer({ open, onOpenChange }: { open: boolean; onOp
                         <div>
                           <p className="mb-1 text-[10px] uppercase tracking-wide text-muted">The Watcher's review</p>
                           {detail.review
-                            ? <div className="prose-mamba"><ReactMarkdown>{detail.review}</ReactMarkdown></div>
+                            ? <div className="prose-mamba"><BidiMarkdown>{detail.review}</BidiMarkdown></div>
                             : <p className="text-xs text-muted">{running ? "Reviewing…" : "No review text."}</p>}
                         </div>
                         <details className="text-xs text-muted">
