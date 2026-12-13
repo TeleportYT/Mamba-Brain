@@ -86,6 +86,7 @@ x-backend-volumes: &backend-volumes
   - ${MAMBA_DOCS_DIR:-./backend/sample_docs}:/docs:ro
   - ./models:/models:ro
   - ${MAMBA_KNOWLEDGE_PACK_HOST_DIR:-./knowledge-pack}:/knowledge-pack:ro   # Mamba-Knowledge, from the bundle
+  - ${MAMBA_IMPORT_HOST_DIR:-./imports}:/imports:ro   # on-prem data to teach The Watcher (docs/ONPREM-DATA.md)
   - ${MAMBA_INTEGRATIONS_HOST_DIR:-./integrations}:/app/integrations.d:ro
   - ${MAMBA_SKILLS_HOST_DIR:-./skills}:/app/skills.d:ro   # SKILL.md instruction packs (skills/README.md)
   - ./tls/ca.pem:/certs/ca.pem:ro

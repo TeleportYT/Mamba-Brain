@@ -1,0 +1,19 @@
+# Synthetic names for tests. A real glossary holds REAL names and lives only in the on-prem import folder.
+terms:
+  - name: ORION
+    kind: tenant
+    meaning: Payments platform tenant, card processing, PCI scope
+    aliases: [ORN]
+  - name: HELIX
+    kind: tenant
+    meaning: Human resources and payroll tenant
+  - name: PROD-A
+    kind: environment
+    meaning: Production in the north data centre
+  - name: STORNET
+    kind: network
+    meaning: Storage replication network between the two data centres
+  - name: core
+    kind: other
+    meaning: The core switching layer
+    public: true

@@ -125,10 +125,21 @@ def chunk(doc: ParsedDoc) -> list[Chunk]:
 
 
 async def upsert_document(session: AsyncSession, doc_row: Document, parsed: ParsedDoc) -> int:
+    from app.ingestion import glossary
+    from app.ingestion.onprem import SCOPE_KEYS, scope_line
+
     chunks = chunk(parsed)
+    g = glossary.get()
+    for c in chunks:  # the scope label is part of the text: keyword search finds the file by its tenant/env
+        line = scope_line(c.meta)
+        if line and not c.text.startswith("[scope]"):
+            c.text = f"{line}\n{c.text}"
+
     def header(c: Chunk) -> str:  # title and heading path give a short chunk its context
         h = c.meta.get("heading")
-        return f"[{parsed.title}{' > ' + h if h else ''}] "
+        # and what the scope's names mean, so "the payments tenant" lands near ORION's chunks
+        means = "; ".join(f"{c.meta[k]} = {m}" for k in SCOPE_KEYS if c.meta.get(k) and (m := g.meaning_of(c.meta[k])))
+        return f"[{parsed.title}{' > ' + h if h else ''}]{' (' + means + ')' if means else ''} "
 
     vecs = await asyncio.to_thread(get_embedder().embed, [header(c) + c.text for c in chunks]) if chunks else []
     if doc_row.id is not None:
@@ -166,12 +177,14 @@ _STOP = frozenset("""a an and are as at be by can do does for from has have how 
 should so that the their there this to was we what when where which who why will with you your
 את של על עם זה זו מה איך למה האם יש אין אני אנחנו הוא היא לא כן או גם כי אם""".split())
 _WORD = re.compile(r"\w+")
+# a query term keeps its joined parts: vol-pay-01, leaf-301, 10.20.1.10, eth1/1 are one name, not three words
+_TERM = re.compile(r"\w+(?:[-./:]\w+)*")
 
 
 def keyword_terms(query: str) -> list[str]:
     """Distinct query words worth matching on, identifiers (with a digit) first."""
     seen: list[str] = []
-    for w in _WORD.findall(query.lower()):
+    for w in _TERM.findall(query.lower()):
         if w in _STOP or (len(w) < 2 and not w.isdigit()) or w in seen:
             continue
         seen.append(w)
@@ -179,9 +192,24 @@ def keyword_terms(query: str) -> list[str]:
     return seen[:MAX_TERMS]
 
 
-def _weight(term: str, df: int, n: int) -> float:
+def _weight(term: str, df: int, n: int, name: bool = False) -> float:
     idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
-    return idf * (2.0 if any(ch.isdigit() for ch in term) else 1.0)
+    return idf * (2.0 if name or any(ch.isdigit() for ch in term) else 1.0)
+
+
+def query_terms(query: str, named: list | None = None) -> tuple[list[str], dict[str, list[str]]]:
+    """Keyword terms of the query, and for each one the strings that count as it. A site-glossary name the query
+    uses (by name or alias) becomes one term, matched by any of its variants and treated as an identifier."""
+    terms = keyword_terms(query)
+    variants: dict[str, list[str]] = {}
+    for t in named or []:
+        vs = [v.lower() for v in t.variants if v.strip()]
+        used = [v for v in vs if re.search(rf"(?<![\w-]){re.escape(v)}(?![\w-])", query.lower())]
+        parts = {w for v in used for w in _WORD.findall(v)}
+        terms = [w for w in terms if w not in parts and w not in vs]
+        variants[t.name.lower()] = vs
+    names = list(variants)
+    return (names + terms)[:MAX_TERMS], variants
 
 
 def _fuse(*ranked: list[Hit], k: int) -> list[Hit]:
@@ -199,17 +227,32 @@ def _fuse(*ranked: list[Hit], k: int) -> list[Hit]:
 
 async def search(session: AsyncSession, query: str, k: int = 6) -> list[Hit]:
     """Hybrid search over the indexed documents and approved knowledge: semantic + keyword, fused."""
-    qv = (await asyncio.to_thread(get_embedder().embed, [query]))[0]
-    terms = keyword_terms(query)
+    from app.ingestion import glossary
+    from app.ingestion.onprem import SCOPE_KEYS
+
+    named = glossary.get().find(query)
+    # the semantic side also hears what the site's names mean ("ORION" -> "payments tenant, PCI")
+    vq = query + "".join(f"\n{t.name}: {t.meaning}" for t in named if t.meaning)
+    qv = (await asyncio.to_thread(get_embedder().embed, [vq]))[0]
+    terms, variants = query_terms(query, named)
     dialect = session.bind.dialect.name if session.bind is not None else ""
     if dialect == "postgresql":
         vec = await _vector_pg(session, qv, POOL)
-        kw, exact = await _keyword_pg(session, qv, terms, POOL) if terms else ([], 0)
+        kw, exact = await _keyword_pg(session, qv, terms, POOL, variants) if terms else ([], 0)
     else:
-        vec, kw, exact = await _search_py(session, qv, terms, POOL)
-    # A rare identifier in the question (a fault code, an object name with a number) is what the engineer is
-    # asking about: chunks that contain it lead, in up to half the slots; the fused list fills the rest.
-    pinned = kw[:min(exact, max(1, k // 2))]
+        vec, kw, exact = await _search_py(session, qv, terms, POOL, variants)
+    # A rare identifier in the question (a fault code, an object name with a number) or a site name from the
+    # glossary is what the engineer is asking about: chunks that contain it lead, in up to half the slots; the
+    # fused list fills the rest.
+    # Among those, files scoped to a named site term (its folder's _mamba.yaml) come before files that merely
+    # mention it, and the glossary's own entry comes last (the answer gets the meaning anyway).
+    names = {t.name.lower() for t in named}
+
+    def about(h: Hit) -> tuple[bool, bool]:
+        scoped = any(str(h.meta.get(key, "")).lower() in names for key in SCOPE_KEYS)
+        return "glossary" in h.meta, not scoped
+
+    pinned = sorted(kw[:exact], key=about)[:max(1, k // 2)]
     for h in pinned:
         h.via = "exact"
     ids = {h.chunk_id for h in pinned}
@@ -217,9 +260,10 @@ async def search(session: AsyncSession, query: str, k: int = 6) -> list[Hit]:
     return (pinned + rest)[:k]
 
 
-def _identifiers(terms: list[str], dfs, total: int) -> list[int]:
-    """Indexes of the terms that look like identifiers (contain a digit) and are rare in the corpus."""
-    return [i for i, t in enumerate(terms) if any(ch.isdigit() for ch in t) and 0 < dfs[i] <= max(20, total * 0.002)]
+def _identifiers(terms: list[str], dfs, total: int, names=()) -> list[int]:
+    """Indexes of the terms that are identifiers: site-glossary names, and rare terms with a digit."""
+    return [i for i, t in enumerate(terms) if dfs[i] and (t in names or (
+        any(ch.isdigit() for ch in t) and dfs[i] <= max(20, total * 0.002)))]
 
 
 _COLS = ("SELECT c.id, c.document_id, d.path, d.title, c.text, c.meta, "
@@ -232,10 +276,16 @@ async def _vector_pg(session: AsyncSession, qv: list[float], n: int) -> list[Hit
     return [Hit(r[0], r[1], r[2], r[3], r[4], r[5] or {}, float(r[6])) for r in rows]
 
 
-async def _keyword_pg(session: AsyncSession, qv: list[float], terms: list[str], n: int) -> tuple[list[Hit], int]:
-    """Keyword hits (best first) and how many of the first ones contain every rare identifier of the query."""
-    params: dict = {"q": str(qv), "n": n} | {f"t{i}": t for i, t in enumerate(terms)}
-    tsq = [f"plainto_tsquery('simple', :t{i})" for i in range(len(terms))]
+async def _keyword_pg(session: AsyncSession, qv: list[float], terms: list[str], n: int,
+                      variants: dict[str, list[str]] | None = None) -> tuple[list[Hit], int]:
+    """Keyword hits (best first) and how many of the first ones contain every identifier of the query."""
+    variants = variants or {}
+    params: dict = {"q": str(qv), "n": n}
+    tsq = []
+    for i, t in enumerate(terms):
+        vs = variants.get(t, [t])
+        params |= {f"t{i}_{j}": v for j, v in enumerate(vs)}
+        tsq.append("(" + " || ".join(f"plainto_tsquery('simple', :t{i}_{j})" for j in range(len(vs))) + ")")
     df_sql = ", ".join(f"count(*) FILTER (WHERE tsv @@ {q})" for q in tsq)
     try:
         async with session.begin_nested():  # a missing column must not poison the caller's transaction
@@ -245,14 +295,16 @@ async def _keyword_pg(session: AsyncSession, qv: list[float], terms: list[str], 
     except Exception as exc:  # migration 0002 not applied: vector search alone still works
         log.warning("keyword search unavailable: %s", exc)
         return [], 0
-    keep = [i for i, df in enumerate(dfs) if df and (df <= COMMON_DF * total or len(terms) == 1)]
+    keep = [i for i, df in enumerate(dfs)
+            if df and (df <= COMMON_DF * total or len(terms) == 1 or terms[i] in variants)]
     if not keep:
         return [], 0
-    idents = _identifiers(terms, dfs, total)
+    idents = _identifiers(terms, dfs, total, variants)
     exact = f"(c.tsv @@ ({' && '.join(tsq[i] for i in idents)}))::int" if idents else "0"
     # IDF-weighted term presence (a chunk holding the rare terms wins over one repeating common ones), then
     # density of all kept terms as the tie-break
-    rank = " + ".join(f"{_weight(terms[i], dfs[i], total):.4f} * (c.tsv @@ {tsq[i]})::int" for i in keep)
+    rank = " + ".join(f"{_weight(terms[i], dfs[i], total, terms[i] in variants):.4f} * (c.tsv @@ {tsq[i]})::int"
+                      for i in keep)
     match = " || ".join(tsq[i] for i in keep)
     cols = _COLS.replace(" AS score ", f" AS score, {exact} AS exact ")
     rows = (await session.execute(text(cols + f"WHERE c.tsv @@ ({match}) ORDER BY exact DESC, {rank} DESC, "
@@ -262,9 +314,18 @@ async def _keyword_pg(session: AsyncSession, qv: list[float], terms: list[str], 
     return hits, sum(1 for r in rows if r[7])
 
 
-async def _search_py(session: AsyncSession, qv: list[float], terms: list[str],
-                     n: int) -> tuple[list[Hit], list[Hit], int]:
+def _count(ws: list[str], phrase: list[str]) -> int:
+    """Occurrences of a word sequence in a token list."""
+    if len(phrase) == 1:
+        return ws.count(phrase[0])
+    n = len(phrase)
+    return sum(1 for i in range(len(ws) - n + 1) if ws[i:i + n] == phrase) if phrase else 0
+
+
+async def _search_py(session: AsyncSession, qv: list[float], terms: list[str], n: int,
+                     variants: dict[str, list[str]] | None = None) -> tuple[list[Hit], list[Hit], int]:
     """Same two lists without Postgres (sqlite tests and demos): brute-force cosine and BM25."""
+    variants = variants or {}
     rows = (await session.exec(select(DocChunk, Document).join(Document))).all()
     hits, toks = [], []
     for c, d in rows:
@@ -276,20 +337,25 @@ async def _search_py(session: AsyncSession, qv: list[float], terms: list[str],
     vec = sorted(hits, key=lambda h: h.score, reverse=True)[:n]
     if not terms or not hits:
         return vec, [], 0
+    phrases = {t: [_WORD.findall(v) for v in variants.get(t, [t])] for t in terms}
+
+    def tf(t: str, ws: list[str]) -> int:
+        return sum(_count(ws, p) for p in phrases[t])
+
     total = len(hits)
     avg = sum(len(t) for t in toks) / total or 1.0
-    df = {t: sum(1 for ws in toks if t in ws) for t in terms}
-    keep = [t for t in terms if df[t] and (df[t] <= COMMON_DF * total or len(terms) == 1)]
-    idents = [terms[i] for i in _identifiers(terms, [df[t] for t in terms], total)]
+    df = {t: sum(1 for ws in toks if tf(t, ws)) for t in terms}
+    keep = [t for t in terms if df[t] and (df[t] <= COMMON_DF * total or len(terms) == 1 or t in variants)]
+    idents = [terms[i] for i in _identifiers(terms, [df[t] for t in terms], total, variants)]
     scored = []
     for h, ws in zip(hits, toks, strict=True):
         s = 0.0
         for t in keep:
-            tf = ws.count(t)
-            if tf:
-                s += _weight(t, df[t], total) * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * len(ws) / avg))
+            f = tf(t, ws)
+            if f:
+                s += _weight(t, df[t], total, t in variants) * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * len(ws) / avg))
         if s > 0:
-            scored.append((bool(idents) and all(t in ws for t in idents), s, h))
+            scored.append((bool(idents) and all(tf(t, ws) for t in idents), s, h))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     kw = [Hit(h.chunk_id, h.document_id, h.path, h.title, h.text, h.meta, h.score, "keyword")
           for _, _, h in scored[:n]]

@@ -1,0 +1,3 @@
+Volume,Size GB,Replication,Array,Admin Password
+vol-pay-01,2048,sync,array-n1,Hunter2Orion
+vol-pay-02,4096,async,array-n1,Hunter2Orion

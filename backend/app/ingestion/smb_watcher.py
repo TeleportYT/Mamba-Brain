@@ -25,6 +25,7 @@ from app.config import get_secrets, get_settings
 from app.events import get_bus
 from app.ingestion.embedder import upsert_document
 from app.ingestion.parsers import SUPPORTED, parse
+from app.ingestion.redact import redact
 from app.models import Document
 
 log = logging.getLogger("mamba.smb")
@@ -122,6 +123,21 @@ class MultiSource:
     def read(self, path: str) -> bytes:
         return self._owner[path].read(path)
 
+    def scope(self, path: str) -> dict[str, str]:
+        return _scope(self._owner[path], path)
+
+    def scope_mtime(self, path: str) -> float:
+        src = self._owner[path]
+        return src.scope_mtime(path) if hasattr(src, "scope_mtime") else 0.0
+
+    def is_data(self, path: str) -> bool:
+        src = self._owner[path]
+        return bool(getattr(src, "is_data", lambda _p: False)(path))
+
+
+def _scope(src, path: str) -> dict[str, str]:
+    return src.scope(path) if hasattr(src, "scope") else {}
+
 
 def knowledge_pack() -> PackSource | None:
     root = Path(get_settings().knowledge_pack_dir)
@@ -143,9 +159,27 @@ def _primary_source() -> Source:
 
 
 def default_source() -> Source:
+    """Everything the sync indexes: the share (or the local docs folder), the knowledge pack and the import
+    folder. One walk over all of them, because a file missing from the walk is removed from the index."""
+    from app.ingestion.onprem import import_source
+
+    extra = [s for s in (knowledge_pack(), import_source()) if s]
     primary = _primary_source()
-    pack = knowledge_pack()
-    return MultiSource([primary, pack]) if pack else primary
+    return MultiSource([primary, *extra]) if extra else primary
+
+
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=UTC)
+
+
+def _scope_sig(scope: dict[str, str]) -> bytes:
+    """Folded into the file's hash, so a changed label or a changed meaning of a scoped name re-indexes it."""
+    if not scope:
+        return b""
+    from app.ingestion import glossary
+
+    g = glossary.get()
+    return ("\0" + "|".join(f"{k}={v}~{g.meaning_of(v)}" for k, v in sorted(scope.items()))).encode()
 
 
 @dataclass
@@ -168,20 +202,30 @@ async def index_once(session: AsyncSession, source: Source | None = None) -> Ind
         if fi.size > MAX_BYTES:
             continue
         existing = known.get(fi.path)
-        # cheap pre-check: same size+mtime => skip without reading
-        if existing and existing.size_bytes == fi.size and existing.mtime == fi.mtime:
-            stats.unchanged += 1
-            continue
         try:
+            scope = _scope(source, fi.path)
+            # cheap pre-check: same size+mtime (and no newer _mamba.yaml / glossary) => skip without reading
+            relabelled = bool(scope) and existing is not None and \
+                source.scope_mtime(fi.path) > _aware(existing.indexed_at).timestamp()
+            if existing and existing.size_bytes == fi.size and existing.mtime == fi.mtime and not relabelled:
+                stats.unchanged += 1
+                continue
             data = source.read(fi.path)
-            digest = hashlib.sha256(data).hexdigest()
+            digest = hashlib.sha256(data + _scope_sig(scope)).hexdigest()
             if existing and existing.sha256 == digest:
                 existing.mtime, existing.size_bytes = fi.mtime, fi.size
+                if relabelled:  # label files changed, this file's label didn't: don't re-hash it every sync
+                    existing.indexed_at = datetime.now(UTC)
                 session.add(existing)
                 await session.commit()
                 stats.unchanged += 1
                 continue
             parsed = await asyncio.to_thread(parse, fi.path, data)  # Docling on a big PDF takes a while
+            is_data = bool(getattr(source, "is_data", lambda _p: False)(fi.path))
+            for sec in parsed.sections:  # secrets never reach the index; scope travels with every chunk
+                sec.text = redact(sec.text, data=is_data)
+                if scope:
+                    sec.meta = {**scope, **sec.meta}
             row = existing or Document(path=fi.path, sha256=digest, doc_type=parsed.doc_type)
             row.sha256, row.doc_type, row.title, row.language = digest, parsed.doc_type, parsed.title, parsed.language
             row.size_bytes, row.mtime = fi.size, fi.mtime

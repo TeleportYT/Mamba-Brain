@@ -29,6 +29,7 @@ dependencies = [
   "cryptography>=43",
   "sse-starlette>=2.1",
   "pyyaml>=6.0",  # config-only integrations (integrations/*.yaml)
+  "openpyxl>=3.1",  # Excel exports in the import folder (app/ingestion/data_parsers.py)
 ]
 
 [project.optional-dependencies]

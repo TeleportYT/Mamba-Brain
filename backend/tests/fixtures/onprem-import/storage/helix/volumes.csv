@@ -1,0 +1,3 @@
+Volume,Size GB,Replication,Array,Admin Password
+vol-hr-01,1024,async,array-n2,Hunter2Helix
+vol-hr-02,512,none,array-n2,Hunter2Helix
