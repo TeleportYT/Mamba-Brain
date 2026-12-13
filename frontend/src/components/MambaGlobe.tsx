@@ -49,7 +49,7 @@ function buildMesh(N: number): Mesh {
   return { pts, edges: Uint16Array.from(edges) };
 }
 
-export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = false, className }: { busy: boolean; beat?: number; alert?: boolean; flare?: number; dense?: boolean; className?: string }) {
+export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = false, calm = false, className }: { busy: boolean; beat?: number; alert?: boolean; flare?: number; dense?: boolean; calm?: boolean; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -100,13 +100,15 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = f
       const R = size * dpr * 0.36 * breathe;
       ctx.clearRect(0, 0, w, h);
 
-      // soft halo behind the sphere
+      // soft halo behind the sphere (calm: none, just the wireframe)
+      if (!calm) {
       const halo = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.65);
       halo.addColorStop(0, `rgba(56,198,255,${0.22 + energy * 0.14 + flash.current * 0.35})`);
       halo.addColorStop(0.5, `rgba(40,120,255,${0.1 + energy * 0.08})`);
       halo.addColorStop(1, "rgba(10,40,120,0)");
       ctx.fillStyle = halo;
       ctx.fillRect(0, 0, w, h);
+      }
 
       // rotate (Y then fixed X tilt) and project
       const ca = Math.cos(angle), sa = Math.sin(angle), ct = Math.cos(TILT), st = Math.sin(TILT);
@@ -128,13 +130,15 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = f
       }
       ctx.globalCompositeOperation = "lighter";
       ctx.lineCap = "round";
-      for (const pass of [0, 1]) {               // 0 = wide soft glow, 1 = crisp line
+      for (const pass of calm ? [1] : [0, 1]) {  // 0 = wide soft glow, 1 = crisp line
         ctx.lineWidth = pass ? Math.max(0.6, dpr * 0.75) : 3.2 * dpr;
         for (let k = 0; k < BUCKETS; k++) {
           if (!buckets[k].length) continue;
           const depth = (k + 0.5) / BUCKETS;
           const base = (0.04 + depth * depth * 0.55) * (0.8 + energy * 0.4);
-          ctx.strokeStyle = pass
+          ctx.strokeStyle = calm
+            ? `rgba(150,170,205,${(base * 0.75).toFixed(3)})`
+            : pass
             ? `rgba(${110 + depth * 70 | 0},${200 + depth * 40 | 0},255,${base.toFixed(3)})`
             : `rgba(40,150,255,${(base * 0.16).toFixed(3)})`;
           ctx.beginPath();
@@ -149,7 +153,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = f
 
       for (let i = 0; i < N; i++) {
         const d = proj[i * 3 + 2];
-        ctx.fillStyle = `rgba(170,230,255,${(0.15 + d * 0.8).toFixed(3)})`;
+        ctx.fillStyle = calm ? `rgba(190,205,230,${(0.12 + d * 0.6).toFixed(3)})` : `rgba(170,230,255,${(0.15 + d * 0.8).toFixed(3)})`;
         const s = (0.6 + d * (dense ? 1.7 : 1.1)) * dpr;
         ctx.fillRect(proj[i * 3] - s / 2, proj[i * 3 + 1] - s / 2, s, s);
       }
@@ -158,7 +162,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = f
       // ambient pulses always, many more while thinking, a burst on each live event;
       // with a critical alert open some pulses run warm so the state is visible at a glance
       const spawn = (n: number) => { for (let q = 0; q < n; q++) pulses.push({ e: (Math.random() * E) | 0, t: 0, hot: alertRef.current && Math.random() < 0.35 }); };
-      if (!still && Math.random() < dt * (1.5 + energy * 28)) spawn(1);
+      if (!still && Math.random() < dt * (calm ? 0.6 + energy * 10 : 1.5 + energy * 28)) spawn(1);
       if (!still && burst.current > 0) { const n = Math.min(burst.current, flash.current > 0 ? 6 : 3); spawn(n); burst.current -= n; }
       for (let k = pulses.length - 1; k >= 0; k--) {
         const pl = pulses[k];
@@ -170,14 +174,14 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = f
         const d = (proj[a * 3 + 2] + proj[b * 3 + 2]) / 2;
         const g = ctx.createRadialGradient(x, y, 0, x, y, 6 * dpr);
         const a0 = (0.3 + d * 0.7) * Math.sin(pl.t * Math.PI);
-        g.addColorStop(0, pl.hot ? `rgba(255,170,150,${a0})` : `rgba(220,245,255,${a0})`);
+        g.addColorStop(0, pl.hot ? `rgba(255,170,150,${a0 * (calm ? 0.6 : 1)})` : `rgba(220,235,255,${a0 * (calm ? 0.6 : 1)})`);
         g.addColorStop(1, pl.hot ? "rgba(255,80,90,0)" : "rgba(80,180,255,0)");
         ctx.fillStyle = g;
         ctx.fillRect(x - 6 * dpr, y - 6 * dpr, 12 * dpr, 12 * dpr);
       }
 
       // thin rim so the sphere edge reads even when the mesh is sparse there
-      ctx.strokeStyle = `rgba(90,190,255,${0.12 + energy * 0.1})`;
+      ctx.strokeStyle = calm ? "rgba(150,170,205,.10)" : `rgba(90,190,255,${0.12 + energy * 0.1})`;
       ctx.beginPath();
       ctx.arc(cx, cy, R * 1.04, 0, Math.PI * 2);
       ctx.stroke();
@@ -190,7 +194,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = f
     const redraw = still ? setInterval(() => requestAnimationFrame(frame), 1000) : null;
 
     return () => { cancelAnimationFrame(raf); ro.disconnect(); if (redraw) clearInterval(redraw); };
-  }, [dense]);
+  }, [dense, calm]);
 
   return <canvas ref={canvas} className={className} aria-hidden />;
 }

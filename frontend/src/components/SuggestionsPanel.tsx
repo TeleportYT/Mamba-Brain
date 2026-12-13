@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Search, Server, ShieldOff, Sparkles, TrendingDown, TrendingUp, UserPlus, X } from "lucide-react";
+import { CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Search, Server, ShieldOff, TrendingDown, TrendingUp, UserPlus, X } from "lucide-react";
 import { InsightEvidence } from "@/components/InsightEvidence";
 import type { Suggestion } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,14 +33,14 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
     <Card className="flex h-full min-h-0 flex-col">
       <CardHeader className="items-start">
         <div className="min-w-0">
-          <CardTitle>Suggestions to Improve</CardTitle>
+          <CardTitle>Suggestions to improve</CardTitle>
           <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted" title="Nightly audit runs at 02:00">
             <CalendarClock size={12} />Audit {lastRun?.finished_at ? `completed ${timeAgo(lastRun.finished_at)}` : "not run yet"}
           </p>
         </div>
         {items.length > 0 && (
-          <span className="mt-0.5 shrink-0 rounded-full border border-edge-2 bg-panel-2/70 px-2.5 py-0.5 text-[10.5px] font-semibold tracking-wider text-muted">
-            {items.length} {items.length === 1 ? "FINDING" : "FINDINGS"}
+          <span className="mt-0.5 shrink-0 text-[12.5px] text-muted">
+            {items.length} {items.length === 1 ? "finding" : "findings"}
           </span>
         )}
       </CardHeader>
@@ -53,25 +53,25 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
           const C = trendDown ? { icon: TrendingDown, label: "Trend" } : CAT[s.category] ?? { icon: FileWarning, label: s.category };
           return (
             <div key={s.id} id={`sug-${s.id}`} className={insight
-              ? "group relative overflow-hidden rounded-xl border border-accent/35 bg-[linear-gradient(135deg,rgba(56,198,255,.09),rgba(109,155,255,.03)_55%,transparent)] px-3.5 py-3 shadow-[0_0_24px_-14px_var(--color-accent)]"
-              : "group rounded-xl border border-edge bg-panel-2/70 px-3.5 py-3 transition-colors hover:border-edge-2"}>
+              ? "group relative rounded-md border border-edge-2 border-s-2 border-s-accent bg-panel-2 px-3.5 py-3"
+              : "group rounded-md border border-edge bg-panel-2 px-3.5 py-3 transition-colors hover:border-edge-2"}>
               {insight && (
-                <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium text-accent">
-                  <Sparkles size={11} />Noticed by The Watcher
-                  <span className="ms-auto font-mono font-normal text-muted">{timeAgo(s.updated_at)}</span>
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-accent">
+                  Noticed by The Watcher
+                  <span className="ms-auto font-normal text-muted">{timeAgo(s.updated_at)}</span>
                 </div>
               )}
-              <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted">
-                <C.icon size={12} className={insight ? "text-accent" : "text-accent-2"} />{C.label}
+              <div className="flex items-center gap-1.5 text-[12px] text-muted">
+                <C.icon size={12} />{C.label}
               </div>
-              <p className="mt-1 text-[15px] font-semibold leading-snug" dir="auto">
+              <p className="mt-1 text-[14px] font-semibold leading-snug" dir="auto">
                 {s.title}
-                <span className={`ms-1.5 whitespace-nowrap text-[13px] font-medium ${SEV_TEXT[s.severity] ?? "text-muted"}`}>· {s.severity[0].toUpperCase() + s.severity.slice(1)}</span>
+                <span className={`ms-1.5 whitespace-nowrap text-[12.5px] font-normal ${SEV_TEXT[s.severity] ?? "text-muted"}`}>· {s.severity[0].toUpperCase() + s.severity.slice(1)}</span>
               </p>
               <p className="mt-1 text-[13px] leading-snug text-text/75" dir="auto">{s.detail}</p>
               {insight && <InsightEvidence category={s.category} evidence={s.evidence} />}
               {s.status !== "open" && (
-                <p className="mt-1 font-mono text-[10px] text-accent">{s.status}{s.assigned_to ? ` → ${s.assigned_to}` : ""}</p>
+                <p className="mt-1 text-[11.5px] text-muted">{s.status}{s.assigned_to ? ` → ${s.assigned_to}` : ""}</p>
               )}
               {assigning === s.id ? (
                 <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (who) { onAction(s.id, "assign", who); setAssigning(null); setWho(""); } }}>
@@ -84,7 +84,7 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   <Button size="sm" variant="soft" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
                   <Button size="sm" variant="outline" onClick={() => onAction(s.id, "dismiss")}>Dismiss</Button>
-                  <Button size="sm" variant="outline" onClick={() => setAssigning(s.id)}><UserPlus size={12} />Assign to Team</Button>
+                  <Button size="sm" variant="outline" onClick={() => setAssigning(s.id)}><UserPlus size={12} />Assign to team</Button>
                 </div>
               )}
             </div>

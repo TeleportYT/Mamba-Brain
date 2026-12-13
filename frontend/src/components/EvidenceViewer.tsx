@@ -70,7 +70,7 @@ export function EvidenceViewer({ citation, onClose }: { citation: Citation | nul
             {passage && (
               <div dir="auto" className="space-y-2 text-[13px] leading-relaxed">
                 {passage.before.map((c) => <p key={c.id} className="whitespace-pre-wrap text-muted/70">{c.text}</p>)}
-                <div data-testid="cited-passage" className="whitespace-pre-wrap rounded-md border-s-2 border-info bg-info/10 px-3 py-2 text-text shadow-[0_0_24px_-12px_var(--color-info)]">
+                <div data-testid="cited-passage" className="whitespace-pre-wrap rounded-md border-s-2 border-info bg-info/10 px-3 py-2 text-text">
                   {passage.chunk.text}
                 </div>
                 {passage.after.map((c) => <p key={c.id} className="whitespace-pre-wrap text-muted/70">{c.text}</p>)}

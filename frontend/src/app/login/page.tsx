@@ -27,10 +27,10 @@ export default function LoginPage() {
 
   return (
     <main className="grid-bg flex min-h-screen items-center justify-center p-6">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-xl border border-edge bg-panel p-6">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-edge bg-panel p-6">
         <div className="text-center">
-          <MambaGlobe busy={busy} className="mx-auto mb-1 h-24 w-24" />
-          <h1 className="text-lg font-semibold tracking-[0.3em] text-accent">THE WATCHER</h1>
+          <MambaGlobe busy={busy} calm className="mx-auto mb-2 h-20 w-20" />
+          <h1 className="text-lg font-semibold text-text">The Watcher</h1>
           <p className="text-xs text-muted">Mamba · Active Directory sign-in</p>
         </div>
         <input value={u} onChange={(e) => setU(e.target.value)} placeholder="username (CORP\\user or UPN)" autoComplete="username"

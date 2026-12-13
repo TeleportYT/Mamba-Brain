@@ -38,40 +38,39 @@ export function KnowledgeGaps({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <div className="mb-7">
-      <p className="label mb-3 text-[12px]">What The Watcher doesn&apos;t know yet (gaps &amp; requested knowledge)</p>
-      <div className="mb-3 flex flex-wrap items-center gap-2.5">
-        <AlertTriangle size={20} className="text-major" />
-        <p className="text-[18px] font-semibold">What The Watcher doesn&apos;t know yet</p>
-        <div className="ms-auto flex gap-1.5 text-[13px]">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <AlertTriangle size={15} className="text-major" />
+        <p className="text-[14px] font-semibold">What The Watcher doesn&apos;t know yet</p>
+        <div className="ms-auto flex gap-1 text-[12.5px]">
           {(["open", "pending", "closed"] as const).map((s) => (
             <button key={s} onClick={() => setStatus(s)}
-                    className={`rounded-lg border px-2.5 py-0.5 ${status === s ? "border-accent/70 bg-accent/10 text-accent" : "border-edge-2 text-text/75 hover:text-text"}`}>
+                    className={`rounded border px-2 py-0.5 ${status === s ? "border-edge-2 bg-panel-2 text-text" : "border-transparent text-muted hover:text-text"}`}>
               {s === "pending" ? "awaiting approval" : s} {counts[s] ?? 0}
             </button>
           ))}
         </div>
       </div>
       {gaps.length === 0 && (
-        <p className="rounded-xl border border-edge bg-panel-2/60 py-5 text-center text-[13px] text-muted">
+        <p className="rounded-md border border-edge py-5 text-center text-[13px] text-muted">
           {status === "open" ? "No open gaps. When an answer lacks evidence, the question shows up here." : "Nothing here."}
         </p>
       )}
       <ul className="space-y-2.5">
         {gaps.map((g) => (
-          <li key={g.id} className="rounded-xl border border-edge-2/70 bg-panel-2/60 px-4 py-3">
-            <p className="text-[16px] font-semibold leading-snug" dir="auto">{g.question}</p>
-            {g.missing && <p className="mt-1 text-[13.5px] text-text/80" dir="auto">Missing: {g.missing}</p>}
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
+          <li key={g.id} className="rounded-md border border-edge bg-panel-2 px-4 py-3">
+            <p className="text-[14px] font-semibold leading-snug" dir="auto">{g.question}</p>
+            {g.missing && <p className="mt-1 text-[13px] text-text/75" dir="auto">Missing: {g.missing}</p>}
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
               <span className="text-major">asked {g.times}×</span>
               <span>by {g.asked_by.slice(0, 3).join(", ")}{g.askers > 3 ? ` +${g.askers - 3}` : ""}</span>
-              <span>•</span>
+              <span>·</span>
               <span>{WHY[g.reason] ?? g.reason} last {timeAgo(g.last_seen)}</span>
               {g.status === "open" && (
                 <span className="ms-auto flex gap-2">
                   {isAdmin && <button onClick={() => api.dismissGap(g.id).then(load)}
-                                      className="h-8 rounded-lg border border-edge-2 px-3 text-text/85 hover:border-crit/50 hover:text-crit">Dismiss</button>}
+                                      className="h-7 rounded-md px-2.5 text-muted hover:text-text">Dismiss</button>}
                   <button onClick={() => { setTeaching(teaching === g.id ? null : g.id); setText(""); setErr(""); }}
-                          className="h-8 rounded-lg border border-accent/50 bg-accent/12 px-3 font-medium text-accent hover:bg-accent/20">Teach / Provide Doc</button>
+                          className="h-7 rounded-md border border-edge-2 px-2.5 text-text hover:border-accent/60">Teach</button>
                 </span>
               )}
               {g.status === "pending" && <span className="ms-auto font-mono text-[11.5px]">taught · proposal #{g.proposal_id}</span>}
@@ -89,7 +88,7 @@ export function KnowledgeGaps({ isAdmin }: { isAdmin: boolean }) {
                   </select>
                   {err && <span className="truncate text-[11px] text-crit">{err}</span>}
                   <button disabled={busy || text.trim().length < 20} onClick={() => teach(g.id)}
-                          className="ms-auto h-8 rounded-lg border border-accent/60 bg-accent/10 px-3 text-[13px] text-accent disabled:opacity-40">
+                          className="ms-auto h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-[#0b1220] disabled:opacity-40">
                     {busy ? <Loader2 size={12} className="animate-spin" /> : "Send for approval"}
                   </button>
                 </div>

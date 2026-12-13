@@ -40,11 +40,11 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [] }: { alerts: A
   return (
     <Card className="flex h-full min-h-0 flex-col">
       <CardHeader className="flex-col items-start justify-center gap-1">
-        <CardTitle>Critical Environment</CardTitle>
-        <div className="flex gap-4 text-[13px] font-semibold tracking-wide">
-          <span className={crit ? "text-crit" : "text-muted"}>{crit} CRITICAL</span>
-          {groups > 0 && <span className="text-accent/90" title="Alerts grouped because they share an object or a recent change">{groups} LINKED</span>}
-          <span className="text-muted" title="Flapping alerts suppressed before they reach this list">{counts.suppressed ?? 0} FLAPS</span>
+        <CardTitle>Critical environment</CardTitle>
+        <div className="flex gap-3 text-[12.5px] text-muted">
+          <span className={crit ? "text-crit" : ""}>{crit} critical</span>
+          {groups > 0 && <span title="Alerts grouped because they share an object or a recent change">{groups} linked</span>}
+          <span title="Flapping alerts suppressed before they reach this list">{counts.suppressed ?? 0} flaps suppressed</span>
         </div>
       </CardHeader>
       <CardContent className="flex-1 space-y-2.5 overflow-y-auto">
@@ -66,16 +66,16 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [] }: { alerts: A
 function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
   const top = members[0].severity;
   return (
-    <div className={cn("rounded-xl border p-2", top === "critical" ? "border-crit/30 bg-crit/[.03]" : "border-edge-2 bg-panel-2/40")}>
+    <div className={cn("rounded-md border p-2", top === "critical" ? "border-crit/25" : "border-edge-2")}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-1.5 pt-0.5">
-        <Link2 size={12} className="text-accent" />
-        <span className="text-[12px] font-bold uppercase tracking-[0.1em] text-text/90">Incident</span>
+        <Link2 size={12} className="text-muted" />
+        <span className="text-[13px] font-semibold text-text/90">Incident</span>
         <span className="font-mono text-[10px] text-muted">{members.length} alert{members.length > 1 ? "s" : ""}</span>
         <span className="ms-auto font-mono text-[10px] text-muted" title={`started ${inc.started}`}>{timeAgo(inc.started)}</span>
         {inc.anchors.length > 0 && (
           <div className="flex w-full flex-wrap gap-1">
             {inc.anchors.slice(0, 4).map((x) => (
-              <span key={x} className="truncate rounded border border-accent/25 px-1.5 py-px font-mono text-[10px] text-accent/90" title="shared by these alerts">{x}</span>
+              <span key={x} className="truncate rounded border border-edge-2 px-1.5 py-px font-mono text-[10.5px] text-text/75" title="shared by these alerts">{x}</span>
             ))}
           </div>
         )}
@@ -90,7 +90,7 @@ function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
 
 function TriggerLine({ t }: { t: IncidentTrigger }) {
   return (
-    <div className="mx-0.5 mb-1 flex gap-2 rounded-lg border border-major/30 bg-major/[.06] px-2.5 py-1.5" title={`${t.object}\n${t.change}`}>
+    <div className="mx-0.5 mb-1 flex gap-2 rounded border border-major/25 px-2.5 py-1.5" title={`${t.object}\n${t.change}`}>
       <GitCommitVertical size={13} className="mt-0.5 shrink-0 text-major" />
       <div className="min-w-0 text-[12.5px] leading-snug">
         <p className="text-text/90">
@@ -106,26 +106,26 @@ function TriggerLine({ t }: { t: IncidentTrigger }) {
   );
 }
 
-const DOT: Record<string, string> = { critical: "bg-crit shadow-[0_0_8px_var(--color-crit)]", major: "bg-major", minor: "bg-warn", warning: "bg-warn", info: "bg-info" };
+const DOT: Record<string, string> = { critical: "bg-crit", major: "bg-major", minor: "bg-warn", warning: "bg-warn", info: "bg-info" };
 
 function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
   const S = SRC[a.source] ?? SRC.aci;
   return (
     <div id={`alert-${a.id}`} style={{ ["--stripe" as string]: `var(--color-${STRIPE[a.severity] ?? "edge-2"})` }}
-         className={cn("sev-stripe rounded-xl border bg-panel-2/70 ps-4 pe-3.5", compact ? "py-2.5" : "py-3",
-           a.severity === "critical" && !compact ? "border-crit/25" : "border-edge")}>
+         className={cn("sev-stripe rounded-md border bg-panel-2 ps-4 pe-3.5", compact ? "py-2.5" : "py-3",
+           "border-edge")}>
       <div className="flex items-start gap-2">
         <span title={a.severity} className={cn("mt-[7px] h-2.5 w-2.5 shrink-0 rounded-full", DOT[a.severity] ?? "bg-muted")} />
-        <p className="min-w-0 flex-1 text-[15px] font-semibold leading-snug" dir="auto">{a.title}</p>
+        <p className="min-w-0 flex-1 text-[14px] font-semibold leading-snug" dir="auto">{a.title}</p>
       </div>
       <p className="mt-0.5 flex items-center gap-1.5 ps-[18px] text-[12.5px] text-muted">
         <span title={`first seen ${a.first_seen}`}>{timeAgo(a.first_seen)}</span>·<S.icon size={12} />{S.label === "ACI" ? "APIC" : S.label[0] + S.label.slice(1).toLowerCase()}
-        <span className="ms-auto font-mono text-[10px] uppercase tracking-wide" title="severity">{a.severity}</span>
+        <span className="ms-auto text-[11.5px] capitalize" title="severity">{a.severity}</span>
       </p>
       <p className="mt-1.5 ps-[18px] text-[13px] leading-snug text-text/80" dir="auto">{a.detail}</p>
-      {a.object_dn && <p className="mt-1 truncate ps-[18px] font-mono text-[11px] text-accent-2/90" title={a.object_dn}>{a.object_dn}</p>}
+      {a.object_dn && <p className="mt-1 truncate ps-[18px] font-mono text-[11px] text-muted" title={a.object_dn}>{a.object_dn}</p>}
       {a.verification && !compact && (
-        <p className="mt-1.5 flex items-start gap-1 ps-[18px] text-[11.5px] leading-snug text-accent/75" title={a.verification}>
+        <p className="mt-1.5 flex items-start gap-1 ps-[18px] text-[11.5px] leading-snug text-muted" title={a.verification}>
           <BadgeCheck size={12} className="mt-px shrink-0" /><span className="line-clamp-2">{a.verification}</span>
         </p>
       )}
@@ -138,7 +138,7 @@ function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
 function SeenBeforeLine({ s }: { s: NonNullable<Alert["seen_before"]>[number] }) {
   const fix = s.fixes[0] ?? (s.changes_near[0] ? `APIC change before it cleared: ${s.changes_near[0].user} ${s.changes_near[0].ind} ${s.changes_near[0].affected}` : "no fix written down yet");
   return (
-    <p className="mt-1.5 flex items-start gap-1 rounded-md border border-accent-2/25 bg-accent-2/[.06] px-2 py-1 text-[11.5px] leading-snug text-accent-2/90"
+    <p className="mt-1.5 flex items-start gap-1 rounded border border-edge-2 bg-panel px-2 py-1 text-[11.5px] leading-snug text-text/75"
        title={`${s.why}\n${s.title} on ${s.object_dn}\nlast cleared ${s.resolved_at} after ${s.duration_min} min\n${s.fixes.join("\n")}`}>
       <History size={11} className="mt-px shrink-0" />
       <span className="line-clamp-2">Seen before {s.times}× · last {timeAgo(s.resolved_at)} · {fix}</span>

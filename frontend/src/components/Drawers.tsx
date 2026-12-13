@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { KnowledgeGaps } from "@/components/KnowledgeGaps";
-import { Check, Clock3, Copy, FileText, History, Play, Presentation, RefreshCw, Share2, StickyNote, Workflow, XCircle } from "lucide-react";
+import { Check, Copy, FileText, History, Play, Presentation, RefreshCw, Share2, StickyNote, Workflow, XCircle } from "lucide-react";
 import { api, API_URL, type DocumentRow, type WatcherJob } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,7 @@ export function KnowledgeBaseDrawer({ open, onOpenChange, isAdmin = false }: { o
   useEffect(() => { if (open) api.documents().then(setData).catch(() => setData(null)); }, [open]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent side title="Knowledge Base & SMB Sync"
+      <DialogContent side title="Knowledge base"
                      icon={<button title="Refresh" onClick={() => api.documents().then(setData).catch(() => {})} className="text-muted hover:text-accent"><RefreshCw size={16} /></button>}>
         {open && <KnowledgeGaps isAdmin={isAdmin} />}
         <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -28,13 +28,13 @@ export function KnowledgeBaseDrawer({ open, onOpenChange, isAdmin = false }: { o
         </div>
         {data?.sync?.last_status && (
           <p className={`mb-6 flex items-start gap-1.5 text-[13px] ${data.sync.last_status.startsWith("error") ? "text-crit" : "text-text/80"}`} title={data.sync.last_status}>
-            {data.sync.last_status.startsWith("error") ? <XCircle size={15} className="mt-px shrink-0" /> : <Check size={15} className="mt-px shrink-0 text-ok" />}
+            {data.sync.last_status.startsWith("error") ? <XCircle size={14} className="mt-px shrink-0" /> : <Check size={14} className="mt-px shrink-0 text-ok" />}
             <span>Sync status: {data.sync.last_status.replace(/^ok: /, "ok · ")}</span>
           </p>
         )}
-        <p className="label mb-2 text-[12px]">Document inventory &amp; ingestion status</p>
-        <table className="w-full text-[13.5px]">
-          <thead className="text-start text-[11.5px] uppercase tracking-wider text-muted">
+        <p className="mb-2 text-[14px] font-semibold">Documents</p>
+        <table className="w-full text-[13px]">
+          <thead className="text-start text-[12px] text-muted">
             <tr className="border-b border-edge-2"><th className="py-2 text-start font-semibold">Document</th><th className="px-2 text-start font-semibold">Lang</th><th className="px-2 text-start font-semibold">Chunks</th><th className="text-start font-semibold">Indexed status</th></tr>
           </thead>
           <tbody>
@@ -43,7 +43,7 @@ export function KnowledgeBaseDrawer({ open, onOpenChange, isAdmin = false }: { o
               return (
                 <tr key={d.id} className="border-b border-edge align-middle">
                   <td className="py-2.5 pe-3">
-                    <div className="flex items-center gap-2 font-medium"><I size={15} className="shrink-0 text-accent-2" /><span dir="auto">{d.title}</span></div>
+                    <div className="flex items-center gap-2 font-medium"><I size={14} className="shrink-0 text-muted" /><span dir="auto">{d.title}</span></div>
                     <div className="break-all font-mono text-[11.5px] text-muted" title={d.path}>{d.path}</div>
                     {d.error && <div className="text-[12px] text-crit">{d.error}</div>}
                   </td>
@@ -90,34 +90,34 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent side title="Jobs & Schedules" icon={<Clock3 size={20} className="text-muted" />}>
-        <div className={`mb-6 rounded-xl border px-4 py-2.5 text-[14px] ${worker?.worker === "down" ? "border-crit/50 bg-crit/10 text-crit" : "border-edge-2/70 bg-panel-2/60 text-text/85"}`}>
+      <DialogContent side title="Jobs and schedules">
+        <div className={`mb-6 rounded-md border px-4 py-2.5 text-[13px] ${worker?.worker === "down" ? "border-crit/40 text-crit" : "border-edge text-text/80"}`}>
           All jobs are read-only
           {worker?.worker === "up" && <> • Scheduler running • heartbeat {timeAgo(worker.last_seen)}</>}
           {worker && worker.worker !== "up" && <> • Scheduler {worker.worker}: {worker.detail}</>}
           {" "}• {jobs.filter((j) => j.enabled).length} active jobs
           {!isAdmin && <span className="text-muted"> • only Mamba-Admins can toggle or run jobs</span>}
         </div>
-        <p className="label mb-3 text-[12px]">Jobs list</p>
+        
         <div className="space-y-3">
           {jobs.map((j) => (
-            <div key={j.id} className="rounded-xl border border-edge-2/70 bg-panel-2/60 px-4 py-3.5">
+            <div key={j.id} className="rounded-md border border-edge bg-panel-2 px-4 py-3">
               <div className="flex items-center gap-2.5">
-                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${j.enabled ? "bg-accent shadow-[0_0_8px_var(--color-accent)]" : "border border-muted"}`} />
-                <span className="min-w-0 text-[16.5px] font-semibold">{j.description || j.id}</span>
-                <span className="ms-auto shrink-0 font-mono text-[12px] text-muted">{j.trigger}</span>
+                <span className={`h-2 w-2 shrink-0 rounded-full ${j.enabled ? "bg-ok" : "border border-muted"}`} />
+                <span className="min-w-0 text-[14.5px] font-semibold">{j.description || j.id}</span>
+                <span className="ms-auto shrink-0 text-[12px] text-muted">{j.trigger}</span>
               </div>
               <div className="mt-1 flex flex-wrap gap-x-4 ps-5 font-mono text-[11.5px] text-muted">
                 <span>last: {timeAgo(j.last_run)}{j.last_run ? ` · took ${fmtMs(j.last_duration_ms)}` : ""}</span>
                 <span>next: {j.next_run ? new Date(j.next_run.endsWith("Z") || j.next_run.includes("+") ? j.next_run : j.next_run + "Z").toLocaleString() : "—"}</span>
               </div>
               {j.last_status && (
-                <p className={`mt-1.5 ps-5 text-[13.5px] leading-snug ${j.last_status.startsWith("error") ? "text-crit" : "text-text/85"}`} dir="auto">
+                <p className={`mt-1.5 ps-5 text-[13px] leading-snug ${j.last_status.startsWith("error") ? "text-crit" : "text-text/85"}`} dir="auto">
                   {j.last_status.replace(/^ok: /, "")}
                 </p>
               )}
               <button onClick={() => setHistory(history === j.id ? null : j.id)}
-                      className="mt-1.5 flex items-center gap-1 ps-5 text-[12.5px] text-accent hover:underline">
+                      className="mt-1.5 flex items-center gap-1 ps-5 text-[12.5px] text-muted hover:text-text hover:underline">
                 <History size={12} />{history === j.id ? "Hide runs" : "Runs: what ran and what it found"}
               </button>
               {history === j.id && <JobRuns job={j.id} tick={tick} />}
@@ -167,9 +167,9 @@ export function ConnectPcDialog({ open, onOpenChange }: { open: boolean; onOpenC
 
 function Info({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="min-w-0 rounded-xl border border-edge-2/70 bg-panel-2/60 px-3.5 py-2.5">
-      <div className="text-[11.5px] font-semibold uppercase tracking-wider text-muted">{label}</div>
-      <div className="mt-0.5 break-words text-[15px] font-semibold leading-snug" title={value}>{value}</div>
+    <div className="min-w-0 rounded-md border border-edge px-3.5 py-2.5">
+      <div className="text-[12px] text-muted">{label}</div>
+      <div className="mt-0.5 break-words text-[14px] font-medium leading-snug" title={value}>{value}</div>
       {sub && <div className="text-[12.5px] text-muted">{sub}</div>}
     </div>
   );

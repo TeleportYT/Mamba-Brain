@@ -31,7 +31,7 @@ export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boole
           {items.map((p) => (
             <div key={p.id} className="rounded-lg border border-edge bg-panel-2 p-3">
               <div className="mb-2 flex items-center gap-2 text-[11px] text-muted">
-                <span className="font-mono text-accent-2">{p.submitted_by}</span>
+                <span className="font-mono text-text/80">{p.submitted_by}</span>
                 <span>· {p.source_client || "client"}</span>
                 <span>· {timeAgo(p.created_at)}</span>
                 <span className="ml-auto flex flex-wrap justify-end gap-1">

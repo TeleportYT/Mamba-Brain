@@ -1,20 +1,21 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #060d1a;
-  --color-panel: #0b1628;
-  --color-panel-2: #101e34;
-  --color-edge: #1b2c46;
-  --color-muted: #8a9cb8;
-  --color-text: #e4ecf7;
-  --color-accent: #38c6ff;
-  --color-accent-2: #6d9bff;
-  --color-crit: #ff4d5e;
-  --color-major: #ff9f43;
-  --color-warn: #f7d154;
-  --color-info: #8fb0ff;
-  --color-ok: #3ddc97;
-  --color-edge-2: #2a4264;
+  /* Calm, neutral dark theme: slate greys, one restrained blue accent, muted status colours. */
+  --color-bg: #0d1015;
+  --color-panel: #13171d;
+  --color-panel-2: #191e26;
+  --color-edge: #242a33;
+  --color-edge-2: #303844;
+  --color-muted: #8a93a1;
+  --color-text: #e3e6eb;
+  --color-accent: #6b9cf0;
+  --color-accent-2: #8fa9d4;
+  --color-crit: #e5484d;
+  --color-major: #e8954a;
+  --color-warn: #d9b648;
+  --color-info: #8ea4c8;
+  --color-ok: #46a879;
   /* System font stacks only: nothing is fetched at runtime (air-gapped). */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Hebrew", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -24,28 +25,20 @@ html { color-scheme: dark; }
 html, body { background: var(--color-bg); color: var(--color-text); height: 100%; }
 body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 14px; }
 ::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-thumb { background: #1a3358; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #24467a; }
-* { scrollbar-width: thin; scrollbar-color: #1a3358 transparent; }
+::-webkit-scrollbar-thumb { background: #2c333d; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #3a434f; }
+* { scrollbar-width: thin; scrollbar-color: #2c333d transparent; }
 
 /* Panel label: one consistent style for every section heading. */
-.label { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--color-muted); }
+.label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--color-muted); }
 /* Card title: bold, light, uppercase (the mockup look). */
-.title { font-size: 13.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--color-text); }
+.title { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--color-text); }
 
 /* Severity stripe on the inline-start edge of a list item. */
 .sev-stripe { position: relative; overflow: hidden; }
 .sev-stripe::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: var(--stripe, var(--color-edge-2)); }
 
-.grid-bg {
-  background-color: var(--color-bg);
-  background-image:
-    radial-gradient(ellipse 50% 45% at 50% 38%, rgba(30, 110, 220, 0.14), transparent 70%),
-    linear-gradient(rgba(56, 160, 255, 0.022) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(56, 160, 255, 0.022) 1px, transparent 1px);
-  background-size: 100% 100%, 32px 32px, 32px 32px;
-  background-attachment: fixed;
-}
+.grid-bg { background-color: var(--color-bg); }
 
 @keyframes orb-pulse { 0%, 100% { transform: scale(1); opacity: .9 } 50% { transform: scale(1.06); opacity: 1 } }
 @keyframes orb-spin { to { transform: rotate(360deg) } }
@@ -55,12 +48,12 @@ body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 
 
 .prose-mamba p { margin: .35rem 0; }
 .prose-mamba ul { list-style: disc; padding-inline-start: 1.2rem; margin: .3rem 0; }
-.prose-mamba strong { color: var(--color-accent); font-weight: 600; }
-.prose-mamba code { font-family: var(--font-mono); font-size: .85em; background: #0f2547; padding: 0 .25rem; border-radius: 3px; }
+.prose-mamba strong { color: var(--color-text); font-weight: 600; }
+.prose-mamba code { font-family: var(--font-mono); font-size: .85em; background: #1f252e; padding: 0 .25rem; border-radius: 3px; }
 
 @media (prefers-reduced-motion: reduce) {
   .orb-pulse, .orb-spin, .orb-spin-fast, .animate-pulse, .animate-spin { animation: none !important; }
 }
 /* a job run's finding link scrolled the dashboard to this item */
-@keyframes focus-flash { 0%, 60% { box-shadow: 0 0 0 2px var(--color-accent), 0 0 24px -4px var(--color-accent) } 100% { box-shadow: none } }
+@keyframes focus-flash { 0%, 60% { box-shadow: 0 0 0 2px var(--color-accent) } 100% { box-shadow: none } }
 .focus-flash { animation: focus-flash 2.4s ease-out; }
