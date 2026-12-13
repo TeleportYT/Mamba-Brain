@@ -1,5 +1,6 @@
 "use client";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { useCanEdit } from "@/lib/role";
 import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
 import { api, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
 import { addNote, askWatcher, newConversation, stopWatcher, useChat } from "@/lib/chatStore";
@@ -41,6 +42,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     const { msgs, busy } = useChat();
     const [input, setInput] = useState("");
     const [mode, setMode] = useState<"ask" | "task">("ask");
+    const canEdit = useCanEdit();
     const [open, setOpen] = useState(true);
     const [opened, setOpened] = useState<Citation | null>(null);
     const scroller = useRef<HTMLDivElement>(null);
@@ -141,10 +143,10 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
                     className={cn("flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] transition-colors", mode === "ask" ? "border-edge-2 bg-panel-2 text-text" : "border-transparent text-muted hover:text-text")}>
               <MessageSquare size={13} />Ask
             </button>
-            <button type="button" onClick={() => setMode("task")} title="Give The Watcher a read-only investigation; the report lands in Tasks"
+            {canEdit && <button type="button" onClick={() => setMode("task")} title="Give The Watcher a read-only investigation; the report lands in Tasks"
                     className={cn("flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] transition-colors", mode === "task" ? "border-edge-2 bg-panel-2 text-text" : "border-transparent text-muted hover:text-text")}>
               <ClipboardList size={13} />Assign task
-            </button>
+            </button>}
             <span className="ms-2 hidden text-[12px] text-muted 2xl:inline">עברית / English · read-only</span>
             {busy ? (
               <Button type="button" variant="danger" className="ms-auto" onClick={stopWatcher}><Square size={12} />Stop</Button>

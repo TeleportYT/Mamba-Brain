@@ -4,7 +4,18 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000
 
 export type Severity = "critical" | "major" | "minor" | "warning" | "info";
 
-export interface User { username: string; display_name: string; role: "admin" | "engineer"; scope?: string }
+export type Role = "viewer" | "engineer" | "admin";
+export interface User { username: string; display_name: string; role: Role; scope?: string; groups?: string[] }
+export interface AccessLevel { role: Role; label: string; summary: string; can: string[] }
+export interface AccessRule { id: number | null; group: string; role: Role; source: "config" | "page"; note: string; created_by: string; created_at: string | null }
+export interface AccessToken { id: number; ref: string; username: string; role: string; issued_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null; revoked_by: string; state: "active" | "expired" | "revoked" }
+export interface AccessUser { username: string; display_name: string; role: Role; groups: string[]; last_login: string | null; logins: number }
+export interface AccessEvent { at: string; actor: string; action: string; target: string; detail: { role?: string; groups?: string[]; reason?: string; group?: string } }
+export interface AccessOverview {
+  me: User; levels: AccessLevel[]; rules: AccessRule[];
+  directory: { mode: "demo" | "ad"; host: string; base_dn: string; session_hours: number };
+  my_tokens: AccessToken[]; users?: AccessUser[]; tokens?: AccessToken[]; events?: AccessEvent[];
+}
 export interface Alert {
   id: number; fingerprint: string; source: "aci" | "avi" | "grafana"; severity: Severity; state: string;
   title: string; detail: string; object_dn: string; first_seen: string; last_seen: string;
@@ -151,6 +162,11 @@ export const api = {
     req<{ token: string; user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => req("/api/auth/logout", { method: "POST" }),
   me: () => req<User>("/api/auth/me"),
+  access: () => req<AccessOverview>("/api/access"),
+  addAccessRule: (group: string, role: Role, note = "") =>
+    req<{ id: number }>("/api/access/rules", { method: "POST", body: JSON.stringify({ group, role, note }) }),
+  removeAccessRule: (id: number) => req<unknown>(`/api/access/rules/${id}`, { method: "DELETE" }),
+  revokeToken: (id: number) => req<unknown>(`/api/access/tokens/${id}/revoke`, { method: "POST" }),
   learned: (kind = "") => req<Learned>(`/api/knowledge/learned${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
   teach: (content: string, kind: LearnedKind, tags: string[] = [], confidence: Confidence = "observed", applies_to: string[] = []) =>
     req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags, confidence, applies_to }) }),

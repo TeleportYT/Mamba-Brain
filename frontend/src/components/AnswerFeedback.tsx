@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useCanEdit } from "@/lib/role";
 import { Check, ThumbsDown, ThumbsUp } from "lucide-react";
 import { api, type FeedbackReason } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ const REASONS: { id: FeedbackReason; label: string }[] = [
 /** Thumbs up/down under an answer. A thumbs down can carry the correct answer, which goes to admin review
  *  and, once approved, becomes knowledge The Watcher uses next time. */
 export function AnswerFeedback({ turnId }: { turnId: number }) {
+  const canEdit = useCanEdit();
   const [rating, setRating] = useState<"up" | "down" | null>(null);
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<FeedbackReason | "">("");
@@ -37,6 +39,7 @@ export function AnswerFeedback({ turnId }: { turnId: number }) {
   }
 
   const tooShort = correction.trim().length > 0 && correction.trim().length < 20;
+  if (!canEdit) return null; // feedback can stage knowledge: engineer level
   return (
     <div className="mt-2 border-t border-edge pt-1.5">
       <div className="flex items-center gap-1 text-[10.5px] text-muted">

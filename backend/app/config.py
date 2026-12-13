@@ -150,8 +150,11 @@ class Settings(BaseSettings):
     ldap_user_domain: str = "CORP"
     # Optional: bind as sam@<suffix> (UPN) instead of DOMAIN\\sam, e.g. "corp.local".
     ldap_upn_suffix: str = ""
+    # Access levels by AD group. Each takes one or more groups separated by ';' (a CN or a full DN).
+    # Highest level wins; anyone in none of them is refused. More rules can be added on the Access page.
     ldap_admin_group: str = "Mamba-Admins"
     ldap_engineer_group: str = "Mamba-Engineers"
+    ldap_viewer_group: str = ""
     jwt_ttl_minutes: int = 12 * 60
 
     # Scheduler

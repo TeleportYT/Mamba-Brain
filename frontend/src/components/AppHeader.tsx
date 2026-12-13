@@ -3,10 +3,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Radio, User as UserIcon,
+  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Radio, ShieldCheck, User as UserIcon,
 } from "lucide-react";
 import { api, setToken, type BrainStatus, type User } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { setRole } from "@/lib/role";
 
 export type DrawerKey = "kb" | "memory" | "watchers" | "connect" | "tasks" | "changes";
 
@@ -25,15 +26,16 @@ const NAV: { key: DrawerKey; icon: typeof BookOpen; label: string }[] = [
  * On a page without the drawers, a drawer button goes to Mission Control and opens it there.
  */
 export function AppHeader({ page, user, status, onOpen }: {
-  page: "control" | "brain";
+  page: "control" | "brain" | "access";
   user: User | null;
   status: BrainStatus | null;
   onOpen?: (d: DrawerKey) => void;
 }) {
   const router = useRouter();
   const [clock, setClock] = useState("");
+  useEffect(() => { if (user) setRole(user.role); }, [user]);
   // warm both pages so switching between them doesn't stall on a cold compile/fetch
-  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); }, [router]);
+  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); }, [router]);
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
     tick();
@@ -65,13 +67,14 @@ export function AppHeader({ page, user, status, onOpen }: {
           <NavItem key={n.key} icon={n.icon} label={n.label} onClick={() => open(n.key)}
                    count={n.key === "memory" ? status?.pending_memory : undefined} />
         ))}
+        <NavItem icon={ShieldCheck} label="Access" active={page === "access"} onClick={() => router.push("/access")} />
       </nav>
 
       <div className="flex shrink-0 items-center gap-3 text-[13px] text-text/85">
-        <span className="hidden items-center gap-1.5 font-mono tabular-nums md:flex" suppressHydrationWarning>
+        <span className="hidden items-center gap-1.5 font-mono tabular-nums min-[1500px]:flex" suppressHydrationWarning>
           <Clock3 size={14} className="text-muted" />{clock}
         </span>
-        <Sep />
+        <Sep className="hidden min-[1500px]:block" />
         <span className="flex max-w-44 items-center gap-1.5 truncate" title={user ? `${user.display_name} (${user.role})` : ""}>
           <UserIcon size={14} className="shrink-0 text-muted" />
           <span className="hidden truncate min-[1700px]:inline">{user?.display_name ?? "…"} <span className="text-muted">({user?.role ?? "…"})</span></span>
@@ -100,10 +103,11 @@ function Sep({ className }: { className?: string }) {
   return <span className={cn("text-muted/60", className)}>•</span>;
 }
 
-function NavItem({ icon: Icon, label, count, onClick }: { icon: typeof BookOpen; label: string; count?: number; onClick: () => void }) {
+function NavItem({ icon: Icon, label, count, active = false, onClick }: { icon: typeof BookOpen; label: string; count?: number; active?: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} title={label} aria-label={label}
-            className="relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text/75 transition-colors hover:bg-panel-2 hover:text-text">
+    <button type="button" onClick={onClick} title={label} aria-label={label} aria-current={active ? "page" : undefined}
+            className={cn("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text/75 transition-colors hover:bg-panel-2 hover:text-text",
+              active && "bg-panel-2 text-text")}>
       <Icon size={15} className="text-muted" />
       <span className="hidden min-[1360px]:inline">{label}</span>
       {count ? (

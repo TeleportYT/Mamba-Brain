@@ -13,7 +13,7 @@ from sqlalchemy import func
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.auth.ad_ldap import Principal, current_user
+from app.auth.ad_ldap import Principal, current_user, require_engineer
 from app.db import get_session
 from app.engine import change_review as eng
 from app.events import audit
@@ -41,7 +41,7 @@ def _out(row: ChangeReview, full: bool = True) -> dict:
 
 
 @router.post("")
-async def create(body: ChangeIn, bg: BackgroundTasks, user: Principal = Depends(current_user),
+async def create(body: ChangeIn, bg: BackgroundTasks, user: Principal = Depends(require_engineer),
                  session: AsyncSession = Depends(get_session)):
     running = (await session.exec(select(func.count()).select_from(ChangeReview).where(
         ChangeReview.status.in_(("analyzing", "reviewing"))))).one()  # type: ignore[attr-defined]

@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from app.auth.ad_ldap import Principal, current_user, require_admin
+from app.auth.ad_ldap import Principal, current_user, require_admin, require_engineer
 from app.db import get_session
 from app.events import audit, get_bus
 from app.models import AnswerFeedback, ChatTurn, MemoryProposal, ProposalStatus, utcnow
@@ -52,7 +52,7 @@ def correction_text(fb: AnswerFeedback) -> str:
 
 
 @router.post("/chat/turns/{turn_id}/feedback")
-async def give_feedback(turn_id: int, body: FeedbackIn, user: Principal = Depends(current_user),
+async def give_feedback(turn_id: int, body: FeedbackIn, user: Principal = Depends(require_engineer),
                         session: AsyncSession = Depends(get_session)):
     turn = await session.get(ChatTurn, turn_id)
     if not turn or turn.role != "assistant":

@@ -2,8 +2,14 @@
 
 * The user's own credentials are used for the bind; Mamba never stores them.
 * Group mapping uses LDAP_MATCHING_RULE_IN_CHAIN so nested AD groups work.
-* Mamba-Admins -> role "admin" (approve memory, manage watchers)
-  Mamba-Engineers -> role "engineer". Anyone in neither group is refused.
+* Three access levels, each granted by one or more AD groups (highest level wins):
+    viewer   -> MAMBA_LDAP_VIEWER_GROUP   (empty by default: no viewer level)
+    engineer -> MAMBA_LDAP_ENGINEER_GROUP (default Mamba-Engineers)
+    admin    -> MAMBA_LDAP_ADMIN_GROUP    (default Mamba-Admins)
+  Each setting takes several groups separated by ';', as a CN ("NOC-Leads") or a full DN.
+  Admins can add more group -> level rules on the Access page (table accessrule); the .env groups
+  stay as the bootstrap and cannot be removed from the UI. Anyone in none of the groups is refused.
+* The level is read at login and carried in the session; a change applies at the next login.
 """
 
 from __future__ import annotations
@@ -26,16 +32,68 @@ _bearer = HTTPBearer(auto_error=False)
 _dev_secret = pysecrets.token_urlsafe(48)
 
 
+ROLES = ("viewer", "engineer", "admin")  # lowest to highest
+RANK = {r: i for i, r in enumerate(ROLES)}
+
+# What each level can do. Shown on the Access page and enforced by require_engineer / require_admin.
+LEVELS: list[dict] = [
+    {"role": "viewer", "label": "Viewer", "summary": "Sees everything and can ask The Watcher.",
+     "can": ["See alerts, suggestions, knowledge, jobs and the Brain page",
+             "Ask The Watcher and run read-only investigations",
+             "Connect a PC (personal read-only MCP token)"]},
+    {"role": "engineer", "label": "Engineer", "summary": "Works the environment with The Watcher.",
+     "can": ["Everything a viewer can",
+             "Create and assign tasks, act on suggestions",
+             "Teach The Watcher, give answer feedback, propose memory",
+             "Record incident resolutions and post-mortems, submit change reviews"]},
+    {"role": "admin", "label": "Admin", "summary": "Owns what The Watcher knows and runs.",
+     "can": ["Everything an engineer can",
+             "Approve or reject memory and knowledge",
+             "Manage jobs, schedules, integrations and the digest",
+             "Manage access: group rules, PC tokens, audit log"]},
+]
+
+
+def groups_of(value: str) -> list[str]:
+    """'A; B' -> ['A', 'B']. ';' separates groups because a DN contains commas."""
+    return [g.strip() for g in (value or "").split(";") if g.strip()]
+
+
+def env_rules() -> list[tuple[str, str]]:
+    """(group, role) pairs from the install config (.env)."""
+    s = get_settings()
+    out: list[tuple[str, str]] = []
+    for role, value in (("admin", s.ldap_admin_group), ("engineer", s.ldap_engineer_group),
+                        ("viewer", s.ldap_viewer_group)):
+        out += [(g, role) for g in groups_of(value)]
+    return out
+
+
+def best_role(matched: list[str], rules: list[tuple[str, str]]) -> str | None:
+    roles = [r for g, r in rules if g.lower() in {m.lower() for m in matched} and r in RANK]
+    return max(roles, key=RANK.__getitem__) if roles else None
+
+
 @dataclass
 class Principal:
     username: str
     display_name: str
-    role: str  # admin | engineer
+    role: str  # viewer | engineer | admin
     scope: str = "ui"  # ui | mcp
+    groups: tuple[str, ...] = ()
+    jti: str = ""
 
     @property
     def is_admin(self) -> bool:
         return self.role == "admin"
+
+    @property
+    def at_least_engineer(self) -> bool:
+        return RANK.get(self.role, 0) >= RANK["engineer"]
+
+    def public(self) -> dict:
+        return {"username": self.username, "display_name": self.display_name, "role": self.role,
+                "scope": self.scope, "groups": list(self.groups)}
 
 
 class AuthError(Exception):
@@ -68,7 +126,8 @@ def bind_name(username: str) -> str:
     return f"{s.ldap_user_domain}\\{sam}"
 
 
-def _ldap_authenticate_sync(username: str, password: str) -> Principal:
+def _ldap_authenticate_sync(username: str, password: str,
+                            extra_rules: list[tuple[str, str]] | None = None) -> Principal:
     import ssl
 
     from ldap3 import SIMPLE, SUBTREE, Connection, Server, Tls
@@ -105,42 +164,57 @@ def _ldap_authenticate_sync(username: str, password: str) -> Principal:
         entry = conn.entries[0]
         user_dn = str(entry.distinguishedName)
         display = str(entry.displayName) if "displayName" in entry else sam
-        groups: set[str] = set()
-        for g in (s.ldap_admin_group, s.ldap_engineer_group):
+        rules = env_rules() + list(extra_rules or [])
+        groups: list[str] = []
+        for g in dict.fromkeys(g for g, _ in rules):
+            # a DN is matched exactly, a plain name by CN; nested membership via LDAP_MATCHING_RULE_IN_CHAIN
+            what = f"(distinguishedName={_escape(g)})" if "=" in g else f"(cn={_escape(g)})"
             conn.search(s.ldap_base_dn,
-                        f"(&(objectClass=group)(cn={_escape(g)})"
-                        f"(member:1.2.840.113556.1.4.1941:={_escape(user_dn)}))",
+                        f"(&(objectClass=group){what}(member:1.2.840.113556.1.4.1941:={_escape(user_dn)}))",
                         SUBTREE, attributes=["cn"])
             if conn.entries:
-                groups.add(g)
+                groups.append(g)
     finally:
         conn.unbind()
-    if s.ldap_admin_group in groups:
-        role = "admin"
-    elif s.ldap_engineer_group in groups:
-        role = "engineer"
-    else:
+    role = best_role(groups, rules)
+    if role is None:
         raise AuthError("not a member of a Mamba AD group")
-    return Principal(username=sam.lower(), display_name=display, role=role)
+    return Principal(username=sam.lower(), display_name=display, role=role, groups=tuple(groups))
+
+
+async def db_rules() -> list[tuple[str, str]]:
+    """Group -> level rules admins added on the Access page."""
+    from sqlmodel import select
+
+    from app.db import session_scope
+    from app.models import AccessRule
+
+    async with session_scope() as session:
+        return [(r.group, r.role) for r in (await session.exec(select(AccessRule))).all()]
 
 
 async def authenticate(username: str, password: str) -> Principal:
     s = get_settings()
     if s.effective_auth_mode == "demo":
-        # Demo login: password "mamba"; usernames starting with "admin" get the admin role.
+        # Demo login: password "mamba"; "admin*" -> admin, "view*" -> viewer, anyone else -> engineer.
         if password != "mamba":
             raise AuthError("demo mode: password is 'mamba'")
         u = username.lower().strip() or "engineer"
-        return Principal(u, u.title(), "admin" if u.startswith("admin") else "engineer")
-    return await asyncio.to_thread(_ldap_authenticate_sync, username, password)
+        role = "admin" if u.startswith("admin") else "viewer" if u.startswith("view") else "engineer"
+        group = next((g for g, r in env_rules() if r == role), f"demo-{role}s")
+        return Principal(u, u.title(), role, groups=(group,))
+    return await asyncio.to_thread(_ldap_authenticate_sync, username, password, await db_rules())
 
 
-def issue_token(p: Principal, *, scope: str = "ui", ttl: timedelta | None = None) -> str:
+def issue_token(p: Principal, *, scope: str = "ui", ttl: timedelta | None = None, jti: str = "") -> str:
     s = get_settings()
     now = datetime.now(UTC)
     exp = now + (ttl or timedelta(minutes=s.jwt_ttl_minutes))
     claims = {"sub": p.username, "name": p.display_name, "role": p.role, "scope": scope,
-              "iat": int(now.timestamp()), "exp": int(exp.timestamp()), "iss": "mamba-brain"}
+              "groups": list(p.groups), "iat": int(now.timestamp()), "exp": int(exp.timestamp()),
+              "iss": "mamba-brain"}
+    if jti:
+        claims["jti"] = jti
     return jwt.encode(claims, _jwt_secret(), algorithm=ALGO)
 
 
@@ -149,7 +223,36 @@ def decode_token(token: str) -> Principal:
         c = jwt.decode(token, _jwt_secret(), algorithms=[ALGO], issuer="mamba-brain")
     except jwt.PyJWTError as exc:
         raise AuthError(str(exc)) from exc
-    return Principal(c["sub"], c.get("name", c["sub"]), c.get("role", "engineer"), c.get("scope", "ui"))
+    role = c.get("role", "viewer")
+    return Principal(c["sub"], c.get("name", c["sub"]), role if role in RANK else "viewer", c.get("scope", "ui"),
+                     tuple(c.get("groups") or ()), c.get("jti", ""))
+
+
+_last_used: dict[str, float] = {}
+
+
+async def check_token(p: Principal) -> None:
+    """PC (MCP) tokens are recorded at issue: refuse one that was revoked or never recorded."""
+    if p.scope != "mcp":
+        return
+    import time
+
+    from sqlmodel import select
+
+    from app.db import session_scope
+    from app.models import AccessToken, utcnow
+
+    if not p.jti:
+        raise AuthError("token predates revocation support; issue a new one on the Connect PC page")
+    async with session_scope() as session:
+        t = (await session.exec(select(AccessToken).where(AccessToken.jti == p.jti))).first()
+        if t is None or t.revoked_at is not None:
+            raise AuthError("token revoked")
+        if time.monotonic() - _last_used.get(p.jti, 0) > 300:  # at most one write per token per 5 min
+            _last_used[p.jti] = time.monotonic()
+            t.last_used_at = utcnow()
+            session.add(t)
+            await session.commit()
 
 
 async def current_user(
@@ -163,12 +266,20 @@ async def current_user(
     if not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not authenticated")
     try:
-        return decode_token(token)
+        p = decode_token(token)
+        await check_token(p)
+        return p
     except AuthError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
 
 
+async def require_engineer(user: Principal = Depends(current_user)) -> Principal:
+    if not user.at_least_engineer:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "viewer access is read-only: engineer level needed")
+    return user
+
+
 async def require_admin(user: Principal = Depends(current_user)) -> Principal:
     if not user.is_admin:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Mamba-Admins only")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "admin level needed")
     return user

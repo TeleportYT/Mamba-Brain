@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useCanEdit, VIEWER_NOTE } from "@/lib/role";
 import { ChevronDown, Eye, CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Search, Server, ShieldOff, TrendingDown, TrendingUp, UserPlus, X } from "lucide-react";
 import { InsightEvidence } from "@/components/InsightEvidence";
 import type { Suggestion } from "@/lib/api";
@@ -54,6 +55,7 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
 }
 
 function Finding({ s, onAction }: { s: Suggestion; onAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) => void }) {
+  const canEdit = useCanEdit();
   const [open, setOpen] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [who, setWho] = useState("");
@@ -81,7 +83,9 @@ function Finding({ s, onAction }: { s: Suggestion; onAction: (id: number, action
           <p className="text-[13px] leading-snug text-text/85" dir="auto">{s.detail}</p>
           {insight && <InsightEvidence category={s.category} evidence={s.evidence} />}
           <p className="mt-1.5 text-[11.5px] text-muted">Updated {timeAgo(s.updated_at)}</p>
-          {assigning ? (
+          {!canEdit ? (
+            <p className="mt-2 text-[12px] text-muted">{VIEWER_NOTE}</p>
+          ) : assigning ? (
             <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (who) { onAction(s.id, "assign", who); setAssigning(false); setWho(""); } }}>
               <input autoFocus value={who} onChange={(e) => setWho(e.target.value)} placeholder="AD username"
                      className="h-7 flex-1 rounded-md border border-edge bg-bg px-2 text-xs outline-none focus:border-accent" />

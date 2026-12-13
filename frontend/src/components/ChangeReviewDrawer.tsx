@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { useCanEdit, VIEWER_NOTE } from "@/lib/role";
 import { BidiMarkdown } from "@/components/BidiMarkdown";
 import { ChevronDown, ChevronRight, Loader2, ShieldAlert } from "lucide-react";
 import { api, subscribeLive, type ChangeReviewRow } from "@/lib/api";
@@ -44,6 +45,7 @@ export function ChangeReviewDrawer({ open, onOpenChange }: { open: boolean; onOp
     setExpanded(id); setDetail(null); void loadDetail(id);
   };
 
+  const canEdit = useCanEdit();
   const submit = async () => {
     setBusy(true); setErr("");
     try {
@@ -58,7 +60,8 @@ export function ChangeReviewDrawer({ open, onOpenChange }: { open: boolean; onOp
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent side title="Change review">
-        <div className="mb-4 rounded-lg border border-edge bg-panel-2 p-3">
+        {!canEdit && <p className="mb-4 text-[12.5px] text-muted">{VIEWER_NOTE} Engineers submit change reviews.</p>}
+        {canEdit && <div className="mb-4 rounded-lg border border-edge bg-panel-2 p-3">
           <p className="mb-2 text-xs text-muted">
             Paste a planned change. The Watcher checks what it touches against live state (read-only: nothing is changed) and writes a review before the window.
           </p>
@@ -75,7 +78,7 @@ export function ChangeReviewDrawer({ open, onOpenChange }: { open: boolean; onOp
             </button>
           </div>
           {err && <p className="mt-2 text-xs text-crit">{err}</p>}
-        </div>
+        </div>}
 
         {rows.length === 0 && <p className="py-8 text-center text-xs text-muted">No change reviews yet.</p>}
         <div className="space-y-2">

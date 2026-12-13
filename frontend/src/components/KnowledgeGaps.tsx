@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { useCanEdit } from "@/lib/role";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { api, subscribeLive, type KnowledgeGapRow } from "@/lib/api";
 import { KIND } from "@/components/LearnedPanel";
@@ -17,6 +18,7 @@ export function KnowledgeGaps({ isAdmin }: { isAdmin: boolean }) {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [status, setStatus] = useState<"open" | "pending" | "closed">("open");
   const [teaching, setTeaching] = useState<number | null>(null);
+  const canEdit = useCanEdit();
   const [text, setText] = useState("");
   const [kind, setKind] = useState("fact");
   const [busy, setBusy] = useState(false);
@@ -69,8 +71,8 @@ export function KnowledgeGaps({ isAdmin }: { isAdmin: boolean }) {
                 <span className="ms-auto flex gap-2">
                   {isAdmin && <button onClick={() => api.dismissGap(g.id).then(load)}
                                       className="h-7 rounded-md px-2.5 text-muted hover:text-text">Dismiss</button>}
-                  <button onClick={() => { setTeaching(teaching === g.id ? null : g.id); setText(""); setErr(""); }}
-                          className="h-7 rounded-md border border-edge-2 px-2.5 text-text hover:border-accent/60">Teach</button>
+                  {canEdit && <button onClick={() => { setTeaching(teaching === g.id ? null : g.id); setText(""); setErr(""); }}
+                          className="h-7 rounded-md border border-edge-2 px-2.5 text-text hover:border-accent/60">Teach</button>}
                 </span>
               )}
               {g.status === "pending" && <span className="ms-auto font-mono text-[11.5px]">taught · proposal #{g.proposal_id}</span>}

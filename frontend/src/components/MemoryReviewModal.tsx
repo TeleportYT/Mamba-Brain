@@ -24,7 +24,7 @@ export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boole
       <DialogContent title={`Pending memory approvals (${items.length})`}>
         <p className="mb-4 text-xs text-muted">
           Things The Watcher was taught or noticed, and insights from teammates&apos; Claude Code sessions. Approved items are
-          embedded into the knowledge base and become citable. {isAdmin ? "Edit before approving if needed." : "Only Mamba-Admins can approve."}
+          embedded into the knowledge base and become citable. {isAdmin ? "Edit before approving if needed." : "Only admins can approve."}
         </p>
         {items.length === 0 && <p className="py-8 text-center text-xs text-muted">Nothing pending.</p>}
         <div className="space-y-3">

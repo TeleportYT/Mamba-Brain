@@ -15,7 +15,15 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from app import metrics
-from app.auth.ad_ldap import AuthError, Principal, authenticate, current_user, issue_token, require_admin
+from app.auth.ad_ldap import (
+    AuthError,
+    Principal,
+    authenticate,
+    current_user,
+    issue_token,
+    require_admin,
+    require_engineer,
+)
 from app.config import get_settings
 from app.connectors.grafana import parse_webhook, verify_webhook
 from app.db import get_session, session_scope
@@ -60,12 +68,13 @@ async def login(body: LoginIn, response: Response, session: AsyncSession = Depen
         raise HTTPException(401, "invalid credentials or not in a Mamba AD group") from exc
     u = (await session.exec(select(User).where(User.username == p.username))).first() or User(username=p.username)
     u.display_name, u.role, u.last_login = p.display_name, p.role, utcnow()
+    u.groups, u.login_count = list(p.groups), (u.login_count or 0) + 1
     session.add(u)
-    await audit(session, p.username, "login", detail={"role": p.role})
+    await audit(session, p.username, "login", detail={"role": p.role, "groups": list(p.groups)})
     token = issue_token(p)
     response.set_cookie("mamba_session", token, httponly=True, samesite="strict",
                         secure=not get_settings().demo_mode, max_age=get_settings().jwt_ttl_minutes * 60)
-    return {"token": token, "user": p.__dict__}
+    return {"token": token, "user": p.public()}
 
 
 @router.post("/auth/logout")
@@ -76,14 +85,19 @@ async def logout(response: Response):
 
 @router.get("/auth/me")
 async def me(user: Principal = Depends(current_user)):
-    return user.__dict__
+    return user.public()
 
 
 @router.post("/auth/mcp-token")
 async def mcp_token(user: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
     """Personal token for the teammate's Claude Code / Desktop MCP config."""
-    tok = issue_token(user, scope="mcp", ttl=timedelta(days=90))
-    await audit(session, user.username, "mcp_token.issued")
+    from app.models import AccessToken
+
+    jti = uuid.uuid4().hex
+    tok = issue_token(user, scope="mcp", ttl=timedelta(days=90), jti=jti)
+    session.add(AccessToken(jti=jti, username=user.username, role=user.role,
+                            expires_at=utcnow() + timedelta(days=90)))
+    await audit(session, user.username, "mcp_token.issued", target=jti[:8])
     return {"token": tok, "expires_in_days": 90}
 
 
@@ -134,7 +148,7 @@ class ResolutionIn(BaseModel):
 
 
 @router.post("/history/{incident_id}/resolution")
-async def incident_resolution(incident_id: int, body: ResolutionIn, user: Principal = Depends(current_user),
+async def incident_resolution(incident_id: int, body: ResolutionIn, user: Principal = Depends(require_engineer),
                               session: AsyncSession = Depends(get_session)):
     """The team writes down what fixed it, so next time The Watcher starts from that."""
     from app.engine import history
@@ -151,7 +165,7 @@ async def incident_resolution(incident_id: int, body: ResolutionIn, user: Princi
 
 
 @router.post("/history/{incident_id}/postmortem")
-async def incident_postmortem(incident_id: int, user: Principal = Depends(current_user),
+async def incident_postmortem(incident_id: int, user: Principal = Depends(require_engineer),
                               session: AsyncSession = Depends(get_session)):
     """Draft a blameless postmortem from the recorded facts and stage it for an admin (kind lesson, tagged
     incident:<id>). Running it again refreshes the pending draft instead of adding another."""
@@ -214,7 +228,7 @@ class SuggestionAction(BaseModel):
 
 @router.post("/suggestions/{sid}/{action}")
 async def suggestion_action(sid: int, action: str, body: SuggestionAction | None = None,
-                            user: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+                            user: Principal = Depends(require_engineer), session: AsyncSession = Depends(get_session)):
     sg = await session.get(Suggestion, sid)
     if not sg:
         raise HTTPException(404)
@@ -326,7 +340,7 @@ async def list_tasks(_: Principal = Depends(current_user), session: AsyncSession
 
 
 @router.post("/tasks")
-async def create_task(body: TaskIn, bg: BackgroundTasks, user: Principal = Depends(current_user),
+async def create_task(body: TaskIn, bg: BackgroundTasks, user: Principal = Depends(require_engineer),
                       session: AsyncSession = Depends(get_session)):
     t = Task(title=body.title, detail=body.detail, assignee=body.assignee, created_by=user.username)
     session.add(t)
@@ -490,7 +504,7 @@ class ProposalIn(BaseModel):
 
 
 @router.post("/memory/proposals")
-async def propose_memory(body: ProposalIn, user: Principal = Depends(current_user),
+async def propose_memory(body: ProposalIn, user: Principal = Depends(require_engineer),
                          session: AsyncSession = Depends(get_session)):
     if len(body.content.strip()) < 20:
         raise HTTPException(400, "too short to be an insight")
@@ -560,7 +574,8 @@ class TeachIn(BaseModel):
 
 
 @router.post("/knowledge/teach")
-async def teach(body: TeachIn, user: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+async def teach(body: TeachIn, user: Principal = Depends(require_engineer),
+                session: AsyncSession = Depends(get_session)):
     """Teach The Watcher something. It is staged for an admin to approve, like every other kind of learning."""
     from app.engine import learning
 
@@ -608,7 +623,7 @@ class TeachGapIn(BaseModel):
 
 
 @router.post("/knowledge/gaps/{gid}/teach")
-async def teach_gap(gid: int, body: TeachGapIn, user: Principal = Depends(current_user),
+async def teach_gap(gid: int, body: TeachGapIn, user: Principal = Depends(require_engineer),
                     session: AsyncSession = Depends(get_session)):
     """Answer a gap. Staged for an admin like any learning; the gap closes when it is approved."""
     from app.engine import learning

@@ -96,7 +96,7 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
           {worker?.worker === "up" && <> • Scheduler running • heartbeat {timeAgo(worker.last_seen)}</>}
           {worker && worker.worker !== "up" && <> • Scheduler {worker.worker}: {worker.detail}</>}
           {" "}• {jobs.filter((j) => j.enabled).length} active jobs
-          {!isAdmin && <span className="text-muted"> • only Mamba-Admins can toggle or run jobs</span>}
+          {!isAdmin && <span className="text-muted"> • only admins can toggle or run jobs</span>}
         </div>
         
         <div className="space-y-3">
