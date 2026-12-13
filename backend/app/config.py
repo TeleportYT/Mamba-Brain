@@ -404,18 +404,18 @@ class LLMClient:
                 yield text
 
     async def _retrying(self, attempt) -> AsyncIterator[tuple[str, Any]]:
-        """Run a streamed call; if the endpoint times out, drops the connection or says it is overloaded
-        (429/502/503/504) BEFORE anything arrived, wait and try again. Once words have arrived a retry
-        would repeat them, so the error is raised instead. Yields ("retry", reason) before each retry."""
+        """Run a streamed call; if the endpoint times out, drops the connection (reset, cut mid-read) or
+        says it is overloaded (429/502/503/504) BEFORE any words or tool calls arrived, wait and try again.
+        Hidden thinking doesn't count: retrying repeats nothing the user saw. Once words have arrived a
+        retry would repeat them, so the error is raised instead. Yields ("retry", reason) before each retry."""
         for n in range(self.retries + 1):
             got = False
             try:
                 async for item in attempt():
-                    got = True
+                    got = got or item[0] != "thinking"
                     yield item
                 return
-            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError,
-                    httpx.HTTPStatusError) as exc:
+            except (httpx.TransportError, httpx.HTTPStatusError) as exc:
                 code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
                 if got or n == self.retries or (code is not None and code not in RETRY_STATUS):
                     raise
