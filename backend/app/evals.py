@@ -56,7 +56,40 @@ def apply_env(env: dict) -> None:
         rest_specs.cache_clear()
 
 
+async def warm_demo() -> list[str]:
+    """Give a fresh demo/simulator database what the worker gives the running stack at startup.
+
+    Without it, a run on an empty database (a new sqlite file, a CI job) has no indexed team docs, no
+    alerts on the Critical panel, no incident history and no knowledge gaps, so questions about runbooks,
+    "seen this before" or "what is on fire" fail for a reason that has nothing to do with the answer.
+    Only in demo mode or with MAMBA_SEED_DEMO_HISTORY: never against a real fabric. Safe to repeat.
+    """
+    from app.config import get_settings
+    from app.engine import gaps, history
+    from app.jobs import run_job
+
+    s = get_settings()
+    if not (s.demo_mode or s.seed_demo_history):
+        return []
+    async with session_scope() as ses:
+        await history.seed_demo(ses)
+        await gaps.seed_demo(ses)
+    done = ["history", "gaps"]
+    for job in ("aci_critical", "avi_critical", "grafana_critical", "smb_index", "nightly_audit"):
+        await run_job(job, force=True, trigger="eval")
+        done.append(job)
+    return done
+
+
 async def one(item: dict) -> dict:
+    from app.config import get_settings
+
+    if get_settings().demo_mode:
+        # the simulator's faults and changes sit at fixed times before it started; a set takes an hour or
+        # more on a slow endpoint, so "what changed in the last hour" would find nothing by the end
+        from app.connectors import fixtures
+
+        fixtures.reanchor()
     t0 = time.perf_counter()
     async with session_scope() as s:
         r = Reasoner(s)
@@ -107,12 +140,16 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--min-pass", type=float, default=0.8, help="exit 1 below this pass rate")
     ap.add_argument("--quiet", action="store_true", help="don't print answers")
     ap.add_argument("--repeat", type=int, default=1, help="ask each question N times")
+    ap.add_argument("--no-warm", action="store_true",
+                    help="don't index sample docs / seed demo history, alerts and gaps first (demo mode only)")
     a = ap.parse_args(argv)
     path = Path(a.set) if a.set.endswith(".json") else SETS / f"{a.set}.json"
     data = json.loads(path.read_text())
     items = data["questions"]
     apply_env(data.get("env") or {})
     await init_db()
+    if not a.no_warm and (warmed := await warm_demo()):
+        print("warmed demo data: " + ", ".join(warmed))
     results = []
     for item in items:
         for _ in range(max(1, a.repeat)):

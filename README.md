@@ -201,8 +201,14 @@ python -m app.retrieval --set pack      # Mamba-Knowledge pack (Mac rehearsal or
 ```bash
 python -m app.evals                 # dev set
 python -m app.evals --set heldout   # before a release; never tune on it
-python -m app.evals --set l3        # 22 L3 questions across technologies, scored per area
+python -m app.evals --set l3        # 23 L3 questions across technologies, scored per area
+python -m app.evals --set features  # knowledge pack, version-matched docs, postmortems, gaps, learning
+                                    # (set MAMBA_KNOWLEDGE_PACK_DIR to a Mamba-Knowledge checkout)
 ```
+
+In demo mode each run first indexes the sample docs (and the pack, if set) and seeds the demo alerts, incident
+history and knowledge gaps, the way the worker does at startup, so a fresh database gives the same answers as
+the running stack (`--no-warm` skips it).
 
 ## 10. Code map
 
