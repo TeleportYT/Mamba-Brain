@@ -1,0 +1,30 @@
+{
+  "comment": "Golden retrieval queries for the Mamba-Knowledge pack. Not run in GitHub CI (the pack is a private repo): run `python -m app.retrieval --set pack` on a stack that indexed the pack (dev Mac or on-prem; output is pass/fail only). Each expected file is the page an L3 engineer would open for that question.",
+  "top": 5,
+  "queries": [
+    {"q": "F199144 external subnet prefix entries TCA", "expect": "aci/10-aci-troubleshoot-fault-codes-tca.md"},
+    {"q": "acidiag avread APIC cluster health", "expect": "aci/11-apic-troubleshooting-guide.md"},
+    {"q": "Multi-Pod inter-pod network IPN design", "expect": "aci/04-aci-multi-pod-architecture-white-paper.md"},
+    {"q": "Multi-Site intersite network spines", "expect": "aci/05-aci-multi-site-architecture-white-paper.md"},
+    {"q": "NDO schema template deploy to sites", "expect": "aci/06-nexus-dashboard-orchestrator-ndo-aci-guide.md"},
+    {"q": "L3Out BGP peer connectivity profile", "expect": "aci/03-l3out-external-layer3-networking.md"},
+    {"q": "bridge domain unicast routing limit IP learning to subnet", "expect": "aci/02-tenants-vrf-bd-epg-contracts-basic-config.md"},
+    {"q": "APIC REST API managed object class query", "expect": "aci/08-apic-rest-api-and-object-model-mit.md"},
+    {"q": "vPC peer-keepalive link configuration", "expect": "nexus/02-vpc-interfaces-configuration.md"},
+    {"q": "VXLAN EVPN NVE peer down troubleshooting", "expect": ["nexus/05-vxlan-evpn-troubleshooting-technotes.md", "nexus/04-vxlan-evpn-configuration-guide.md"]},
+    {"q": "GSLB site down troubleshooting", "expect": "avi/07-gslb-troubleshooting.md"},
+    {"q": "Avi service engine controller cluster architecture", "expect": "avi/01-architecture-controller-and-service-engines.md"},
+    {"q": "AKO HostRule CRD", "expect": "ako-openshift/04-ako-crds-hostrule-httprule-infrasetting.md"},
+    {"q": "AMKO GSLBConfig GlobalDeploymentPolicy", "expect": "ako-openshift/08-amko-crds-gslbconfig-gdp-gslbhostrule.md"},
+    {"q": "etcd quorum loss restore backup", "expect": "openshift/09-etcd-backup-restore-and-quorum-disaster-recovery.md"},
+    {"q": "OVN-Kubernetes ovnkube-trace packet tracing", "expect": "openshift/03-networking-ovn-kubernetes-tracing-and-troubleshooting.md"},
+    {"q": "DRS fault definitions", "expect": "vcenter/04-drs-fault-definitions-and-troubleshooting.md"},
+    {"q": "esxtop performance counters", "expect": "vcenter/08-alarms-events-esxtop-and-system-logs.md"},
+    {"q": "StackWise Virtual dual-active detection", "expect": "catalyst/03-stackwise-virtual-9500-ha.md"},
+    {"q": "DHCP snooping dynamic ARP inspection", "expect": "catalyst/05-security-features-portsec-dhcp-dai-dot1x-acl.md"},
+    {"q": "BGP route reflector cluster ID", "expect": ["networking/02-bgp-rfc4456-route-reflection-and-rfc4760-mpbgp.md", "catalyst/04-svis-interfaces-and-layer3-routing.md"]},
+    {"q": "OSPF link state advertisement flooding", "expect": "networking/03-ospf-v2-rfc2328.md"},
+    {"q": "TLS 1.3 handshake", "expect": "networking/17-tls-1-3-rfc8446.md"},
+    {"q": "uplink keeps going up and down CRC errors", "expect": "nexus/"}
+  ]
+}

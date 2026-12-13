@@ -1,4 +1,5 @@
-"""Document parsers: .docx, .pptx, .vsdx (Visio topology graph), .pdf, .txt (UTF-8 / Windows-1255).
+"""Document parsers: .docx, .pptx, .vsdx (Visio topology graph), .pdf, .txt (UTF-8 / Windows-1255), .md (Markdown
+with optional YAML front matter, e.g. the Mamba-Knowledge pack: product, version and doc type travel with each chunk).
 
 PDFs (and, if configured, .docx/.pptx) go through Docling when it and its offline models are installed
 (app.ingestion.docling_parser): tables, headings and reading order survive. Otherwise, or if Docling fails
@@ -19,7 +20,7 @@ from typing import Any
 
 from lxml import etree
 
-SUPPORTED = {".docx", ".pptx", ".vsdx", ".pdf", ".txt"}
+SUPPORTED = {".docx", ".pptx", ".vsdx", ".pdf", ".txt", ".md", ".markdown"}
 HEBREW = re.compile(r"[֐-׿]")
 log = logging.getLogger("mamba.parsers")
 
@@ -56,7 +57,7 @@ def detect_language(text: str) -> str:
 def parse(filename: str, data: bytes) -> ParsedDoc:
     ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     fn = {".docx": parse_docx, ".pptx": parse_pptx, ".vsdx": parse_vsdx, ".pdf": parse_pdf,
-          ".txt": parse_txt}.get(ext)
+          ".txt": parse_txt, ".md": parse_md, ".markdown": parse_md}.get(ext)
     if fn is None:
         raise ValueError(f"unsupported file type: {ext}")
     doc = None
@@ -245,6 +246,77 @@ def parse_txt(data: bytes, filename: str = "") -> ParsedDoc:
     text = decode_text(data)
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     return ParsedDoc("txt", _stem(filename), [Section(p) for p in paras] or [Section("")])
+
+
+# -------------------------------------------------------------- markdown --- #
+# Front-matter keys copied onto every chunk, so search results can say which product and version a passage is
+# about. Mamba-Knowledge uses vendor/product/version/doc_type/source_url; team pages may add applies_to etc.
+MD_META_KEYS = ("vendor", "product", "version", "doc_type", "source_url", "applies_to", "confidence",
+                "last_verified", "area", "product_id", "versions")
+_FRONT = re.compile(r"\A\ufeff?---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
+_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+
+
+def front_matter(text: str) -> tuple[dict[str, Any], str]:
+    """Split YAML front matter from a Markdown body. Bad YAML is ignored (the page is still indexed)."""
+    m = _FRONT.match(text)
+    if not m:
+        return {}, text
+    try:
+        import yaml
+
+        meta = yaml.safe_load(m.group(1)) or {}
+    except Exception:  # a broken header must not drop the page
+        meta = {}
+    return (meta if isinstance(meta, dict) else {}), text[m.end():]
+
+
+def parse_md(data: bytes, filename: str = "") -> ParsedDoc:
+    """One section per heading. Each section carries its heading path ("Title > H2 > H3") and the page's
+    front-matter scope (product, version, ...). Headings inside fenced code blocks are not headings."""
+    fm, body = front_matter(decode_text(data))
+    body = _COMMENT.sub("", body)
+    base = {k: (", ".join(map(str, v)) if isinstance(v, list) else str(v))
+            for k in MD_META_KEYS if (v := fm.get(k)) not in (None, "", [])}
+    title = str(fm.get("title") or "").strip()
+    stack: list[tuple[int, str]] = []
+    sections: list[Section] = []
+    buf: list[str] = []
+    in_fence = False
+
+    def flush() -> None:
+        text = "\n".join(buf).strip()
+        buf.clear()
+        if not text or re.fullmatch(r"[-*_\s]+", text):  # skip empty and rule-only sections
+            return
+        if stack:  # keep the heading in the text too (like .docx sections): it is often the exact term searched
+            text = f"{'#' * stack[-1][0]} {stack[-1][1]}\n{text}"
+        meta = dict(base)
+        path = [h for _, h in stack]
+        if path and title and path[0] == title:
+            path = path[1:]
+        if path:
+            meta["heading"] = " > ".join(path)[:300]
+        sections.append(Section(text, meta))
+
+    for line in body.splitlines():
+        if _FENCE.match(line):
+            in_fence = not in_fence
+        m = None if in_fence else _HEADING.match(line)
+        if m:
+            flush()
+            level, head = len(m.group(1)), m.group(2).strip()
+            if not title and level == 1:
+                title = head
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            stack.append((level, head))
+            continue
+        buf.append(line)
+    flush()
+    return ParsedDoc("md", title or _stem(filename), sections or [Section("", base)])
 
 
 def decode_text(data: bytes) -> str:

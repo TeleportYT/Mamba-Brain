@@ -5,7 +5,11 @@
 # self-hosted LLM weights, the mcp-remote client for Claude Desktop, and this
 # repo. Nothing in the bundle needs the internet at install or run time.
 #
-#   offline/build-bundle.sh [--out DIR] [--llm HF_REPO_ID] [--platform linux/amd64]
+#   offline/build-bundle.sh [--out DIR] [--llm HF_REPO_ID] [--platform linux/amd64] [--no-knowledge-pack]
+#
+# The knowledge pack (vendor docs + RFCs, repo Mamba-Knowledge) comes from MAMBA_KNOWLEDGE_PACK: a local
+# checkout, or a git URL (default https://github.com/TeleportYT/Mamba-Knowledge.git, cloned with your git
+# credentials) at MAMBA_KNOWLEDGE_REF (default main). Its SHA256SUMS.txt is verified before it is shipped.
 #
 # --llm is only for the optional docker-compose.llm.yml (self-hosted vLLM). The
 # default deployment uses your existing on-prem AI API and needs no weights.
@@ -15,11 +19,14 @@ VERSION="${MAMBA_VERSION:-0.2.0}"
 OUT="$ROOT/dist/mamba-brain-$VERSION-offline"
 LLM=""
 PLATFORM="linux/amd64"
+PACK="${MAMBA_KNOWLEDGE_PACK:-https://github.com/TeleportYT/Mamba-Knowledge.git}"
+PACK_REF="${MAMBA_KNOWLEDGE_REF:-main}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="$2"; shift 2 ;;
     --llm) LLM="$2"; shift 2 ;;
     --platform) PLATFORM="$2"; shift 2 ;;
+    --no-knowledge-pack) PACK=""; shift ;;
     *) echo "unknown arg $1"; exit 2 ;;
   esac
 done
@@ -77,6 +84,22 @@ du -sh "$OUT/models/docling"
 echo "==> 4/5 client tools for teammates' PCs"
 (cd "$OUT/clients" && npm pack mcp-remote >/dev/null && ls)
 cp -r "$ROOT/client-hooks" "$OUT/clients/"
+
+echo "==> knowledge pack"
+if [[ -n "$PACK" ]]; then
+  PACK_TMP="$(mktemp -d)"
+  if [[ -d "$PACK" ]]; then
+    git -C "$PACK" archive --format=tar "$PACK_REF" | tar -x -C "$PACK_TMP"
+  else
+    git clone -q --depth 1 --branch "$PACK_REF" "$PACK" "$PACK_TMP/repo"
+    git -C "$PACK_TMP/repo" archive --format=tar HEAD | tar -x -C "$PACK_TMP" && rm -rf "$PACK_TMP/repo"
+  fi
+  (cd "$PACK_TMP" && sha256sum -c --quiet SHA256SUMS.txt) || { echo "knowledge pack: SHA256SUMS.txt mismatch"; exit 1; }
+  rm -rf "$OUT/knowledge-pack" && mv "$PACK_TMP" "$OUT/knowledge-pack" && chmod -R a+rX "$OUT/knowledge-pack"
+  echo "   $(find "$OUT/knowledge-pack" -type f \( -name '*.md' -o -name '*.pdf' \) | wc -l) documents"
+else
+  echo "   skipped (--no-knowledge-pack): The Watcher will only know the team's own documents"
+fi
 
 echo "==> 5/5 source + checksums"
 git -C "$ROOT" archive --format=tar.gz --prefix=mamba-brain/ -o "$OUT/mamba-brain-src.tar.gz" HEAD

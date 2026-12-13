@@ -205,8 +205,8 @@ async def test_litellm_proxy_quirks():
         return httpx.Response(200, content=tool)
 
     respx.post("http://litellm:4000/v1/chat/completions").mock(side_effect=handler)
-    c = LLMClient(provider="openai_compat", base_url="http://litellm:4000/v1", model="glm", api_key="sk-virtual",
-                  reasoning_effort="low")
+    c = LLMClient(provider="openai_compat", base_url="http://litellm:4000/v1", model="glm",
+                  api_key="sk-virtual", reasoning_effort="low")  # leakcheck: allow
     tools = [{"type": "function", "function": {"name": "avi_pools", "parameters": {"type": "object"}}}]
     out = [e async for e in c.stream_chat([ChatMessage("user", "q")], tools)]
     assert out[-1][0] == "tool_calls" and c.tools_supported and "reasoning_effort" not in bodies[-1]

@@ -117,7 +117,8 @@ def describe(m: Match) -> str:
     r = m.incident
     mins = max(1, r.duration_s // 60)
     when = _aware(r.resolved_at).strftime("%Y-%m-%d")
-    out = (f"{m.why}: '{r.title}' on {r.object_dn or '-'}, {m.times} time(s), last cleared {when} after {mins} min")
+    out = (f"incident #{r.id}, {m.why}: '{r.title}' on {r.object_dn or '-'}, {m.times} time(s), "
+           f"last cleared {when} after {mins} min")
     if m.fixes:
         out += "; fixed by: " + " | ".join(m.fixes[:3])
     elif r.changes_near:

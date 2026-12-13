@@ -83,12 +83,31 @@ async def ask_the_watcher(question: str) -> dict:
 
 @mcp.tool(annotations=RO)
 async def search_knowledge(query: str, k: int = 6) -> list[dict]:
-    """Semantic search (Hebrew + English) over the team's indexed .docx/.pptx/.vsdx/.txt documents."""
+    """Hybrid search (meaning + exact keywords such as fault codes, Hebrew + English) over the team's documents,
+    the vendor knowledge pack and approved team knowledge. Each hit says how it matched (`via`)."""
     await _log("search_knowledge", query=query[:200])
     async with session_scope() as s:
         hits = await search(s, query, k=min(k, 20))
-    return [{"title": h.title, "path": h.path, "score": round(h.score, 3), "meta": h.meta, "text": h.text[:1500]}
+    from app.engine import versions
+
+    hits = versions.rerank(hits, versions.cached()[0])  # same-product docs for the live release first
+    return [{"title": h.title, "path": h.path, "score": round(h.score, 3), "via": h.via, "meta": h.meta,
+             "text": h.text[:1500]}
             for h in hits]
+
+
+@mcp.tool(annotations=RO)
+async def get_incident_related(incident_id: int) -> dict:
+    """Everything linked to one past incident: its postmortem (if drafted), the runbooks for it, incidents like it
+    and the APIC changes recorded around it."""
+    from app.engine import postmortem
+
+    await _log("get_incident_related", incident_id=incident_id)
+    async with session_scope() as s:
+        try:
+            return await postmortem.related(s, incident_id)
+        except KeyError:
+            return {"error": f"no past incident #{incident_id}"}
 
 
 @mcp.tool(annotations=RO)

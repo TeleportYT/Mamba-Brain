@@ -51,7 +51,7 @@ def _aci_title() -> str:
 
 CORE_TOOLS = ["search_team_docs", "critical_alerts_panel", "correlated_incidents", "audit_findings",
               "propose_learning", "proactive_insights", "follow_procedure",
-              "seen_before", "review_change", "knowledge_gaps"]
+              "seen_before", "draft_incident_review", "review_change", "knowledge_gaps"]
 
 BUILTIN = [
     Integration("aci", "Cisco ACI", "data-center network fabric (APIC)",

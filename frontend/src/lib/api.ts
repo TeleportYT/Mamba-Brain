@@ -95,8 +95,13 @@ export type LearnedKind = "fact" | "procedure" | "preference" | "lesson";
 export interface LearnedItem {
   id: number; kind: LearnedKind | string; source: "taught" | "watcher" | "feedback" | "client" | string; content: string; tags: string[];
   taught_by: string; approved_by: string; approved_at: string | null; used_in_answers: number;
+  confidence?: Confidence; applies_to?: string[]; last_verified?: string | null; stale?: boolean;
 }
-export interface Learned { items: LearnedItem[]; by_kind: Record<string, number>; pending: number; never_used: number }
+export type Confidence = "verified" | "observed" | "hypothesis";
+export interface Learned {
+  items: LearnedItem[]; by_kind: Record<string, number>; pending: number; never_used: number;
+  stale?: number; stale_days?: number; by_confidence?: Record<string, number>;
+}
 export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
 export interface PassageChunk { id: number; ordinal: number; text: string; meta: Record<string, unknown> }
 export interface Passage {
@@ -141,8 +146,10 @@ export const api = {
   logout: () => req("/api/auth/logout", { method: "POST" }),
   me: () => req<User>("/api/auth/me"),
   learned: (kind = "") => req<Learned>(`/api/knowledge/learned${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
-  teach: (content: string, kind: LearnedKind, tags: string[] = []) =>
-    req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags }) }),
+  teach: (content: string, kind: LearnedKind, tags: string[] = [], confidence: Confidence = "observed", applies_to: string[] = []) =>
+    req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags, confidence, applies_to }) }),
+  verifyKnowledge: (id: number, confidence?: Confidence, note = "") =>
+    req<unknown>(`/api/knowledge/${id}/verify`, { method: "POST", body: JSON.stringify({ confidence, note }) }),
   retireKnowledge: (id: number, note = "") => req<unknown>(`/api/knowledge/${id}/retire`, { method: "POST", body: JSON.stringify({ note }) }),
   mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
   alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
@@ -176,6 +183,8 @@ export const api = {
   history: (q = "") => req<{ incidents: (SeenBefore & { resolution: string; resolved_by: string; source: string })[] }>(`/api/history${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   setResolution: (id: number, text: string) =>
     req(`/api/history/${id}/resolution`, { method: "POST", body: JSON.stringify({ text }) }),
+  draftPostmortem: (id: number) => req<{ proposal: MemoryProposal; how: string }>(`/api/history/${id}/postmortem`, { method: "POST" }),
+  incidentRelated: (id: number) => req<Record<string, unknown>>(`/api/history/${id}/related`),
   changeReviews: () => req<{ reviews: ChangeReviewRow[] }>("/api/change-reviews"),
   changeReview: (id: number) => req<ChangeReviewRow>(`/api/change-reviews/${id}`),
   submitChange: (text: string, title = "", ticket = "", planned_at: string | null = null) =>

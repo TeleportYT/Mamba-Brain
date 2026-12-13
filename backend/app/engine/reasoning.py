@@ -52,6 +52,9 @@ _RULES = """Rules:
 - Use ONLY the numbered evidence. Cite as [S#] for documents, [L#] for live read-only state and [C#] for
   pre-flight checks. If the evidence is insufficient, say exactly what is missing and which read-only check
   would settle it. Never present a fact about the live environment that is not in the evidence.
+- Documents show their scope in the title: product/version, and for team knowledge confidence, applies_to and
+  last_verified. Prefer the version that matches the live system. Say so when you rely on a hypothesis, on an
+  item due for re-check, or on a doc for another version or site; live state wins over all of them.
 - Always surface: missing rollback steps, asymmetric routing risk, contract provider/consumer mismatches,
   single-member pools / no redundancy, expiring certificates, and drift between docs and live state.
 - You are READ-ONLY. Never claim you changed anything. You may propose a change plan for a human to execute,
@@ -309,6 +312,13 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "and before recommending a fix for a recurring problem.",
      {**_p("", symptom={**_S, "description": "alert title, object/DN, device or symptom in plain words"}),
       "required": ["symptom"]}),
+    ("draft_incident_review", "Draft a blameless postmortem for a PAST incident (an id from seen_before, "
+     "'incident #N') from the recorded facts: timeline, APIC changes before it started, overlapping incidents, "
+     "repeats and fixes, the runbook. It is staged for an admin to approve, never published by itself. Use when "
+     "someone asks for a postmortem, RCA or 'write up what happened'; call seen_before first if you don't have "
+     "the id. Then summarise the draft briefly and say it is waiting for approval.",
+     {**_p("", incident_id={"type": "integer", "description": "the past incident's number"}),
+      "required": ["incident_id"]}),
     ("review_change", "Risk and impact of a PLANNED change, checked against live state (read-only): what it "
      "touches (nodes, ports, EPGs, BDs, contracts, VMs, ESXi hosts, VSs, L3Outs, IPs), what depends on each "
      "target now (redundant BGP path, single-homed hosts, running VMs, pool slack), open alerts, recent changes, "
@@ -422,14 +432,26 @@ class Reasoner:
     # Each adds live/doc evidence and returns what it added. Used by both modes.
 
     async def add_docs(self, query: str, k: int = 6) -> list[Evidence]:
+        from app.engine import versions
+
         out = []
         known = {e.source.get("chunk_id") for e in self.evidence if e.kind == "doc"}
-        for h in await search(self.session, query, k=k):
+        live, raw = versions.cached()  # never waits; refreshes in the background when old
+        hits = versions.rerank(await search(self.session, query, k=k), live)
+        products = set()
+        for h in hits:
             if h.score < 0.05 or h.chunk_id in known:
                 continue
-            loc = ", ".join(f"{k} {v}" for k, v in h.meta.items() if k in ("heading", "slide", "page", "table"))
+            if "version_fit" in h.meta:
+                products.add(versions.product_of(h.meta))
+            loc = ", ".join(f"{k} {v}" for k, v in h.meta.items()
+                            if k in ("heading", "slide", "page", "table", "product", "version", "version_fit",
+                                     "confidence", "applies_to", "last_verified"))
             out.append(self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
                                  path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3)))
+        lines = [f"{versions.NAMES.get(p, p)}: {', '.join(raw[p])}" for p in sorted(products) if raw.get(p)]
+        if lines and not any(e.title == "Live software versions" for e in self.evidence):
+            out.append(self._add("live", "Live software versions", "\n".join(lines), system="versions"))
         return out
 
     async def add_fabric_inventory(self, site: str = "", name_contains: str = "") -> list[Evidence]:
@@ -759,6 +781,23 @@ class Reasoner:
         return [self._add("live", f"Seen this before? ({symptom[:60]})",
                           body or "no similar past incident in the last 180 days: this looks new to the team",
                           system="mamba")]
+
+    async def add_postmortem(self, incident_id: int) -> list[Evidence]:
+        from app.engine import postmortem
+
+        try:
+            p, _how = await postmortem.stage(self.session, incident_id, self.asked_by or "the-watcher", self.apic)
+        except KeyError:
+            return [self._add("live", "Postmortem draft", f"no past incident #{incident_id}: find it with seen_before",
+                              system="mamba")]
+        try:
+            from app.events import get_bus
+
+            await get_bus().publish("memory.proposed", {"id": p.id, "by": "the-watcher"})
+        except Exception:  # noqa: S110 - the draft is saved; the live event is a nicety
+            pass
+        return [self._add("live", f"Postmortem draft for incident #{incident_id} (proposal #{p.id}, waiting for "
+                          "admin approval)", p.content[:3500], system="mamba", proposal_id=p.id)]
 
     async def add_gaps(self) -> list[Evidence]:
         from app.engine import gaps
@@ -1094,6 +1133,8 @@ class Reasoner:
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
             case "seen_before":
                 return await self.add_seen_before(str(a.get("symptom", "")))
+            case "draft_incident_review":
+                return await self.add_postmortem(int(a.get("incident_id") or 0))
             case "knowledge_gaps":
                 return await self.add_gaps()
             case "review_change":

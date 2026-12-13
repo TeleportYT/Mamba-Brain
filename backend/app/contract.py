@@ -7,7 +7,8 @@ same read-only clients, and checks how the parsed results look. Nothing is chang
 
 The report is built so it can be read out or retyped from a closed network: it holds ONLY pass/fail,
 object counts, timings, HTTP status codes and the NAMES of fields that came back empty. No object
-names, DNs, IPs, hostnames, credentials or message text are ever printed.
+names, DNs, IPs, hostnames, credentials or message text are ever printed. As a last check, the report is
+matched against the site's denylist (MAMBA_DENYLIST_FILE, see app.leakcheck) and withheld if anything matches.
 """
 
 from __future__ import annotations
@@ -340,10 +341,20 @@ def main() -> int:
     ap.add_argument("--json", help="also write the report as JSON here")
     args = ap.parse_args()
     rows = asyncio.run(run())
-    print(render(rows))
+    report, data = render(rows), json.dumps([dataclasses.asdict(r) for r in rows], indent=2)
+    # Last line of defence: the report is meant to be carried out of the closed network, so it is checked
+    # against the site's denylist (MAMBA_DENYLIST_FILE) and for secrets before anything is printed or saved.
+    from app.leakcheck import load_denylist, scan_text
+
+    hits = scan_text(report + "\n" + data, load_denylist(), "contract report")
+    if hits:
+        print("Contract report WITHHELD: it matches " + ", ".join(sorted({h.rule for h in hits}))
+              + ". Nothing was printed or saved. Fix the note that carries it, or the denylist entry.", file=sys.stderr)
+        return 3
+    print(report)
     if args.json:
         with open(args.json, "w") as f:
-            json.dump([dataclasses.asdict(r) for r in rows], f, indent=2)
+            f.write(data)
     return 1 if any(r.status == FAIL for r in rows) else 0
 
 

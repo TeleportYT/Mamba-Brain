@@ -45,6 +45,10 @@ mkdir -p "$DEST/models"
 cp -rn "$BUNDLE/models/." "$DEST/models/"
 # Docling's models follow the Docling version in this release's image: refresh them on upgrade
 [[ -d "$BUNDLE/models/docling" ]] && mkdir -p "$DEST/models/docling" && cp -r "$BUNDLE/models/docling/." "$DEST/models/docling/"
+# The knowledge pack is replaced as a whole, so pages removed from it disappear from the index too
+if [[ -d "$BUNDLE/knowledge-pack" ]]; then
+  rm -rf "$DEST/knowledge-pack" && cp -r "$BUNDLE/knowledge-pack" "$DEST/knowledge-pack"
+fi
 cd "$DEST"
 if [[ ! -f tls/server.crt || ! -f tls/ca.pem ]]; then
   echo "   no TLS material in $DEST/tls: generating LAB certs (replace with your internal CA's, see tls/README.md)"

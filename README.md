@@ -45,7 +45,10 @@ Everything runs in Docker Compose on one host inside the closed network: `proxy`
 | **Change review** | Paste a planned change (Changes button). The Watcher matches it to live objects (nodes, ports, EPGs, BDs, contracts, VMs, ESXi hosts, VSs, L3Outs, IPs) and checks what depends on them now: the other border leaf's BGP, single-homed hosts, running VMs, pool slack, open alerts, recent changes, rollback and change windows. Then it writes a review with pre-checks and questions. Read-only. Also a chat tool (`review_change`) and MCP tool. | `engine/change_review.py` |
 | **Knowledge gaps** | When an answer is Unverifiable, says the evidence or docs are missing, or gets a thumbs down, the question is logged. Similar questions are grouped and ranked by how often they were asked (Knowledge drawer and the digest email). Anyone can teach the answer; an admin approves it like any learning, and the gap closes. The Watcher can list its own gaps (`knowledge_gaps`). | `engine/gaps.py` |
 | **Runbook-guided investigations** | Follows the team's runbooks: runs the CHECK steps with read-only tools and returns CHANGE/ESCALATE steps to a person. | `engine/procedures.py` |
-| **Knowledge base** | Indexes the SMB share (docx, pptx, vsdx, PDF via Docling, txt). Only changed files are re-indexed. | `ingestion/` |
+| **Knowledge base** | Indexes the SMB share (docx, pptx, vsdx, PDF via Docling, txt, Markdown) and the offline vendor knowledge pack ([Mamba-Knowledge](https://github.com/TeleportYT/Mamba-Knowledge), shipped in the bundle). Only changed files are re-indexed. Search is hybrid: meaning (bge-m3 vectors) plus exact keywords (Postgres full-text), so a fault code or CLI string is found even when the embedding blurs it. Each pack chunk keeps its product, version and heading. | `ingestion/` |
+| **Trust in learned knowledge** | Every learned item says how sure the team is (verified, observed, hypothesis), what it applies to (site, product and version) and when it was last confirmed. Items not confirmed for `MAMBA_KNOWLEDGE_STALE_DAYS` (180) are flagged "to re-check" in Learned and in the digest, never deleted; an admin marks them still true. The Watcher sees all of it in its evidence. | `engine/learning.py` |
+| **Docs for the release we run** | The Watcher reads the live APIC, Avi and vCenter versions (read-only, cached 30 min, refreshed in the background). When results hold docs for several releases of a product, the live release comes first, every doc says "matches live" or "live APIC runs 6.0", and a "Live software versions" evidence line is added. Uses the pack's `product_id`/`versions` when present, else parses `version`. | `engine/versions.py` |
+| **Postmortem drafts** | "Write a postmortem for incident #12" (or `POST /api/history/{id}/postmortem`): a blameless draft from recorded facts only (timeline, APIC changes in the 2 h before it started, overlapping incidents, repeats and their fixes, the runbook), root cause marked "(hypothesis)" unless the team's note confirms it. Staged as a pending lesson for an admin to edit and approve. `GET /api/history/{id}/related` (MCP `get_incident_related`) links an incident to its postmortem, runbooks, similar incidents and changes. | `engine/postmortem.py` |
 | **Learning loop** | Teach it facts and procedures, correct answers (thumbs down + correction). Everything waits for admin approval before it becomes knowledge. | `engine/learning.py`, `api/feedback.py` |
 | **Environment digest** | A Hebrew status email at set times, sent through the on-prem Exchange relay. | `engine/digest.py` |
 | **Tasks** | Assign an investigation to The Watcher (runs now, read-only) or to a teammate. | `api/routes.py` |
@@ -146,6 +149,9 @@ checks print only pass/fail, counts and timings.
 
 **Release flow (few imports):** build and test everything outside, then push a `v*` tag. CI runs the full
 e2e gate and builds the amd64 offline bundle (images, models, preflight, contract test) as GitHub Release parts.
+The bundle also carries the knowledge pack (Mamba-Knowledge at `MAMBA_KNOWLEDGE_REF`, checksums verified).
+The repo is private, so the bundle workflow needs a read-only token for it in the secret `KNOWLEDGE_PACK_TOKEN`;
+without it the bundle is built without the pack and the run shows a warning.
 Import that one bundle, then on-prem run:
 
 ```bash
@@ -174,6 +180,21 @@ cd frontend && npm install && npm run dev
 **CI** (every push): backend tests and lint, frontend build, AD login against a Samba DC, Docling with real
 models, and `ci/e2e.sh`. That last one runs the whole stack against the simulator and checks the self-check,
 chat, worker jobs, the contract test, preflight, and that the simulator saw zero writes.
+
+**Leak check** (`python -m app.leakcheck`): secrets (keys, tokens, quoted passwords) in any tracked file, and,
+with `MAMBA_DENYLIST_FILE`, the real names from your private denylist (one regex per line; kept on your PC,
+on-prem, or in the `MAMBA_DENYLIST` CI secret, never in git). Hits show file:line and the entry number only.
+It runs in CI, as a pre-commit hook (`git config core.hooksPath ci/hooks`), and on-prem on the contract report,
+which is withheld if it would carry a denylisted name out.
+
+**Retrieval checks** (no model; safe on-prem, prints only pass/fail and file names): golden queries that must
+keep finding the right document. `evals/retrieval/demo.json` runs in CI (pytest and e2e on Postgres);
+`pack.json` covers the knowledge pack and runs where the pack is indexed.
+
+```bash
+python -m app.retrieval                 # demo set
+python -m app.retrieval --set pack      # Mamba-Knowledge pack (Mac rehearsal or on-prem)
+```
 
 **Evals** (real model, demo or simulator only, because they print answers):
 

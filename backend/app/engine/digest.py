@@ -56,6 +56,8 @@ class DigestFacts:
     incidents: list[dict] = field(default_factory=list)  # related open alerts and their possible triggers
     unchecked: list[str] = field(default_factory=list)  # sources that could not be read
     gaps: list[dict] = field(default_factory=list)  # questions The Watcher couldn't answer, asked in the window
+    stale_knowledge: list[dict] = field(default_factory=list)  # learned items due for re-check (oldest first)
+    stale_total: int = 0
 
 
 # ------------------------------------------------------------------ timing --- #
@@ -120,6 +122,13 @@ async def collect(session: AsyncSession, start: datetime, end: datetime,
 
     f.gaps = [{"question": g.question[:200], "times": g.times, "askers": len(g.asked_by)}
               for g in await gaps.top(session, "open", limit=MAX_ITEMS) if start <= _aware(g.last_seen) <= end][:5]
+
+    from app.engine import learning
+
+    stale = await learning.stale_items(session, limit=500)
+    f.stale_total = len(stale)
+    f.stale_knowledge = [{"id": p.id, "content": " ".join(p.content.split())[:140],
+                          "last_verified": str(learning.last_verified(p) or "")} for p in stale[:5]]
 
     own_apic, own_avi = apic is None, avi is None
     apic = apic or ApicFabric.from_settings()
@@ -268,6 +277,9 @@ def _plain(f: DigestFacts, summary: str) -> str:
     if f.gaps:
         out.append("שאלות שלא ידעתי לענות עליהן (אפשר ללמד אותי ב-Knowledge):")
         out += [f"  {g['question']} (נשאל {g['times']} פעמים)" for g in f.gaps]
+    if f.stale_knowledge:
+        out.append(f"ידע שכדאי לבדוק שוב ({f.stale_total} פריטים, ב-Knowledge > Learned):")
+        out += [f"  #{k['id']} {k['content']} (נבדק לאחרונה {k['last_verified']})" for k in f.stale_knowledge]
     out += ["", "The Watcher (קריאה בלבד). לשאלות: צ'אט Mamba Brain."]
     return "\n".join(out)
 
@@ -304,6 +316,8 @@ def _html(f: DigestFacts, summary: str) -> str:
                [[c["name"], c["cn"], c["days_left"]] for c in f.certs[:MAX_ITEMS]]),
         _table("שאלות שלא ידעתי לענות עליהן (אפשר ללמד אותי ב-Knowledge)", ["שאלה", "פעמים"],
                [[g["question"], g["times"]] for g in f.gaps]),
+        _table(f"ידע שכדאי לבדוק שוב ({f.stale_total} פריטים)", ["#", "פריט", "נבדק לאחרונה"],
+               [[k["id"], k["content"], k["last_verified"]] for k in f.stale_knowledge]),
     ]
     return (f'<!DOCTYPE html><html lang="he" dir="rtl"><body dir="rtl" style="font-family:Arial,sans-serif;'
             f'color:#1b2430;text-align:right">'
