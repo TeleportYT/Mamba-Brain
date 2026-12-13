@@ -32,6 +32,8 @@ export function AppHeader({ page, user, status, onOpen }: {
 }) {
   const router = useRouter();
   const [clock, setClock] = useState("");
+  // warm both pages so switching between them doesn't stall on a cold compile/fetch
+  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); }, [router]);
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
     tick();

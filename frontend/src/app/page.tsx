@@ -98,9 +98,12 @@ export default function MissionControl() {
 
       <section className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[minmax(300px,1fr)_minmax(420px,1.45fr)_minmax(300px,1fr)] max-lg:[&>*]:min-h-[70vh]">
         <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} />
-        <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto">
-          <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent} compact={chatOpen}
-                        critical={alerts.filter((a) => a.severity === "critical").length} flare={flare} noticed={noticed} />
+        {/* the chat bar is pinned at the bottom; only the area above it scrolls on small screens */}
+        <div className="flex min-h-0 min-w-0 flex-col gap-4">
+          <div className={chatOpen ? "flex shrink-0 flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
+            <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent} compact={chatOpen}
+                          critical={alerts.filter((a) => a.severity === "critical").length} flare={flare} noticed={noticed} />
+          </div>
           {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
           <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} onOpenChange={setChatOpen} alerts={alerts} suggestions={sugs} />
           <p className="shrink-0 wrap-break-word text-center text-[12px] text-muted">
