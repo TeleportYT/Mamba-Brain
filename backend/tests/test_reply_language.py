@@ -16,6 +16,6 @@ def test_english_stays_english():
 
 
 def test_prompt_keeps_verdict_label_and_backticks():
-    p = AGENT_PROMPT.format(now="", tz="", environment="", situation="", language="Hebrew")
+    p = AGENT_PROMPT.format(now="", tz="", environment="", situation="", skills="", language="Hebrew")
     assert "Answer in Hebrew, headings included" in p
     assert "**Verdict:**" in p and "backticks" in p

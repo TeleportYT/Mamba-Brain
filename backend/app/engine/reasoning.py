@@ -87,7 +87,7 @@ You are a rigorous colleague, not an agreeable assistant, and you are strictly r
 Right now it is {{now}} ({{tz}}).
 Systems you can read right now: {{environment}}
 Current situation: {{situation}}
-
+{{skills}}
 How to work:
 - You have read-only tools for live state and for the team's documents. Before you state anything about
   the environment (what exists, its health, faults, versions, policies, endpoints, services, certificates,
@@ -394,7 +394,20 @@ def active_tools() -> list[dict]:
     for spec in integrations.rest_specs()[0]:
         if spec.name not in integrations.disabled():
             out += spec.tools()
+    from app import skills
+    from app.integrations import mcp_servers
+
+    out += mcp_servers.tools()
+    if (t := skills.tool()) is not None:
+        out.append(t)
     return out
+
+
+def skills_prompt() -> str:
+    from app import skills
+
+    block = skills.prompt_block()
+    return f"\n{block}\n" if block else ""
 
 
 class Reasoner:
@@ -1145,6 +1158,23 @@ class Reasoner:
         return [self._add("live", f"{spec.title}: {ep.name}" + (f" ({shown})" if shown else ""),
                           rest.render(total, rows), system=spec.name, endpoint=ep.name, total=total)]
 
+    async def add_mcp(self, tool: str, args: dict[str, Any]) -> list[Evidence]:
+        """An allowed tool on an external MCP server (MAMBA_MCP_SERVERS_DIR), re-checked as read-only."""
+        from app.integrations import mcp_servers
+
+        key = f"mcp:{tool}:{json.dumps(args, sort_keys=True, default=str)}"
+        spec, t, text = await self._read(key, lambda: mcp_servers.call(tool, args))
+        shown = ", ".join(f"{k}={v}" for k, v in args.items() if v not in (None, ""))
+        return [self._add("live", f"{spec.title}: {t.remote}" + (f" ({shown})" if shown else ""), text,
+                          system=spec.integration, tool=t.remote)]
+
+    def add_skill(self, name: str, file: str = "") -> list[Evidence]:
+        from app import skills
+
+        sk, text = skills.read(name, file)
+        title = f"Skill {sk.name}" + (f": {file}" if file else "")
+        return [self._add("doc", title, text, system="skills", skill=sk.name, file=file)]
+
     async def _situation(self) -> str:
         from sqlalchemy import func
 
@@ -1219,6 +1249,10 @@ class Reasoner:
                                            str(a.get("why", "")))
         if name.startswith("x_"):
             return await self.add_rest(name, a)
+        if name.startswith("m_"):
+            return await self.add_mcp(name, args or {})
+        if name == "use_skill":
+            return self.add_skill(str(a.get("name", "")), str(a.get("file", "")))
         raise ValueError(f"unknown tool {name!r}")
 
     # live reads each tool needs: fetched concurrently before the tools format their results in order
@@ -1284,9 +1318,15 @@ class Reasoner:
         s = get_settings()
         lang = _language(question)
         tz = ZoneInfo(s.tz)
+        try:
+            from app.integrations import mcp_servers
+
+            await mcp_servers.ensure_fresh()  # cheap unless the list of allowed MCP tools is stale
+        except Exception as exc:  # an unreachable MCP server must never block an answer
+            log.info("MCP discovery failed: %s", exc)
         msgs = [ChatMessage("system", AGENT_PROMPT.format(
             now=datetime.now(tz).strftime("%A %d %B %Y, %H:%M"), tz=s.tz,
-            environment=self._environment(), situation=await self._situation(),
+            environment=self._environment(), situation=await self._situation(), skills=skills_prompt(),
             language=lang))]
         msgs += [ChatMessage(h["role"], h["content"]) for h in trim_history(history, s.llm_history_chars)]
         msgs.append(ChatMessage("user", question))

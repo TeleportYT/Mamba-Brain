@@ -94,6 +94,14 @@ The only writes go to Mamba Brain's **own** database. Every action is in the aud
   (`backend/app/integrations/templates`). See [integrations/README.md](integrations/README.md).
 * A system that needs POST to read (vCenter sessions, Check Point, Elasticsearch search) needs a small code
   connector. Config alone can't do it.
+* **MCP servers:** one YAML file per server in `./integrations/mcp/` (stdio command in the backend container,
+  or a Streamable HTTP URL on-prem). Only tools named in `allow` are offered, as `m_<name>_<tool>`, and a tool
+  is refused if its name has a write verb or the server marks it destructive/not read-only. MCP has no
+  GET/POST split, so the allowlist is the guarantee: allow only tools that read. See
+  [integrations/mcp/README.md](integrations/mcp/README.md).
+* **Skills:** `<name>/SKILL.md` instruction packs (Claude skill format) in `./skills/` or the knowledge pack's
+  `skills/`. The prompt lists names and descriptions; `use_skill` reads one when it fits. Skills are followed
+  with read-only tools and nothing a skill ships is ever run. See [skills/README.md](skills/README.md).
 
 ## 6. Scheduled jobs (worker)
 
@@ -216,10 +224,11 @@ the running stack (`--no-warm` skips it).
 backend/app/
   api/          REST routes, feedback, Brain map
   connectors/   read-only clients: ACI, NDO, Avi, Grafana (+ demo fixtures)
-  integrations/ registry, YAML REST integrations, templates
+  integrations/ registry, YAML REST integrations, templates, external MCP servers
+  skills.py     SKILL.md instruction packs (use_skill)
   engine/       reasoning (The Watcher), triage, correlation, audit, insights, procedures, learning, digest
   ingestion/    SMB indexer and parsers
-  mcp/          MCP server for teammates' PCs
+  mcp/          MCP server for teammates' PCs (The Watcher as a tool)
   sim/          HTTPS simulator (synthetic data only)
   jobs.py, worker.py   scheduled jobs
   selfcheck.py, contract.py, evals.py, metrics.py, llmprobe.py
@@ -232,7 +241,7 @@ ci/             e2e gate, Samba AD test
 
 **Built:** everything in sections 2 to 9. That includes multi-site ACI, NDO, Avi and Grafana, 9 integration
 templates, agent-mode chat with citations, critical triage and incidents, nightly audit, proactive insights,
-runbooks, seen-before incident memory, change review, knowledge gaps, the learning loop with feedback, the digest email, MCP, the Brain page, metrics, AD login, OpenBao,
+runbooks, seen-before incident memory, change review, knowledge gaps, the learning loop with feedback, the digest email, MCP (server and client), skills, the Brain page, metrics, AD login, OpenBao,
 the offline bundle (dry run green), preflight, self-check, contract test, backup/upgrade and three eval sets.
 
 **Left:**

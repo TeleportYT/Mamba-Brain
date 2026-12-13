@@ -80,7 +80,12 @@ def rest_specs() -> tuple[tuple[RestSpec, ...], tuple[str, ...]]:
 
 
 def reload() -> None:
+    from app import skills
+    from app.integrations import mcp_servers
+
     rest_specs.cache_clear()
+    mcp_servers.reload()
+    skills.reload()
 
 
 def all_integrations() -> list[Integration]:
@@ -88,6 +93,11 @@ def all_integrations() -> list[Integration]:
     for spec in rest_specs()[0]:
         out.append(Integration(spec.name, spec.title, spec.description or "read-only REST API",
                                [spec.tool_name(e) for e in spec.endpoints], builtin=False, spec=spec))
+    from app.integrations import mcp_servers
+
+    for m in mcp_servers.specs()[0]:
+        out.append(Integration(m.integration, m.title, m.description or "MCP server",
+                               mcp_servers.tool_names_for(m.name), builtin=False))
     return out
 
 
@@ -116,6 +126,8 @@ def describe() -> str:
     """One line for the prompt: the systems this deployment can read right now."""
     parts = []
     for i in enabled():
+        if i.name.startswith("mcp_") and not i.tools:
+            continue  # an MCP server that isn't reachable (or offers nothing allowed) can't be read
         title = _aci_title() if i.name == "aci" else i.title
         parts.append(f"{title} [{i.kind}]")
     parts.append("the team's indexed documents and approved knowledge")
@@ -123,8 +135,13 @@ def describe() -> str:
 
 
 def status() -> dict:
+    from app import skills
+    from app.integrations import mcp_servers
+
     specs, errors = rest_specs()
-    return {"integrations": [{"name": i.name, "title": i.title, "kind": i.kind, "builtin": i.builtin,
+    errors = (*errors, *mcp_servers.specs()[1])
+    return {"mcp_servers": mcp_servers.server_status(), "skills": skills.status(),
+            "integrations": [{"name": i.name, "title": i.title, "kind": i.kind, "builtin": i.builtin,
                               "enabled": i.enabled, "disabled_by_config": i.name in disabled(),
                               "tools": i.tools} for i in all_integrations()],
             "core_tools": CORE_TOOLS, "config_errors": list(errors),

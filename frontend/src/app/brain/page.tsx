@@ -5,11 +5,12 @@ import { useRouter } from "next/navigation";
 import {
   Activity, BookOpen, ChevronRight, Database, Globe, Plug, FileText, Network, Radar, Scale, Search, ShieldCheck, Sparkles, ThumbsUp, Wrench,
 } from "lucide-react";
-import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics, type IntegrationsStatus, type Integration, type Learned, type User } from "@/lib/api";
+import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics, type IntegrationsStatus, type Integration, type McpServer, type Learned, type User } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AppHeader } from "@/components/AppHeader";
 import { KnowledgeMap, docColor } from "@/components/KnowledgeMap";
 import { LearnedPanel } from "@/components/LearnedPanel";
+import { textDir } from "@/lib/bidi";
 import { cn, timeAgo } from "@/lib/utils";
 
 const PIPELINE = [
@@ -233,7 +234,8 @@ export default function BrainPage() {
               )}
               {integ
                 ? integ.integrations.map((it) => (
-                    <IntegrationRow key={it.name} it={it} sites={(map?.connectors ?? []).filter((c) => c.kind === it.name)} />
+                    <IntegrationRow key={it.name} it={it} sites={(map?.connectors ?? []).filter((c) => c.kind === it.name)}
+                                    mcp={integ.mcp_servers?.find((m) => `mcp_${m.name}` === it.name)} />
                   ))
                 : (map?.connectors ?? []).filter((c) => c.kind !== "smb").map((c) => <ConnectorRow key={c.name} c={c} />)}
               {(map?.connectors ?? []).filter((c) => c.kind === "smb").map((c) => <ConnectorRow key={c.name} c={c} />)}
@@ -260,6 +262,26 @@ export default function BrainPage() {
               ))}
             </CardContent>
           </Card>
+
+          {integ?.skills && (integ.skills.skills.length > 0 || integ.skills.errors.length > 0) && (
+            <Card className="flex shrink-0 flex-col">
+              <CardHeader>
+                <CardTitle><BookOpen size={15} className="text-muted" />Skills</CardTitle>
+                <span className="text-[12px] text-muted">{integ.skills.skills.length} loaded · followed read-only</span>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {integ.skills.skills.map((sk) => (
+                  <div key={sk.name} className="rounded-md border border-edge px-3 py-2">
+                    <div className="font-mono text-[12.5px]">{sk.name}</div>
+                    <div className="wrap-break-word text-[12.5px] text-muted" dir={textDir(sk.description)}>{sk.description}</div>
+                  </div>
+                ))}
+                {integ.skills.errors.map((e, i) => (
+                  <p key={i} className="wrap-break-word rounded-md border border-crit/40 bg-crit/10 px-2.5 py-1.5 font-mono text-[10.5px] text-crit">{e}</p>
+                ))}
+              </CardContent>
+            </Card>
+          )}
 
           <Card className="flex min-h-44 flex-1 flex-col">
             <CardHeader>
@@ -310,23 +332,28 @@ function ConnectorRow({ c }: { c: Conn }) {
 }
 
 /** One system The Watcher can read; ACI lists its sites underneath. */
-function IntegrationRow({ it, sites }: { it: Integration; sites: Conn[] }) {
+function IntegrationRow({ it, sites, mcp }: { it: Integration; sites: Conn[]; mcp?: McpServer }) {
   const Icon = CONN_ICON[it.name] ?? Plug;
-  const bad = sites.some((c) => connState(c) === "bad");
-  const state = !it.enabled ? "off" : bad ? "bad" : sites.some((c) => connState(c) === "ok") ? "ok" : "unknown";
+  const bad = sites.some((c) => connState(c) === "bad") || mcp?.status === "error";
+  const state = !it.enabled ? "off" : bad ? "bad" : sites.some((c) => connState(c) === "ok") || mcp?.status === "ok" ? "ok" : "unknown";
+  const mcpNote = mcp && (mcp.status === "error" ? mcp.error
+    : mcp.status === "ok" ? [`${mcp.allowed.length} of ${mcp.offered} tools allowed`, mcp.refused.length ? `${mcp.refused.length} refused` : ""].filter(Boolean).join(" · ")
+    : "not contacted yet");
+  const mcpTitle = mcp?.refused.length ? "Refused:\n" + mcp.refused.map((r) => `${r.tool}: ${r.reason}`).join("\n") : "";
   const one = sites.length === 1 ? sites[0] : null;
   return (
     <div className={cn("rounded-md border px-3 py-2", it.enabled ? "border-edge" : "border-dashed border-edge opacity-60")}
-         title={!it.enabled ? (it.disabled_by_config ? "turned off in configuration" : "not configured") : one?.status || it.kind}>
+         title={!it.enabled ? (it.disabled_by_config ? "turned off in configuration" : "not configured") : mcpTitle || one?.status || it.kind}>
       <div className="flex items-center gap-3">
         <Dot state={state} />
         <Icon size={15} className="shrink-0 text-muted" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 wrap-break-word text-[14px]">
             {it.title}
-            {!it.builtin && <span className="rounded border border-edge-2 px-1 text-[10.5px] text-muted">config</span>}
+            {!it.builtin && <span className="rounded border border-edge-2 px-1 text-[10.5px] text-muted">{mcp ? "MCP" : "config"}</span>}
           </div>
           <div className="wrap-break-word text-[12.5px] text-muted">{one ? one.host : it.kind}</div>
+          {mcpNote && <div className={cn("wrap-break-word text-[12px]", mcp?.status === "error" ? "text-crit" : "text-muted")}>{mcpNote}</div>}
         </div>
         <span className="shrink-0 text-end font-mono text-[11.5px] text-muted">
           {!it.enabled ? "off" : one?.last_run ? timeAgo(one.last_run) : `${it.tools.length} tool${it.tools.length === 1 ? "" : "s"}`}

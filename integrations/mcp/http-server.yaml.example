@@ -1,0 +1,14 @@
+# Example: an MCP server another team runs on-prem over Streamable HTTP. Copy to <name>.yaml to use it.
+# Put its token in OpenBao at secret/mamba/mcp/<auth.secret> (key: token). Give Mamba a read-only account.
+name: inventory
+title: Team inventory brain
+description: Another team's MCP server for rack, device and circuit inventory.
+transport: http
+url: https://inventory-mcp.corp.local/mcp
+verify_tls: true                # the internal CA (tls/ca.pem) is trusted already
+auth:
+  type: bearer                  # none | bearer | header (then also: header, prefix)
+  secret: inventory
+allow: [search_devices, get_device, list_circuits]   # exact tool names; check GET /api/integrations after reload
+timeout_s: 20
+max_result_chars: 5000

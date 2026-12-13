@@ -119,6 +119,13 @@ class Settings(BaseSettings):
     # Off-site only: load every shipped template against the simulator ("https://sim:8447") or in-process
     # ("inproc"). Never set on-prem.
     integrations_sim: str = ""
+    # External MCP servers The Watcher may call, one YAML file each (see app/integrations/mcp_servers.py), and how
+    # often their allowed tools are re-listed.
+    mcp_servers_dir: str = "/app/integrations.d/mcp"
+    mcp_refresh_s: int = 300
+    # Skills: folders of <name>/SKILL.md instruction packs The Watcher can load (see app/skills.py). Comma list;
+    # the first folder wins when two hold the same skill name.
+    skills_dirs: str = "/app/skills.d,/knowledge-pack/skills"
     grafana_url: str = "https://grafana.dc.local"
     grafana_verify_tls: bool = True
     smb_server: str = "fileserver.dc.local"
