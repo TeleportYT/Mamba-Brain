@@ -22,15 +22,14 @@ const GENERAL = [
 ];
 
 const GENERAL_LABEL = ["What changed in the last hour", "Sites with open faults", "State of fabric and load balancers", "Close to breaking, not alerting", "מצב הסביבה"];
-const clip = (t: string, n = 34) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
 
 /** Example prompts built from what is happening now, not a fixed list: a short label, the full question on click. */
 function livePrompts(alerts: Alert[], sugs: Suggestion[]): { label: string; q: string }[] {
   const out: { label: string; q: string }[] = [];
   const crit = alerts.find((a) => a.severity === "critical") ?? alerts[0];
-  if (crit) out.push({ label: `Impact of ${clip(crit.title)}`, q: `What's the impact of "${crit.title}" and what should I check first?` });
+  if (crit) out.push({ label: `Impact of ${crit.title}`, q: `What's the impact of "${crit.title}" and what should I check first?` });
   const sug = sugs.find((s) => s.status === "open");
-  if (sug) out.push({ label: clip(sug.title, 38), q: `Explain this finding and the safest fix: ${sug.title}` });
+  if (sug) out.push({ label: sug.title, q: `Explain this finding and the safest fix: ${sug.title}` });
   const g = Math.floor(Date.now() / 600_000) % GENERAL.length;  // rotates every 10 min
   out.push({ label: GENERAL_LABEL[g], q: GENERAL[g] });
   return out;
@@ -99,7 +98,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     const examples = livePrompts(alerts, suggestions);
 
     return (
-      <div className="shrink-0 overflow-hidden rounded-lg border border-edge-2 bg-panel">
+      <div className={cn("shrink-0 overflow-hidden rounded-lg border border-edge-2 bg-panel", showing && "flex min-h-[300px] flex-1 flex-col")}>
         {msgs.length > 0 && (
           <div className="flex items-center gap-2 border-b border-edge px-4 py-2">
             <span className="text-[13px] font-semibold">Conversation</span>
@@ -114,7 +113,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           </div>
         )}
         {showing && (
-          <div ref={scroller} className="max-h-[min(46vh,560px)] space-y-3 overflow-y-auto px-4 py-3">
+          <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
             {msgs.map((m, i) => (
               <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
                 <div className={cn("max-w-[min(88%,900px)] rounded-md px-3.5 py-2.5 text-[13.5px] leading-relaxed",
@@ -142,17 +141,14 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           </div>
         )}
         {msgs.length === 0 && (
-          <div className="flex items-center gap-2 overflow-hidden border-b border-edge px-4 py-2.5">
-            <span className="shrink-0 text-[12.5px] text-muted">Try:</span>
-            <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-              {examples.map((e, i) => (
-                <span key={e.q} className="flex min-w-0 items-center gap-1">
-                  {i > 0 && <span className="text-muted/50">•</span>}
-                  <button type="button" dir="auto" onClick={() => setInput(e.q)} title={e.q}
-                          className="min-w-0 truncate rounded px-1 text-[12.5px] text-text/80 underline-offset-2 transition-colors hover:text-text hover:underline">
-                    {e.label}
-                  </button>
-                </span>
+          <div className="flex items-start gap-2 border-b border-edge px-4 py-2.5">
+            <span className="shrink-0 py-0.5 text-[12.5px] text-muted">Try</span>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {examples.map((e) => (
+                <button key={e.q} type="button" dir="auto" onClick={() => setInput(e.q)} title={e.q}
+                        className="min-w-0 wrap-break-word rounded border border-edge px-2 py-0.5 text-start text-[12.5px] text-text/80 transition-colors hover:border-edge-2 hover:text-text">
+                  {e.label}
+                </button>
               ))}
             </div>
           </div>

@@ -88,7 +88,7 @@ export function ChangeReviewDrawer({ open, onOpenChange }: { open: boolean; onOp
                   {isOpen ? <ChevronDown size={14} className="mt-0.5 text-muted" /> : <ChevronRight size={14} className="mt-0.5 text-muted" />}
                   <ShieldAlert size={14} className="mt-0.5 text-accent" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium" dir="auto">{r.title}</p>
+                    <p className="wrap-break-word text-sm font-medium" dir="auto">{r.title}</p>
                     <p className="font-mono text-[10px] text-muted">
                       #{r.id}{r.ticket ? ` · ${r.ticket}` : ""} · by {r.created_by} · {timeAgo(r.created_at)}
                       {r.planned_at ? ` · planned ${new Date(r.planned_at.endsWith("Z") || r.planned_at.includes("+") ? r.planned_at : r.planned_at + "Z").toLocaleString()}` : ""}

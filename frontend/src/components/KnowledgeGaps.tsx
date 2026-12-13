@@ -86,7 +86,7 @@ export function KnowledgeGaps({ isAdmin }: { isAdmin: boolean }) {
                           className="h-8 rounded-lg border border-edge bg-bg px-2 text-[13px]">
                     {Object.keys(KIND).map((k) => <option key={k} value={k}>{KIND[k].label}</option>)}
                   </select>
-                  {err && <span className="truncate text-[11px] text-crit">{err}</span>}
+                  {err && <span className="wrap-break-word text-[11px] text-crit">{err}</span>}
                   <button disabled={busy || text.trim().length < 20} onClick={() => teach(g.id)}
                           className="ms-auto h-8 rounded-md bg-accent px-3 text-[13px] font-medium text-[#0b1220] disabled:opacity-40">
                     {busy ? <Loader2 size={12} className="animate-spin" /> : "Send for approval"}

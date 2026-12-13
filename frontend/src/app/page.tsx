@@ -98,12 +98,12 @@ export default function MissionControl() {
 
       <section className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[minmax(300px,1fr)_minmax(420px,1.45fr)_minmax(300px,1fr)] max-lg:[&>*]:min-h-[70vh]">
         <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} />
-        <div className="flex min-h-0 min-w-0 flex-col gap-3">
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto">
           <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent} compact={chatOpen}
                         critical={alerts.filter((a) => a.severity === "critical").length} flare={flare} noticed={noticed} />
           {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
           <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} onOpenChange={setChatOpen} alerts={alerts} suggestions={sugs} />
-          <p className="shrink-0 truncate text-center text-[12px] text-muted">
+          <p className="shrink-0 wrap-break-word text-center text-[12px] text-muted">
             Connected PC agents: {brain?.mcp_clients.length ?? 0}
             <span className="mx-2 text-muted/50">•</span>
             Docs sync: <span className={sync?.last_status?.startsWith("error") ? "text-crit" : ""}>{sync ? (sync.last_status?.startsWith("error") ? "failing" : sync.last_run ? `healthy, ${timeAgo(sync.last_run)}` : "not run yet") : "…"}</span>

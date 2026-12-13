@@ -55,14 +55,14 @@ export function TeamSchedules({ isAdmin, tick }: { isAdmin: boolean; tick: numbe
           <div key={s.id} className={cn("rounded-lg border bg-panel-2 p-3", s.last_attention ? "border-crit/60" : "border-edge")}>
             <div className="flex items-center gap-2">
               <span className={`h-2 w-2 rounded-full ${s.enabled ? "bg-accent" : "bg-muted"}`} />
-              <button className="truncate text-left text-sm font-medium hover:text-accent" title="Show runs" onClick={() => setOpen(open === s.id ? null : s.id)}>{s.name}</button>
+              <button className="wrap-break-word text-left text-sm font-medium hover:text-accent" title="Show runs" onClick={() => setOpen(open === s.id ? null : s.id)}>{s.name}</button>
               <span className="rounded border border-edge px-1 font-mono text-[9px] uppercase text-muted">{s.kind === "check" ? "check" : s.job_id}</span>
               <span className="ml-auto font-mono text-[10px] text-muted">{s.schedule}</span>
             </div>
             <div className="mt-1 grid grid-cols-3 gap-2 font-mono text-[10px] text-muted">
               <span>last: {timeAgo(s.last_run)}</span>
               <span>next: {s.next_run ? new Date(s.next_run).toLocaleString() : "—"}</span>
-              <span className={cn("truncate", s.last_attention && "text-crit")} title={s.last_status}>{s.last_status || "—"}</span>
+              <span className={cn("wrap-break-word", s.last_attention && "text-crit")} title={s.last_status}>{s.last_status || "—"}</span>
             </div>
             {open === s.id && (
               <div className="mt-2 space-y-1 text-[11.5px]">

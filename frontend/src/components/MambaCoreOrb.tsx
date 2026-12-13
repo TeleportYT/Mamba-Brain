@@ -18,7 +18,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
   const jobs = status?.jobs ?? [];
   const state = thinking ? "Thinking" : running.length ? "Checking" : "Watching";
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center gap-3">
+    <div className={cn("flex flex-col items-center gap-4", compact ? "shrink-0" : "min-h-fit flex-1")}>
       <div className="shrink-0 text-center">
         <h2 className="text-[19px] font-semibold text-text">The Watcher</h2>
         <p className="mt-0.5 flex items-center justify-center gap-2 text-[13px] text-muted">
@@ -32,7 +32,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
       </div>
 
       {/* the globe takes whatever height is left, and shrinks first when the chat opens */}
-      <div className={cn("relative flex min-h-[110px] w-full flex-1 flex-col items-center justify-center", compact && "max-h-[220px]")}>
+      <div className={cn("relative flex min-h-[110px] w-full flex-1 flex-col items-center justify-center", compact && "h-[150px] flex-none [@media(max-height:820px)]:hidden")}>
         <MambaGlobe busy={busy} beat={beat} alert={critical > 0} flare={flare} calm
                     className="aspect-square h-full max-h-[420px] min-h-0 max-w-full" />
         {noticed && Date.now() - noticed.at < 10 * 60_000 && (
@@ -49,7 +49,8 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
         </div>
       )}
 
-      <div className="grid w-full shrink-0 grid-cols-2 gap-2.5 xl:grid-cols-4">
+      {!compact && (
+      <div className="grid w-full shrink-0 grid-cols-2 gap-3 min-[1500px]:grid-cols-4">
         <Stat icon={Timer} label="Jobs" value={`${jobs.filter((j) => j.enabled).length} active`} sub={running.length ? `${running.length} running now` : "0 running"} spin={running.length > 0} />
         <Stat icon={Laptop} label="PC agents" value={`${status?.mcp_clients.length ?? 0} connected`}
               sub={[...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "Claude Code / Desktop via MCP"} />
@@ -58,6 +59,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
         <Stat icon={Inbox} label="Memory" value={`${status?.pending_memory ?? 0} item${status?.pending_memory === 1 ? "" : "s"}`}
               sub="pending team verification" warn={(status?.pending_memory ?? 0) > 0} />
       </div>
+      )}
 
       {!compact && <ObservationLog trace={trace} status={status} />}
     </div>
@@ -70,7 +72,7 @@ function ObservationLog({ trace, status }: { trace: TraceEvent[]; status: BrainS
     .sort((a, b) => (b.last_run ?? "").localeCompare(a.last_run ?? "")).slice(0, 4);
   const live = trace.length > 0;
   return (
-    <div className="flex h-32 w-full shrink-0 flex-col overflow-hidden rounded-lg border border-edge bg-panel [@media(max-height:900px)]:h-24">
+    <div className="flex h-36 w-full shrink-0 flex-col overflow-hidden rounded-lg border border-edge bg-panel [@media(max-height:900px)]:h-28 [@media(max-height:860px)]:hidden">
       <div className="flex shrink-0 items-center justify-between px-3.5 pt-2.5">
         <span className="label">{live ? "Reasoning" : "Recent observations"}</span>
         {live && <span className="flex items-center gap-1 text-[11px] text-muted"><Loader2 size={10} className="animate-spin" />live</span>}
@@ -81,14 +83,14 @@ function ObservationLog({ trace, status }: { trace: TraceEvent[]; status: BrainS
               <li key={i} className="flex gap-2">
                 <span className="text-muted">•</span>
                 <span className={cn("w-20 shrink-0 font-mono text-[11.5px]", i === 0 ? "text-text" : "text-muted")}>{t.step}</span>
-                <span className="min-w-0 flex-1 truncate" dir="auto" title={t.detail}>{t.detail}</span>
+                <span className="min-w-0 flex-1 wrap-break-word" dir="auto" title={t.detail}>{t.detail}</span>
                 <span className="shrink-0 text-muted">{timeAgo(new Date(t.t * 1000).toISOString())}</span>
               </li>
             ))
           : recentJobs.map((j) => (
               <li key={j.id} className="flex gap-2" title={j.last_status}>
                 <span className="text-muted">•</span>
-                <span className={cn("min-w-0 flex-1 truncate", j.last_status.startsWith("error") && "text-crit")} dir="auto">
+                <span className={cn("min-w-0 flex-1 wrap-break-word", j.last_status.startsWith("error") && "text-crit")} dir="auto">
                   {j.description}: {j.last_status.replace(/^ok: /, "")}
                 </span>
                 <span className="shrink-0 text-muted">{timeAgo(j.last_run)}</span>
@@ -107,13 +109,13 @@ function lastJobRun(status: BrainStatus | null): string | null {
 
 function Stat({ icon: Icon, label, value, sub, warn, spin }: { icon: typeof Timer; label: string; value: string; sub?: string; warn?: boolean; spin?: boolean }) {
   return (
-    <div className="relative min-w-0 rounded-lg border border-edge bg-panel px-3.5 py-2.5">
+    <div className="relative min-w-0 rounded-lg border border-edge bg-panel px-3.5 py-2">
       <div className="flex items-center gap-1.5 text-[12px] text-muted">
-        <Icon size={12} /><span className="truncate">{label}</span>
+        <Icon size={12} /><span className="wrap-break-word">{label}</span>
         {spin && <Loader2 size={13} className="ms-auto animate-spin text-muted" />}
       </div>
-      <div className={cn("mt-0.5 truncate text-[16px] font-semibold tabular-nums leading-6", warn ? "text-major" : "text-text")}>{value}</div>
-      {sub && <div className="truncate text-[12px] text-muted" title={sub}>{sub}</div>}
+      <div className={cn("mt-0.5 wrap-break-word text-[16px] font-semibold tabular-nums leading-6", warn ? "text-major" : "text-text")}>{value}</div>
+      {sub && <div className="wrap-break-word text-[12px] text-muted" title={sub}>{sub}</div>}
     </div>
   );
 }
