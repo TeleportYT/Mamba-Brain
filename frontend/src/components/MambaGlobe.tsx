@@ -14,7 +14,18 @@ const BUCKETS = 10;     // depth bands for batched line drawing      // radians,
 
 interface Mesh { pts: Float32Array; edges: Uint16Array }
 
+const MESH_CACHE = new Map<number, Mesh>();
+
+/** Mesh is deterministic per N, so build it once per page load (keeps page switches smooth). */
 function buildMesh(N: number): Mesh {
+  const hit = MESH_CACHE.get(N);
+  if (hit) return hit;
+  const m = buildMeshRaw(N);
+  MESH_CACHE.set(N, m);
+  return m;
+}
+
+function buildMeshRaw(N: number): Mesh {
   // Fibonacci sphere with a little radial jitter so it reads as organic, not a lattice.
   const pts = new Float32Array(N * 3);
   const golden = Math.PI * (3 - Math.sqrt(5));

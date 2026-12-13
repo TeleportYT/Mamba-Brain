@@ -18,7 +18,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
   const jobs = status?.jobs ?? [];
   const state = thinking ? "Thinking" : running.length ? "Checking" : "Watching";
   return (
-    <div className={cn("flex flex-col items-center gap-4", compact ? "shrink-0" : "min-h-fit flex-1")}>
+    <div className={cn("flex flex-col items-center gap-4", compact ? "shrink-0" : "min-h-min flex-1")}>
       <div className="shrink-0 text-center">
         <h2 className="text-[19px] font-semibold text-text">The Watcher</h2>
         <p className="mt-0.5 flex items-center justify-center gap-2 text-[13px] text-muted">
@@ -32,7 +32,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
       </div>
 
       {/* the globe takes whatever height is left, and shrinks first when the chat opens */}
-      <div className={cn("relative flex min-h-[110px] w-full flex-1 flex-col items-center justify-center", compact && "h-[150px] flex-none [@media(max-height:820px)]:hidden")}>
+      <div className={cn("relative flex min-h-[180px] w-full flex-1 basis-0 flex-col items-center justify-center", compact && "h-[150px] flex-none [@media(max-height:820px)]:hidden")}>
         <MambaGlobe busy={busy} beat={beat} alert={critical > 0} flare={flare} calm
                     className="aspect-square h-full max-h-[420px] min-h-0 max-w-full" />
         {noticed && Date.now() - noticed.at < 10 * 60_000 && (
@@ -50,7 +50,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
       )}
 
       {!compact && (
-      <div className="grid w-full shrink-0 grid-cols-2 gap-3 min-[1500px]:grid-cols-4">
+      <div className="grid w-full shrink-0 grid-cols-2 gap-3 min-[1500px]:grid-cols-4 min-[1200px]:[@media(max-height:900px)]:grid-cols-4 [@media(max-height:900px)]:gap-2 max-[1199px]:[@media(max-height:800px)]:hidden">
         <Stat icon={Timer} label="Jobs" value={`${jobs.filter((j) => j.enabled).length} active`} sub={running.length ? `${running.length} running now` : "0 running"} spin={running.length > 0} />
         <Stat icon={Laptop} label="PC agents" value={`${status?.mcp_clients.length ?? 0} connected`}
               sub={[...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "Claude Code / Desktop via MCP"} />
@@ -115,7 +115,7 @@ function Stat({ icon: Icon, label, value, sub, warn, spin }: { icon: typeof Time
         {spin && <Loader2 size={13} className="ms-auto animate-spin text-muted" />}
       </div>
       <div className={cn("mt-0.5 wrap-break-word text-[16px] font-semibold tabular-nums leading-6", warn ? "text-major" : "text-text")}>{value}</div>
-      {sub && <div className="wrap-break-word text-[12px] text-muted" title={sub}>{sub}</div>}
+      {sub && <div className="wrap-break-word text-[12px] text-muted [@media(max-height:900px)]:hidden" title={sub}>{sub}</div>}
     </div>
   );
 }
