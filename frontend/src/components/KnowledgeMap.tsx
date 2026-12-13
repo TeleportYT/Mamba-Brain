@@ -162,10 +162,11 @@ export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, 
       for (const { doc, p } of order) {
         const title = st.labels[doc];
         if (!title) continue;
-        const text = title.length > 30 ? `${title.slice(0, 29)}…` : title;
+        const text = title.length > 60 ? `${title.slice(0, 59)}…` : title;
         const tw = ctx.measureText(text).width + padX * 2;
         let x = Math.min(w - tw - 6 * dpr, Math.max(6 * dpr, p[0] + 14 * dpr)), y = p[1] - lh - 6 * dpr;
         for (let tries = 0; tries < 8 && placed.some(([X, Y, W, H]) => x < X + W && x + tw > X && y < Y + H + 4 * dpr && y + lh + 4 * dpr > Y); tries++) y += lh + 6 * dpr;
+        y = Math.min(h - lh - 4 * dpr, Math.max(4 * dpr, y));
         placed.push([x, y, tw, lh]);
         const [r, g, b] = colorOf(doc);
         const dim = dimmed(doc);

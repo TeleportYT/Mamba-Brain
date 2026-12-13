@@ -26,7 +26,7 @@ export function CiteChip({ c, onOpen, long = false }: { c: Citation; onOpen: (c:
     <button type="button" onClick={() => onOpen(c)} title={c.title}
             className={cn("rounded border px-1 py-px align-baseline font-mono text-[10px] leading-none transition-colors",
               KIND_STYLE[c.kind])}>
-      {long ? `[${c.ref}] ${c.title.length > 38 ? c.title.slice(0, 38) + "…" : c.title}` : c.ref}
+      {long ? `[${c.ref}] ${c.title}` : c.ref}
     </button>
   );
 }

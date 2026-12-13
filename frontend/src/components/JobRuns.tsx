@@ -148,7 +148,7 @@ function FindingRow({ f }: { f: JobRunFinding }) {
           <span className="mt-0.5 flex flex-wrap gap-x-2 font-mono text-[10px] text-muted">
             {f.change && <span className="text-accent/90">{f.change}</span>}
             {f.site && <span>site {f.site}</span>}
-            {f.object && <span className="max-w-full truncate" title={f.object}>{f.object}</span>}
+            {f.object && <span className="max-w-full wrap-break-word" title={f.object}>{f.object}</span>}
           </span>
         </button>
         {lk && (

@@ -9,7 +9,6 @@ import { api, getToken, subscribeLive, type BrainMap, type BrainStatus, type Tra
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AppHeader } from "@/components/AppHeader";
 import { KnowledgeMap, docColor } from "@/components/KnowledgeMap";
-import { MambaGlobe } from "@/components/MambaGlobe";
 import { LearnedPanel } from "@/components/LearnedPanel";
 import { cn, timeAgo } from "@/lib/utils";
 
@@ -96,7 +95,7 @@ export default function BrainPage() {
         <Link href="/" className="text-muted transition-colors hover:text-text">Mission Control</Link>
         <ChevronRight size={14} className="text-muted" />
         <span className="text-text">Brain</span>
-        <span className="ms-auto truncate text-[12px] text-muted" title="the language model The Watcher reasons with">{map?.llm ?? status?.llm ?? ""}</span>
+        <span className="ms-auto wrap-break-word text-[12px] text-muted" title="the language model The Watcher reasons with">{map?.llm ?? status?.llm ?? ""}</span>
       </nav>
       {err && <p className="mx-4 mt-3 rounded-lg border border-major/40 bg-major/10 px-3 py-2 text-xs text-major">{err}</p>}
 
@@ -142,7 +141,7 @@ export default function BrainPage() {
                   <div className="flex items-center gap-2">
                     <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: docColor(i) }} />
                     {d.doc_type === "memory" ? <Sparkles size={12} className="shrink-0 text-accent" /> : <FileText size={12} className="shrink-0 text-muted" />}
-                    <span className="min-w-0 flex-1 truncate text-left text-[14px]" dir="auto" title={d.title}>{d.title}</span>
+                    <span className="min-w-0 flex-1 wrap-break-word text-left text-[14px]" dir="auto" title={d.title}>{d.title}</span>
                     <span className="text-[11.5px] uppercase text-muted">{d.doc_type}</span>
                   </div>
                   <div className="mt-1.5 flex items-center gap-2 ps-4">
@@ -164,45 +163,44 @@ export default function BrainPage() {
         </Card>
 
         {/* ------------------------------------------------------------- map */}
-        <div className="flex min-h-0 min-w-0 flex-col gap-2.5">
-          <Card className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto">
+          <Card className="relative flex min-h-[440px] flex-1 flex-col overflow-hidden">
             <CardHeader>
               <CardTitle className="min-w-0"><Radar size={15} className="shrink-0 text-muted" />Knowledge map
-                <span className="truncate text-[12.5px] font-normal text-muted">
+                <span className="wrap-break-word text-[12.5px] font-normal text-muted">
                   · {map ? `${map.points.length} of ${map.total_chunks} chunks, placed by meaning` : "…"}
                 </span>
               </CardTitle>
+              <span className="flex shrink-0 items-center gap-1.5 text-[12.5px] text-muted">
+                <span className={cn("h-1.5 w-1.5 rounded-full", busy ? "bg-accent" : "bg-ok")} />{busy ? "thinking" : "listening"}
+              </span>
             </CardHeader>
             <div className="relative min-h-0 flex-1">
               <KnowledgeMap points={map?.points ?? []} docOrder={docOrder} labels={docLabels} highlight={hover} pulse={pulse} className="absolute inset-0 h-full w-full" />
-              <div className="pointer-events-none absolute bottom-3 start-4 max-w-[min(92%,560px)] text-[12.5px] leading-relaxed text-muted">
-                Each star is one indexed document chunk, coloured by its document. Stars closer together mean similar meaning, across Hebrew and English.
-              </div>
-              <div className="pointer-events-none absolute end-3 top-3 flex flex-col items-center">
-                <MambaGlobe busy={busy} beat={pulse} calm className="h-20 w-20" />
-                <span className="text-[12px] text-muted">{busy ? "thinking…" : "listening"}</span>
-              </div>
             </div>
+            <p className="shrink-0 border-t border-edge px-4 py-2.5 text-[12.5px] leading-relaxed text-muted">
+              Each dot is one indexed document chunk, coloured by its document. Dots closer together mean similar meaning, across Hebrew and English.
+            </p>
           </Card>
 
           {usage && <VitalSigns u={usage} />}
 
           <Card className="shrink-0">
-            <div className="flex items-stretch gap-1.5 p-2.5">
+            <div className="flex items-stretch gap-2 p-3">
               {PIPELINE.map((p, i) => {
                 const on = activeStep === p.step;
                 const done = activeStep && PIPELINE.findIndex((x) => x.step === activeStep) > i;
                 return (
-                  <div key={p.step} className="flex min-w-0 flex-1 items-center gap-1.5" title={p.hint}>
+                  <div key={p.step} className="flex min-w-0 flex-1 items-stretch gap-2" title={p.hint}>
                     <div className={cn("min-w-0 flex-1 rounded-md border px-2.5 py-2 transition-colors duration-300",
                       on ? "border-accent/70 bg-panel-2"
                         : done ? "border-edge-2 bg-panel-2" : "border-edge")}>
-                      <div className={cn("truncate text-[13px] font-semibold", on ? "text-accent" : "text-text/85")}>
+                      <div className={cn("wrap-break-word text-[13px] font-semibold", on ? "text-accent" : "text-text/85")}>
                         {i + 1}. {p.label}
                       </div>
-                      <div className="truncate text-[12px] text-muted">{on && last ? last.detail : p.short}</div>
+                      <div className="wrap-break-word text-[12px] text-muted">{on && last ? last.detail : p.short}</div>
                     </div>
-                    {i < PIPELINE.length - 1 && <ChevronRight size={13} className="shrink-0 text-edge-2" />}
+                    {i < PIPELINE.length - 1 && <ChevronRight size={13} className="hidden shrink-0 self-center text-edge-2 min-[1500px]:block" />}
                   </div>
                 );
               })}
@@ -211,12 +209,12 @@ export default function BrainPage() {
         </div>
 
         {/* ----------------------------------------------- senses + abilities */}
-        <div className="flex min-h-0 flex-col gap-2.5">
-          <Card className="flex max-h-[56%] shrink-0 flex-col">
+        <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
+          <Card className="flex shrink-0 flex-col">
             <CardHeader>
               <CardTitle><Radar size={15} className="text-muted" />Senses</CardTitle>
             </CardHeader>
-            <CardContent className="min-h-0 space-y-2 overflow-y-auto">
+            <CardContent className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="label">Systems it reads</span>
                 <span className="text-[12px] text-muted">
@@ -227,7 +225,7 @@ export default function BrainPage() {
                 <div className="rounded-md border border-crit/40 bg-crit/10 px-2.5 py-1.5 text-[11px] text-crit">
                   <p className="font-semibold">Integration config problems</p>
                   {integ.config_errors.map((e, i) => (
-                    <p key={i} className="truncate font-mono text-[10px]" title={typeof e === "string" ? e : `${e.file ?? ""} ${e.error ?? ""}`}>
+                    <p key={i} className="wrap-break-word font-mono text-[10px]" title={typeof e === "string" ? e : `${e.file ?? ""} ${e.error ?? ""}`}>
                       {typeof e === "string" ? e : `${e.file ?? ""}: ${e.error ?? ""}`}
                     </p>
                   ))}
@@ -242,9 +240,9 @@ export default function BrainPage() {
             </CardContent>
           </Card>
 
-          <Card className="flex min-h-0 flex-1 flex-col">
+          <Card className="flex shrink-0 flex-col">
             <CardHeader><CardTitle><Wrench size={15} className="text-muted" />Abilities</CardTitle><span className="text-[12px] text-muted">{toolGroups.reduce((n, g) => n + g.tools.length, 0)} tools</span></CardHeader>
-            <CardContent className="min-h-0 flex-1 overflow-y-auto">
+            <CardContent>
               {toolGroups.map((g) => (
               <div key={g.title} className="mb-2.5 last:mb-0">
               {toolGroups.length > 1 && <div className={cn("label mb-1.5 text-[12px]", g.off && "opacity-50")}>{g.title}{g.off ? " · off" : ""}</div>}
@@ -263,7 +261,7 @@ export default function BrainPage() {
             </CardContent>
           </Card>
 
-          <Card className="flex h-[18%] min-h-28 flex-col">
+          <Card className="flex min-h-44 flex-1 flex-col">
             <CardHeader>
               <CardTitle><Activity size={15} className="text-muted" />Live activity</CardTitle>
               {status?.feedback_7d && status.feedback_7d.rated > 0 && (
@@ -277,7 +275,7 @@ export default function BrainPage() {
               {trace.slice(-20).reverse().map((t, i) => (
                 <li key={i} className={cn("flex gap-2 rounded px-1", i === 0 && "bg-accent/5")}>
                   <span className={cn("w-16 shrink-0", i === 0 ? "text-text" : "text-muted")}>{t.step}</span>
-                  <span className="min-w-0 flex-1 truncate text-text/80" dir="auto" title={t.detail}>{t.detail}</span>
+                  <span className="min-w-0 flex-1 wrap-break-word text-text/80" dir="auto" title={t.detail}>{t.detail}</span>
                 </li>
               ))}
             </ol>
@@ -303,8 +301,8 @@ function ConnectorRow({ c }: { c: Conn }) {
       <Dot state={connState(c)} />
       <Icon size={13} className="shrink-0 text-muted" />
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[14px]">{c.name}</div>
-        <div className="truncate text-[12.5px] text-muted">{c.host}</div>
+        <div className="wrap-break-word text-[14px]">{c.name}</div>
+        <div className="wrap-break-word text-[12.5px] text-muted">{c.host}</div>
       </div>
       <span className="shrink-0 font-mono text-[11.5px] text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
     </div>
@@ -324,11 +322,11 @@ function IntegrationRow({ it, sites }: { it: Integration; sites: Conn[] }) {
         <Dot state={state} />
         <Icon size={15} className="shrink-0 text-muted" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 truncate text-[14px]">
+          <div className="flex items-center gap-1.5 wrap-break-word text-[14px]">
             {it.title}
             {!it.builtin && <span className="rounded border border-edge-2 px-1 text-[10.5px] text-muted">config</span>}
           </div>
-          <div className="truncate text-[12.5px] text-muted">{one ? one.host : it.kind}</div>
+          <div className="wrap-break-word text-[12.5px] text-muted">{one ? one.host : it.kind}</div>
         </div>
         <span className="shrink-0 text-end font-mono text-[11.5px] text-muted">
           {!it.enabled ? "off" : one?.last_run ? timeAgo(one.last_run) : `${it.tools.length} tool${it.tools.length === 1 ? "" : "s"}`}
@@ -339,7 +337,7 @@ function IntegrationRow({ it, sites }: { it: Integration; sites: Conn[] }) {
           {sites.map((c) => (
             <div key={c.name} className="flex items-center gap-2 text-[12.5px]" title={c.status || ""}>
               <Dot state={connState(c)} />
-              <span className="min-w-0 flex-1 truncate"><b className="font-semibold">{c.name.replace(/^APIC /, "")}</b> <span className="font-mono text-muted">{c.host}</span></span>
+              <span className="min-w-0 flex-1 wrap-break-word"><b className="font-semibold">{c.name.replace(/^APIC /, "")}</b> <span className="font-mono text-muted">{c.host}</span></span>
               <span className="font-mono text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
             </div>
           ))}
@@ -404,7 +402,7 @@ function Vital({ label, value, sub, tone }: { label: string; value: number | str
       <div className="text-[12px] text-muted">{label}</div>
       <div className="flex items-baseline gap-1.5">
         <span className={cn("text-[19px] font-semibold tabular-nums", tone === "crit" ? "text-crit" : tone === "warn" ? "text-major" : "text-text")}>{value}</span>
-        <span className="truncate text-[12px] text-muted">{sub}</span>
+        <span className="wrap-break-word text-[12px] text-muted">{sub}</span>
       </div>
     </div>
   );
@@ -413,7 +411,7 @@ function Vital({ label, value, sub, tone }: { label: string; value: number | str
 function Kpi({ label, value, title }: { label: string; value: number | string; title?: string }) {
   return (
     <div className="min-w-0 rounded-md border border-edge bg-panel-2 px-3 py-2" title={title}>
-      <div className="truncate text-[12px] text-muted">{label}</div>
+      <div className="wrap-break-word text-[12px] text-muted">{label}</div>
       <div className="mt-0.5 text-[22px] font-semibold leading-7 tabular-nums text-text">{value}</div>
     </div>
   );

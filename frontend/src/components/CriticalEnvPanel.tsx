@@ -75,7 +75,7 @@ function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
         {inc.anchors.length > 0 && (
           <div className="flex w-full flex-wrap gap-1">
             {inc.anchors.slice(0, 4).map((x) => (
-              <span key={x} className="truncate rounded border border-edge-2 px-1.5 py-px font-mono text-[10.5px] text-text/75" title="shared by these alerts">{x}</span>
+              <span key={x} className="wrap-break-word rounded border border-edge-2 px-1.5 py-px font-mono text-[10.5px] text-text/75" title="shared by these alerts">{x}</span>
             ))}
           </div>
         )}
@@ -96,7 +96,7 @@ function TriggerLine({ t }: { t: IncidentTrigger }) {
         <p className="text-text/90">
           <span className="text-major">Possible trigger:</span> {t.what}
         </p>
-        <p className="truncate text-muted">
+        <p className="wrap-break-word text-muted">
           {ACTION[t.action] ?? t.action} by <span className="text-text/80">{t.user}</span>
           {" · "}{t.minutes_before} min before{t.site ? ` · ${t.site}` : ""}
           {t.change && <span className="font-mono text-[10px]"> · {t.change}</span>}
@@ -123,10 +123,10 @@ function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
         <span className="ms-auto text-[11.5px] capitalize" title="severity">{a.severity}</span>
       </p>
       <p className="mt-1.5 ps-[18px] text-[13px] leading-snug text-text/80" dir="auto">{a.detail}</p>
-      {a.object_dn && <p className="mt-1 truncate ps-[18px] font-mono text-[11px] text-muted" title={a.object_dn}>{a.object_dn}</p>}
+      {a.object_dn && <p className="mt-1 wrap-break-word ps-[18px] font-mono text-[11px] text-muted" title={a.object_dn}>{a.object_dn}</p>}
       {a.verification && !compact && (
         <p className="mt-1.5 flex items-start gap-1 ps-[18px] text-[11.5px] leading-snug text-muted" title={a.verification}>
-          <BadgeCheck size={12} className="mt-px shrink-0" /><span className="line-clamp-2">{a.verification}</span>
+          <BadgeCheck size={12} className="mt-px shrink-0" /><span className="">{a.verification}</span>
         </p>
       )}
       {a.seen_before?.[0] && <div className="ps-[18px]"><SeenBeforeLine s={a.seen_before[0]} /></div>}
@@ -141,7 +141,7 @@ function SeenBeforeLine({ s }: { s: NonNullable<Alert["seen_before"]>[number] })
     <p className="mt-1.5 flex items-start gap-1 rounded border border-edge-2 bg-panel px-2 py-1 text-[11.5px] leading-snug text-text/75"
        title={`${s.why}\n${s.title} on ${s.object_dn}\nlast cleared ${s.resolved_at} after ${s.duration_min} min\n${s.fixes.join("\n")}`}>
       <History size={11} className="mt-px shrink-0" />
-      <span className="line-clamp-2">Seen before {s.times}× · last {timeAgo(s.resolved_at)} · {fix}</span>
+      <span className="">Seen before {s.times}× · last {timeAgo(s.resolved_at)} · {fix}</span>
     </p>
   );
 }

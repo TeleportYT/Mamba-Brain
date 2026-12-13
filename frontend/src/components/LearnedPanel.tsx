@@ -85,7 +85,7 @@ export function LearnedPanel({ data, isAdmin, onChange }: { data: Learned; isAdm
           <li key={it.id} className="rounded-lg border border-edge bg-panel-2/60 px-2.5 py-2">
             <div className="flex items-center gap-1.5">
               <KindBadge kind={it.kind} />
-              <span className="truncate font-mono text-[10px] text-muted">{SOURCE[it.source] ?? it.source}</span>
+              <span className="wrap-break-word font-mono text-[10px] text-muted">{SOURCE[it.source] ?? it.source}</span>
               <span className={cn("ms-auto shrink-0 font-mono text-[10px]", it.used_in_answers ? "text-accent" : "text-muted")}
                     title="answers that cited this">used {it.used_in_answers}×</span>
             </div>

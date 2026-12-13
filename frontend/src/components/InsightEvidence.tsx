@@ -28,7 +28,7 @@ function Recurring({ e, cls }: { e: Ev; cls: string }) {
     <div className={cls}>
       <div className="flex items-baseline justify-between font-mono text-[10.5px]">
         <span><span className="text-sm font-semibold text-text">{num(e.times) ?? times.length}×</span> <span className="text-muted">in {days} days</span></span>
-        {typeof e.object === "string" && <span className="truncate ps-2 text-accent-2/90" title={e.object}>{e.object}</span>}
+        {typeof e.object === "string" && <span className="wrap-break-word ps-2 text-accent-2/90" title={e.object}>{e.object}</span>}
       </div>
       <svg viewBox="0 0 200 18" className="mt-1 h-[18px] w-full" aria-label={`raised ${times.length} times`}>
         <line x1="4" x2="196" y1="9" y2="9" stroke="var(--color-edge-2)" strokeWidth="1" />
@@ -52,7 +52,7 @@ function Trend({ e, cls }: { e: Ev; cls: string }) {
   const up = now >= then;
   return (
     <div className={cn(cls, "flex items-center gap-2 font-mono text-[11px]")}>
-      <span className="truncate text-muted">{String(e.metric ?? "")}{e.scope ? ` · ${e.scope}` : ""}</span>
+      <span className="wrap-break-word text-muted">{String(e.metric ?? "")}{e.scope ? ` · ${e.scope}` : ""}</span>
       <span className="ms-auto text-muted">{fmt(then)}</span>
       <ArrowRight size={11} className="text-muted" />
       <span className="text-sm font-semibold text-text">{fmt(now)}</span>
@@ -94,8 +94,8 @@ function Unplanned({ e, cls }: { e: Ev; cls: string }) {
         {changes.slice(0, 3).map((c, i) => (
           <li key={i} className="flex gap-2 font-mono text-[10px]">
             <span className="w-[86px] shrink-0 text-muted">{c.at ? when(c.at) : ""}</span>
-            <span className="w-20 shrink-0 truncate text-text/80">{c.user}</span>
-            <span className="min-w-0 truncate text-muted" title={c.what ?? c.descr}>{c.what ?? c.descr}</span>
+            <span className="w-20 shrink-0 wrap-break-word text-text/80">{c.user}</span>
+            <span className="min-w-0 wrap-break-word text-muted" title={c.what ?? c.descr}>{c.what ?? c.descr}</span>
           </li>
         ))}
         {changes.length > 3 && <li className="font-mono text-[10px] text-muted">+{changes.length - 3} more</li>}
