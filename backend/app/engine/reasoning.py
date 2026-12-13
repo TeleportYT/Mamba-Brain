@@ -268,6 +268,8 @@ def _since(hours: int) -> str:
 
 
 _NODE_IN_DN = re.compile(r"/node-(\d+)/")
+_EDGE_NODE = re.compile(r"\bnode-(\d+(?:-\d+)?)\b")  # node-201, or a vPC pair node-101-102
+_SITE_PREFIX = re.compile(r"^([\w.-]+): ")
 
 
 def _site(x: Any) -> str:
@@ -503,6 +505,7 @@ class Reasoner:
 
     async def add_edge(self, name_contains: str = "", site: str = "") -> list[Evidence]:
         e = await self._read("edge", self.apic.edge)
+        e = await self._name_edge_nodes(e)
 
         def keep(row: dict) -> bool:
             if site and row.get("site", "").lower() != site.lower():
@@ -514,7 +517,7 @@ class Reasoner:
         outs = [x for x in e["l3outs"] if keep(x)]
         # BGP peers on the border leaves of the matching L3Outs belong to the answer even if their row doesn't match
         nodes = {(o["site"], p.split()[0]) for o in outs for p in o["paths"]}
-        peers = [p for p in e["bgp_peers"] if keep(p) or (p["site"], p["node"]) in nodes]
+        peers = [p for p in e["bgp_peers"] if keep(p) or (p["site"], p["node"].split()[0]) in nodes]
         for o in outs[:MAX_ROWS]:
             lines.append(f"L3Out {o['tenant']}/{o['l3out']} ({o['site']}) VRF {o['vrf']}"
                          + (f" - {o['descr']}" if o["descr"] else "") + ": " + "; ".join(o["paths"] or ["no paths"]))
@@ -529,6 +532,31 @@ class Reasoner:
         return [self._add("live", "Fabric edge (L3Outs, BGP, service graphs, PBR)"
                           + (f" - {name_contains}" if name_contains else ""), "\n".join(lines), system="apic",
                           problems=problems)]
+
+    async def _name_edge_nodes(self, e: dict) -> dict:
+        """APIC paths and BGP entries carry node ids only (node-201); the team knows leaves by name. Put the
+        name next to the id (node-201 border-leaf-201) so answers name the switch and a name filter matches."""
+        try:
+            nodes = await self._read("nodes", self.apic.fabric_nodes)
+        except Exception as exc:  # names are a nicety; the edge data still stands
+            log.debug("node names for edge: %s", exc)
+            return e
+        names = {(_site(n), str(n["id"])): n["name"] for n in nodes if n.get("name")}
+
+        def label(text: str, site: str) -> str:
+            def sub(m: re.Match) -> str:
+                got = [names.get((site, i)) for i in m.group(1).split("-")]
+                return f"{m.group(0)} {'/'.join(got)}" if all(got) else m.group(0)
+            return _EDGE_NODE.sub(sub, text)
+
+        out = {k: [dict(r) for r in v] if k != "problems" else list(v) for k, v in e.items()}
+        for o in out.get("l3outs", []):
+            o["paths"] = [label(p, o.get("site", "")) for p in o.get("paths", [])]
+        for p in out.get("bgp_peers", []):
+            p["node"] = label(p.get("node", ""), p.get("site", ""))
+        out["problems"] = [label(p, m.group(1) if (m := _SITE_PREFIX.match(p)) else "")
+                           for p in out.get("problems", [])]
+        return out
 
     async def add_vmm(self, name_contains: str = "", view: str = "summary", site: str = "") -> list[Evidence]:
         v = await self._read("vmm", self.apic.vmm)

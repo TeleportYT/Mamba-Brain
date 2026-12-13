@@ -65,3 +65,19 @@ async def test_contract_reports_edge_counts_only():
     assert rows and all(r.status == contract.OK for r in rows)
     dc1 = next(r for r in rows if "DC1" in r.system)
     assert dc1.count == 5 and "10.255" not in repr(dc1)
+
+
+async def test_edge_names_the_border_leaves_and_filters_by_name():
+    """APIC gives node ids only; the team asks by switch name ("BGP on border-leaf-201?")."""
+    from app.db import session_scope
+    from app.engine.reasoning import Reasoner, close_clients
+
+    async with session_scope() as s:
+        r = Reasoner(s)
+        try:
+            [ev] = await r.add_edge(name_contains="border-leaf-201")
+        finally:
+            await close_clients(r)
+    assert "node-201 border-leaf-201 eth1/48" in ev.body
+    assert "BGP node-201 border-leaf-201 (DC1, PROD:VRF_PROD) peer 10.255.10.2 ebgp: established" in ev.body
+    assert "on node-202 border-leaf-202 (PROD:VRF_PROD) is idle" in ev.body
