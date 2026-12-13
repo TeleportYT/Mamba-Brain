@@ -52,6 +52,9 @@ _RULES = """Rules:
 - Use ONLY the numbered evidence. Cite as [S#] for documents, [L#] for live read-only state and [C#] for
   pre-flight checks. If the evidence is insufficient, say exactly what is missing and which read-only check
   would settle it. Never present a fact about the live environment that is not in the evidence.
+- Documents show their scope in the title: product/version, and for team knowledge confidence, applies_to and
+  last_verified. Prefer the version that matches the live system. Say so when you rely on a hypothesis, on an
+  item due for re-check, or on a doc for another version or site; live state wins over all of them.
 - Always surface: missing rollback steps, asymmetric routing risk, contract provider/consumer mismatches,
   single-member pools / no redundancy, expiring certificates, and drift between docs and live state.
 - You are READ-ONLY. Never claim you changed anything. You may propose a change plan for a human to execute,
@@ -428,7 +431,8 @@ class Reasoner:
             if h.score < 0.05 or h.chunk_id in known:
                 continue
             loc = ", ".join(f"{k} {v}" for k, v in h.meta.items()
-                            if k in ("heading", "slide", "page", "table", "product", "version"))
+                            if k in ("heading", "slide", "page", "table", "product", "version", "confidence",
+                                     "applies_to", "last_verified"))
             out.append(self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
                                  path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3)))
         return out

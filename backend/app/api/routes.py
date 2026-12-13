@@ -22,8 +22,6 @@ from app.db import get_session, session_scope
 from app.engine import critical_triage as triage
 from app.engine.reasoning import Reasoner, _language, close_clients
 from app.events import audit, get_bus
-from app.ingestion.embedder import upsert_document
-from app.ingestion.parsers import ParsedDoc, Section, detect_language
 from app.jobs import JOBS
 from app.models import (
     Alert,
@@ -477,6 +475,8 @@ async def list_proposals(status: ProposalStatus = ProposalStatus.pending, _: Pri
 class ReviewIn(BaseModel):
     note: str = ""
     content: str | None = None  # admin may edit before approving
+    confidence: str | None = None  # verified | observed | hypothesis
+    applies_to: list[str] | None = None
 
 
 @router.post("/memory/proposals/{pid}/{decision}")
@@ -488,23 +488,26 @@ async def review_proposal(pid: int, decision: str, body: ReviewIn | None = None,
     body = body or ReviewIn()
     if decision not in ("approve", "reject"):
         raise HTTPException(400, "approve | reject")
+    from app.engine import learning
+
     p.status = ProposalStatus.approved if decision == "approve" else ProposalStatus.rejected
     p.reviewed_by, p.review_note, p.reviewed_at = admin.username, body.note, utcnow()
     if body.content:
         p.content = body.content
+    if p.status == ProposalStatus.approved:
+        try:
+            learning.set_trust(p, body.confidence, body.applies_to)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if not learning.tag_value(p.tags, "confidence"):  # items staged before trust tags existed
+            learning.set_trust(p, learning.confidence_of(p))
     session.add(p)
     await session.commit()
     from app.engine import gaps
 
     await gaps.on_review(session, p.tags, p.status == ProposalStatus.approved, admin.username)
     if p.status == ProposalStatus.approved:
-        import hashlib
-
-        parsed = ParsedDoc("memory", f"Team insight #{p.id} ({p.submitted_by})", [Section(p.content, {"tags": p.tags})],
-                           detect_language(p.content))
-        doc = Document(path=f"memory://proposal/{p.id}", sha256=hashlib.sha256(p.content.encode()).hexdigest(),
-                       doc_type="memory", title=parsed.title, language=parsed.language, size_bytes=len(p.content))
-        await upsert_document(session, doc, parsed)
+        await learning.index_item(session, p)
     await audit(session, admin.username, f"memory.{decision}", str(pid))
     return p
 
@@ -514,6 +517,8 @@ class TeachIn(BaseModel):
     content: str
     kind: str = "fact"  # fact | procedure | preference | lesson
     tags: list[str] = []
+    confidence: str = "observed"  # verified (checked on the system) | observed | hypothesis
+    applies_to: list[str] = []  # e.g. ["DC2", "APIC 6.0"]; empty = everywhere
 
 
 @router.post("/knowledge/teach")
@@ -523,8 +528,11 @@ async def teach(body: TeachIn, user: Principal = Depends(current_user), session:
 
     if body.kind not in learning.KINDS:
         raise HTTPException(400, f"kind must be one of {', '.join(learning.KINDS)}")
+    if body.confidence not in learning.CONFIDENCE:
+        raise HTTPException(400, f"confidence must be one of {', '.join(learning.CONFIDENCE)}")
     try:
-        p = await learning.stage(session, body.content, body.kind, "taught", user.username, body.tags)
+        p = await learning.stage(session, body.content, body.kind, "taught", user.username, body.tags,
+                                 confidence=body.confidence, applies_to=body.applies_to)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     await get_bus().publish("memory.proposed", {"id": p.id, "by": user.username})
@@ -619,6 +627,29 @@ async def knowledge_retire(pid: int, body: RetireIn | None = None, admin: Princi
     if not p:
         raise HTTPException(404, "no approved knowledge item with that id")
     await audit(session, admin.username, "knowledge.retire", str(pid))
+    return p
+
+
+class VerifyIn(BaseModel):
+    confidence: str | None = None
+    applies_to: list[str] | None = None
+    note: str = ""
+
+
+@router.post("/knowledge/{pid}/verify")
+async def knowledge_verify(pid: int, body: VerifyIn | None = None, admin: Principal = Depends(require_admin),
+                           session: AsyncSession = Depends(get_session)):
+    """Re-checked and still true: resets its "to re-check" clock; optionally change confidence or scope."""
+    from app.engine import learning
+
+    body = body or VerifyIn()
+    try:
+        p = await learning.verify(session, pid, admin.username, body.confidence, body.applies_to, body.note)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not p:
+        raise HTTPException(404, "no approved knowledge item with that id")
+    await audit(session, admin.username, "knowledge.verify", str(pid), confidence=learning.confidence_of(p))
     return p
 
 
