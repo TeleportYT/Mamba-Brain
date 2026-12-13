@@ -1,0 +1,4 @@
+[
+  {"app": "card-switch", "tenant": "ORION", "vip": "10.20.1.10", "owner": "payments squad", "community": "AppC0mmunityX"},
+  {"app": "payroll-ui", "tenant": "HELIX", "vip": "10.30.1.10", "owner": "hr apps"}
+]

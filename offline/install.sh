@@ -41,7 +41,7 @@ done < "$BUNDLE/images/IMAGES.txt"
 echo "==> installing to $DEST"
 mkdir -p "$DEST"
 tar -xzf "$BUNDLE/mamba-brain-src.tar.gz" -C "$DEST" --strip-components=1
-mkdir -p "$DEST/models"
+mkdir -p "$DEST/models" "$DEST/imports"  # imports/: on-prem data to index (kept on upgrade)
 cp -rn "$BUNDLE/models/." "$DEST/models/"
 # Docling's models follow the Docling version in this release's image: refresh them on upgrade
 [[ -d "$BUNDLE/models/docling" ]] && mkdir -p "$DEST/models/docling" && cp -r "$BUNDLE/models/docling/." "$DEST/models/docling/"

@@ -56,6 +56,15 @@ def detect_language(text: str) -> str:
 
 def parse(filename: str, data: bytes) -> ParsedDoc:
     ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    base = re.split(r"[\\/]", filename)[-1].lower()
+    from app.ingestion import data_parsers, glossary
+
+    if base in glossary.NAMES:
+        return parse_glossary(filename, data)
+    if ext in data_parsers.DATA:
+        doc = data_parsers.parse_data(ext, data, filename)
+        doc.language = detect_language(doc.full_text[:20000])
+        return doc
     fn = {".docx": parse_docx, ".pptx": parse_pptx, ".vsdx": parse_vsdx, ".pdf": parse_pdf,
           ".txt": parse_txt, ".md": parse_md, ".markdown": parse_md}.get(ext)
     if fn is None:
@@ -252,7 +261,9 @@ def parse_txt(data: bytes, filename: str = "") -> ParsedDoc:
 # Front-matter keys copied onto every chunk, so search results can say which product and version a passage is
 # about. Mamba-Knowledge uses vendor/product/version/doc_type/source_url; team pages may add applies_to etc.
 MD_META_KEYS = ("vendor", "product", "version", "doc_type", "source_url", "applies_to", "confidence",
-                "last_verified", "area", "product_id", "versions")
+                "last_verified", "area", "product_id", "versions",
+                # a page can scope itself like an import folder's _mamba.yaml does
+                "site", "environment", "tenant", "network", "application", "owner")
 _FRONT = re.compile(r"\A\ufeff?---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.S)
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$")
 _FENCE = re.compile(r"^[ \t]*(```|~~~)")
@@ -317,6 +328,16 @@ def parse_md(data: bytes, filename: str = "") -> ParsedDoc:
         buf.append(line)
     flush()
     return ParsedDoc("md", title or _stem(filename), sections or [Section("", base)])
+
+
+# -------------------------------------------------------------- glossary --- #
+def parse_glossary(filename: str, data: bytes) -> ParsedDoc:
+    """A site glossary file is searchable too: one short section per term ("ORION: tenant, payments ...")."""
+    from app.ingestion.glossary import parse_file
+
+    terms, _ = parse_file(re.split(r"[\\/]", filename)[-1], data)
+    sections = [Section(t.line(), {"glossary": t.kind}) for t in terms]
+    return ParsedDoc("glossary", "Site glossary", sections or [Section("")], "en")
 
 
 def decode_text(data: bytes) -> str:

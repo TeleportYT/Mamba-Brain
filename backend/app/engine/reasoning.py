@@ -457,10 +457,16 @@ class Reasoner:
             if "version_fit" in h.meta:
                 products.add(versions.product_of(h.meta))
             loc = ", ".join(f"{k} {v}" for k, v in h.meta.items()
-                            if k in ("heading", "slide", "page", "table", "product", "version", "version_fit",
-                                     "confidence", "applies_to", "last_verified"))
+                            if k in ("heading", "slide", "page", "table", "sheet", "rows", "lines", "key",
+                                     "product", "version", "version_fit", "confidence", "applies_to",
+                                     "last_verified", "site", "environment", "tenant", "network", "application"))
             out.append(self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
                                  path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3)))
+        from app.ingestion import glossary
+
+        named = glossary.get().find(query)  # what the site's own names in the question mean
+        if named and not any(e.title == "Site glossary" for e in self.evidence):
+            out.append(self._add("doc", "Site glossary", "\n".join(t.line() for t in named[:12]), path="glossary"))
         lines = [f"{versions.NAMES.get(p, p)}: {', '.join(raw[p])}" for p in sorted(products) if raw.get(p)]
         if lines and not any(e.title == "Live software versions" for e in self.evidence):
             out.append(self._add("live", "Live software versions", "\n".join(lines), system="versions"))

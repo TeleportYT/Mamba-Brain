@@ -127,6 +127,11 @@ class Settings(BaseSettings):
     # The offline vendor/standards knowledge pack (Mamba-Knowledge repo), shipped in the bundle and mounted
     # read-only. Indexed next to the team's own documents; skipped when the folder is missing or empty.
     knowledge_pack_dir: str = "/knowledge-pack"
+    # On-prem data brought into the closed network (docs, configs, exports, logs), mounted read-only and indexed
+    # with the share. `_mamba.yaml` in a folder scopes its files (tenant, environment, ...); `glossary.yaml`
+    # anywhere in it says what the site's names mean. See app/ingestion/onprem.py and docs/ONPREM-DATA.md.
+    import_dir: str = "/imports"
+    glossary_file: str = ""  # an extra glossary outside the import folder (optional)
     # Learned knowledge not re-confirmed for this many days is flagged "to re-check" (0 = never).
     knowledge_stale_days: int = 180
     # How long the live product versions (APIC, Avi, vCenter) used to prefer matching docs are cached.

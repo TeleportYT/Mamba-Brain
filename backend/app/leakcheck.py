@@ -10,6 +10,7 @@ Two kinds of check:
 * Denylist (optional): a file of regexes, one per line (`#` comments), with the REAL names that must never
   appear off-site: site and fabric names, APIC/Avi hostnames, tenant and customer names, internal domains,
   real subnets. It lives only on your PC or on-prem, never in git (a CI secret can hold a copy).
+  On-prem, every name in the site glossary (app.ingestion.glossary) is added to it automatically.
 
 Hits are reported as file:line and the entry NUMBER only, never the matched text, so the report itself
 can't leak. Office files (docx, pptx, vsdx) and PDFs are checked through the same parsers as indexing.
@@ -55,11 +56,26 @@ class Hit:
         return f"{self.path}:{self.line}: {self.rule}"
 
 
-def load_denylist(path: str | None = None) -> list[re.Pattern[str]]:
-    """Regexes from the denylist file (MAMBA_DENYLIST_FILE). Missing file = no denylist."""
-    path = path or os.environ.get("MAMBA_DENYLIST_FILE", "")
-    if not path or not Path(path).expanduser().is_file():
+def glossary_denylist() -> list[re.Pattern[str]]:
+    """Every name and alias in the site glossary (on-prem, in the import folder): real names by definition, so they
+    are on the denylist without anyone copying them there. Terms marked `public: true` (generic words) are not."""
+    try:
+        from app.ingestion import glossary
+
+        terms = glossary.load().terms
+    except Exception:  # no settings / no import folder (a dev PC): nothing to add
         return []
+    return [re.compile(rf"(?<![\w-]){re.escape(v)}(?![\w-])", re.IGNORECASE)
+            for t in terms if not t.public for v in t.variants if len(v.strip()) >= 2]
+
+
+def load_denylist(path: str | None = None, glossary: bool = True) -> list[re.Pattern[str]]:
+    """Regexes from the denylist file (MAMBA_DENYLIST_FILE), then the site glossary's names (entries after the
+    file's are glossary names, in glossary order). Missing file and no glossary = no denylist."""
+    path = path or os.environ.get("MAMBA_DENYLIST_FILE", "")
+    extra = glossary_denylist() if glossary else []
+    if not path or not Path(path).expanduser().is_file():
+        return extra
     out = []
     for n, raw in enumerate(Path(path).expanduser().read_text(encoding="utf-8").splitlines(), 1):
         s = raw.strip()
@@ -69,7 +85,7 @@ def load_denylist(path: str | None = None) -> list[re.Pattern[str]]:
             out.append(re.compile(s, re.IGNORECASE))
         except re.error as exc:
             raise ValueError(f"denylist line {n} is not a valid regex: {exc}") from exc
-    return out
+    return out + extra
 
 
 def scan_text(text: str, deny: list[re.Pattern[str]], path: str = "<text>", secrets: bool = True) -> list[Hit]:

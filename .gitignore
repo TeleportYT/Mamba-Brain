@@ -12,6 +12,12 @@ openbao/runtime/
 .DS_Store
 .env.dev
 /knowledge-pack/
+# on-prem data and the site glossary: real names, never in git
+/imports/
+glossary.yaml
+glossary.yml
+glossary.csv
+!backend/tests/fixtures/**/glossary.yaml
 # real names for app.leakcheck: never commit
 *denylist*.txt
 .denylist
