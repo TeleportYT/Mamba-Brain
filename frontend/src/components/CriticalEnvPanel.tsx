@@ -1,5 +1,7 @@
 "use client";
-import { BadgeCheck, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { BadgeCheck, ChevronDown, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
+import { SevCounts, SevPill, sevKey, sevSurface, sevVar, type Sev } from "@/components/ui/severity";
 import type { Alert, Incident, IncidentTrigger } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn, timeAgo } from "@/lib/utils";
@@ -10,7 +12,6 @@ const SRC = {
   grafana: { icon: Activity, label: "GRAFANA" },
 } as const;
 
-const STRIPE: Record<string, string> = { critical: "crit", major: "major", minor: "warn", warning: "warn", info: "info" };
 const ORDER: Record<string, number> = { critical: 0, major: 1, minor: 2, warning: 3, info: 4 };
 const ACTION: Record<string, string> = { creation: "created", modification: "changed", deletion: "deleted" };
 
@@ -34,23 +35,28 @@ function buildRows(alerts: Alert[], incidents: Incident[]): Row[] {
 }
 
 export function CriticalEnvPanel({ alerts, counts, incidents = [] }: { alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[] }) {
-  const rows = buildRows(alerts, incidents);
-  const crit = alerts.filter((a) => a.severity === "critical").length;
-  const groups = rows.filter((r) => r.kind === "incident").length;
+  const [filter, setFilter] = useState<Sev | null>(null);
+  const all = buildRows(alerts, incidents);
+  const rows = filter ? all.filter((r) => (r.kind === "alert" ? [r.alert] : r.members).some((a) => sevKey(a.severity) === filter)) : all;
+  const bySev: Partial<Record<Sev, number>> = {};
+  for (const a of alerts) bySev[sevKey(a.severity)] = (bySev[sevKey(a.severity)] ?? 0) + 1;
+  const groups = all.filter((r) => r.kind === "incident").length;
   return (
     <Card className="flex h-full min-h-0 flex-col">
-      <CardHeader className="flex-col items-start justify-center gap-1">
-        <CardTitle>Critical environment</CardTitle>
-        <div className="flex gap-3 text-[12.5px] text-muted">
-          <span className={crit ? "text-crit" : ""}>{crit} critical</span>
-          {groups > 0 && <span title="Alerts grouped because they share an object or a recent change">{groups} linked</span>}
-          <span title="Flapping alerts suppressed before they reach this list">{counts.suppressed ?? 0} flaps suppressed</span>
+      <CardHeader className="flex-col items-start justify-center gap-2 py-3">
+        <div className="flex w-full items-baseline gap-2">
+          <CardTitle>Critical environment</CardTitle>
+          <span className="ms-auto text-[12px] text-muted">
+            {groups > 0 && <span title="Alerts grouped because they share an object or a recent change">{groups} linked · </span>}
+            <span title="Flapping alerts suppressed before they reach this list">{counts.suppressed ?? 0} flaps suppressed</span>
+          </span>
         </div>
+        <SevCounts counts={bySev} active={filter} onToggle={setFilter} />
       </CardHeader>
-      <CardContent className="flex-1 space-y-2.5 overflow-y-auto">
-        {rows.length === 0 && (
+      <CardContent className="flex-1 space-y-2 overflow-y-auto">
+        {all.length === 0 && (
           <div className="flex flex-col items-center gap-2 py-16 text-center text-muted">
-            <ShieldCheck className="text-accent" />
+            <ShieldCheck className="text-ok" />
             <p className="text-xs">No verified critical alerts.</p>
             <p className="text-[11px]">{counts.pending ?? 0} pending verification</p>
           </div>
@@ -64,25 +70,32 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [] }: { alerts: A
 }
 
 function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
+  const [open, setOpen] = useState(false);
   const top = members[0].severity;
   return (
-    <div className={cn("rounded-md border p-2", top === "critical" ? "border-crit/25" : "border-edge-2")}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1.5 pb-1.5 pt-0.5">
-        <Link2 size={12} className="text-muted" />
-        <span className="text-[13px] font-semibold text-text/90">Incident</span>
-        <span className="font-mono text-[10px] text-muted">{members.length} alert{members.length > 1 ? "s" : ""}</span>
-        <span className="ms-auto font-mono text-[10px] text-muted" title={`started ${inc.started}`}>{timeAgo(inc.started)}</span>
-        {inc.anchors.length > 0 && (
-          <div className="flex w-full flex-wrap gap-1">
-            {inc.anchors.slice(0, 4).map((x) => (
-              <span key={x} className="wrap-break-word rounded border border-edge-2 px-1.5 py-px font-mono text-[10.5px] text-text/75" title="shared by these alerts">{x}</span>
-            ))}
-          </div>
-        )}
-      </div>
-      {inc.triggers.slice(0, 2).map((t, i) => <TriggerLine key={i} t={t} />)}
-      <div className="mt-1.5 space-y-1.5">
-        {members.map((a) => <AlertCard key={a.id} a={a} compact />)}
+    <div className="sev-stripe rounded-md border ps-1" style={sevSurface(top)}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+              className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2.5 text-start">
+        <Link2 size={13} className="text-muted" />
+        <span className="text-[13.5px] font-semibold">Linked incident</span>
+        <span className="text-[12px] text-muted">{members.length} alerts · {timeAgo(inc.started)}</span>
+        <SevPill severity={top} className="ms-auto" />
+        <ChevronDown size={14} className={cn("text-muted transition-transform", open && "rotate-180")} />
+      </button>
+      {open && (
+        <div className="px-2.5">
+          {inc.anchors.length > 0 && (
+            <div className="mb-1.5 flex flex-wrap gap-1 px-0.5">
+              {inc.anchors.slice(0, 4).map((x) => (
+                <span key={x} className="wrap-break-word rounded border border-edge-2 px-1.5 py-px font-mono text-[10.5px] text-text/75" title="shared by these alerts">{x}</span>
+              ))}
+            </div>
+          )}
+          {inc.triggers.slice(0, 2).map((t, i) => <TriggerLine key={i} t={t} />)}
+        </div>
+      )}
+      <div className="space-y-1.5 px-2 pb-2">
+        {members.map((a) => <AlertCard key={a.id} a={a} nested />)}
       </div>
     </div>
   );
@@ -106,30 +119,42 @@ function TriggerLine({ t }: { t: IncidentTrigger }) {
   );
 }
 
-const DOT: Record<string, string> = { critical: "bg-crit", major: "bg-major", minor: "bg-warn", warning: "bg-warn", info: "bg-info" };
-
-function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
+function AlertCard({ a, nested = false }: { a: Alert; nested?: boolean }) {
+  const [open, setOpen] = useState(false);
   const S = SRC[a.source] ?? SRC.aci;
+  const src = S.label === "ACI" ? "APIC" : S.label[0] + S.label.slice(1).toLowerCase();
+  const seen = a.seen_before?.[0];
   return (
-    <div id={`alert-${a.id}`} style={{ ["--stripe" as string]: `var(--color-${STRIPE[a.severity] ?? "edge-2"})` }}
-         className={cn("sev-stripe rounded-md border bg-panel-2 ps-4 pe-3.5", compact ? "py-2.5" : "py-3",
-           "border-edge")}>
-      <div className="flex items-start gap-2">
-        <span title={a.severity} className={cn("mt-[7px] h-2.5 w-2.5 shrink-0 rounded-full", DOT[a.severity] ?? "bg-muted")} />
-        <p className="min-w-0 flex-1 text-[14px] font-semibold leading-snug" dir="auto">{a.title}</p>
-      </div>
-      <p className="mt-0.5 flex items-center gap-1.5 ps-[18px] text-[12.5px] text-muted">
-        <span title={`first seen ${a.first_seen}`}>{timeAgo(a.first_seen)}</span>·<S.icon size={12} />{S.label === "ACI" ? "APIC" : S.label[0] + S.label.slice(1).toLowerCase()}
-        <span className="ms-auto text-[11.5px] capitalize" title="severity">{a.severity}</span>
-      </p>
-      <p className="mt-1.5 ps-[18px] text-[13px] leading-snug text-text/80" dir="auto">{a.detail}</p>
-      {a.object_dn && <p className="mt-1 wrap-break-word ps-[18px] font-mono text-[11px] text-muted" title={a.object_dn}>{a.object_dn}</p>}
-      {a.verification && !compact && (
-        <p className="mt-1.5 flex items-start gap-1 ps-[18px] text-[11.5px] leading-snug text-muted" title={a.verification}>
-          <BadgeCheck size={12} className="mt-px shrink-0" /><span className="">{a.verification}</span>
-        </p>
+    <div id={`alert-${a.id}`} style={nested ? { ["--stripe" as string]: sevVar(a.severity) } : sevSurface(a.severity)}
+         className={cn("sev-stripe rounded-md border", nested ? "border-edge bg-panel/70" : "")}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+              className="block w-full ps-4 pe-3 py-2.5 text-start">
+        <span className="flex items-start gap-2">
+          <span className="min-w-0 flex-1 text-[13.5px] font-semibold leading-snug" dir="auto">{a.title}</span>
+          {nested
+            ? <span title={a.severity} className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: sevVar(a.severity) }} />
+            : <SevPill severity={a.severity} />}
+        </span>
+        <span className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted">
+          <S.icon size={12} />{src}<span>·</span><span title={`first seen ${a.first_seen}`}>{timeAgo(a.first_seen)}</span>
+          {seen && <><span>·</span><History size={11} /><span title="Seen this before">seen {seen.times}×</span></>}
+          <span className="ms-auto inline-flex items-center gap-0.5 text-[11.5px]">
+            {open ? "Less" : "Details"}<ChevronDown size={13} className={cn("transition-transform", open && "rotate-180")} />
+          </span>
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-1.5 border-t border-edge/70 ps-4 pe-3 pt-2 pb-3">
+          <p className="text-[13px] leading-snug text-text/85" dir="auto">{a.detail}</p>
+          {a.object_dn && <p className="wrap-break-word font-mono text-[11px] text-muted">{a.object_dn}</p>}
+          {a.verification && (
+            <p className="flex items-start gap-1 text-[11.5px] leading-snug text-muted">
+              <BadgeCheck size={12} className="mt-px shrink-0 text-ok" /><span>{a.verification}</span>
+            </p>
+          )}
+          {seen && <SeenBeforeLine s={seen} />}
+        </div>
       )}
-      {a.seen_before?.[0] && <div className="ps-[18px]"><SeenBeforeLine s={a.seen_before[0]} /></div>}
     </div>
   );
 }
@@ -138,7 +163,7 @@ function AlertCard({ a, compact = false }: { a: Alert; compact?: boolean }) {
 function SeenBeforeLine({ s }: { s: NonNullable<Alert["seen_before"]>[number] }) {
   const fix = s.fixes[0] ?? (s.changes_near[0] ? `APIC change before it cleared: ${s.changes_near[0].user} ${s.changes_near[0].ind} ${s.changes_near[0].affected}` : "no fix written down yet");
   return (
-    <p className="mt-1.5 flex items-start gap-1 rounded border border-edge-2 bg-panel px-2 py-1 text-[11.5px] leading-snug text-text/75"
+    <p className="flex items-start gap-1 rounded border border-edge-2 bg-panel px-2 py-1 text-[11.5px] leading-snug text-text/75"
        title={`${s.why}\n${s.title} on ${s.object_dn}\nlast cleared ${s.resolved_at} after ${s.duration_min} min\n${s.fixes.join("\n")}`}>
       <History size={11} className="mt-px shrink-0" />
       <span className="">Seen before {s.times}× · last {timeAgo(s.resolved_at)} · {fix}</span>
