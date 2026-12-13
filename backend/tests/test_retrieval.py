@@ -72,3 +72,11 @@ async def test_golden_retrieval_set(demo_index):
         res = await run(load("demo"), s)
     missed = [(r.query, r.expect) for r in res if not r.ok]
     assert not missed, missed
+
+
+def test_pack_set_includes_the_packs_own_golden_queries(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "knowledge_pack_dir", str(PACK))
+    qs = [q.get("q") or q.get("query") for q in load("pack")["queries"]]
+    assert "GSLB follower site" in qs and len(qs) > 1

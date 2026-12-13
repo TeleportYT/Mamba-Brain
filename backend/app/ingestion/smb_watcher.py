@@ -93,16 +93,15 @@ class LocalSource:
 
 
 class PackSource(LocalSource):
-    """The Mamba-Knowledge pack: like a local folder, minus the repo's own README/manifest files."""
+    """The Mamba-Knowledge pack: its topic folders only. The repo's own files (README, schema docs, page
+    templates, tooling, tests) are not knowledge and would only add noise to search."""
 
-    SKIP_TOP = {"readme.md", "manifest.csv", "sha256sums.txt"}
+    SKIP_DIRS = {"docs", "mcp", "scripts", "templates", "tests", "_raw", "dist"}
 
     def walk(self) -> Iterator[FileInfo]:
         for fi in super().walk():
             rel = Path(fi.path).relative_to(self.root)
-            if len(rel.parts) == 1 and rel.name.lower() in self.SKIP_TOP:
-                continue
-            if any(p.startswith(".") or p in ("scripts", "_raw") for p in rel.parts[:-1]):
+            if len(rel.parts) < 2 or rel.parts[0] in self.SKIP_DIRS or any(p.startswith(".") for p in rel.parts):
                 continue
             yield fi
 

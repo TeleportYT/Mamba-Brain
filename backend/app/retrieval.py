@@ -1,7 +1,8 @@
 """Retrieval checks: golden queries that must keep finding the right document (no model needed).
 
     python -m app.retrieval                 # demo set against whatever is indexed now
-    python -m app.retrieval --set pack      # the Mamba-Knowledge pack (indexed from MAMBA_KNOWLEDGE_PACK_DIR)
+    python -m app.retrieval --set pack      # the Mamba-Knowledge pack (indexed from MAMBA_KNOWLEDGE_PACK_DIR),
+                                            # plus the pack's own tests/golden-queries.json if it has one
     python -m app.retrieval --index DIR     # index DIR (a pack or a docs folder) first, then check
 
 Each query passes when a chunk of the expected document (a path substring, or a list of acceptable ones) is in
@@ -19,6 +20,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.config import get_settings
 from app.db import init_db, session_scope
 from app.ingestion.embedder import search
 
@@ -38,14 +40,22 @@ class Result:
 
 
 def load(name: str) -> dict:
+    """A golden set. `pack` also takes the pack's own tests/golden-queries.json, when the pack ships one."""
     p = Path(name) if name.endswith(".json") else SETS / "retrieval" / f"{name}.json"
-    return json.loads(p.read_text())
+    spec = json.loads(p.read_text())
+    own = Path(get_settings().knowledge_pack_dir) / "tests" / "golden-queries.json"
+    if name == "pack" and own.is_file():
+        extra = json.loads(own.read_text())
+        spec = {**spec, "top": max(int(spec.get("top", 3)), int(extra.get("top", 3))),
+                "queries": spec["queries"] + extra.get("queries", [])}
+    return spec
 
 
 async def run(spec: dict, session) -> list[Result]:
     top = int(spec.get("top", 3))
     out = []
     for q in spec["queries"]:
+        q = {"q": q.get("q") or q["query"], "expect": q["expect"]}  # the pack's own file says "query"
         hits = await search(session, q["q"], k=top)
         want = q["expect"] if isinstance(q["expect"], list) else [q["expect"]]
         rank, via = next(((i + 1, h.via) for i, h in enumerate(hits) if any(w in h.path for w in want)), (0, ""))
