@@ -312,6 +312,13 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
      "and before recommending a fix for a recurring problem.",
      {**_p("", symptom={**_S, "description": "alert title, object/DN, device or symptom in plain words"}),
       "required": ["symptom"]}),
+    ("draft_incident_review", "Draft a blameless postmortem for a PAST incident (an id from seen_before, "
+     "'incident #N') from the recorded facts: timeline, APIC changes before it started, overlapping incidents, "
+     "repeats and fixes, the runbook. It is staged for an admin to approve, never published by itself. Use when "
+     "someone asks for a postmortem, RCA or 'write up what happened'; call seen_before first if you don't have "
+     "the id. Then summarise the draft briefly and say it is waiting for approval.",
+     {**_p("", incident_id={"type": "integer", "description": "the past incident's number"}),
+      "required": ["incident_id"]}),
     ("review_change", "Risk and impact of a PLANNED change, checked against live state (read-only): what it "
      "touches (nodes, ports, EPGs, BDs, contracts, VMs, ESXi hosts, VSs, L3Outs, IPs), what depends on each "
      "target now (redundant BGP path, single-homed hosts, running VMs, pool slack), open alerts, recent changes, "
@@ -775,6 +782,23 @@ class Reasoner:
                           body or "no similar past incident in the last 180 days: this looks new to the team",
                           system="mamba")]
 
+    async def add_postmortem(self, incident_id: int) -> list[Evidence]:
+        from app.engine import postmortem
+
+        try:
+            p, _how = await postmortem.stage(self.session, incident_id, self.asked_by or "the-watcher", self.apic)
+        except KeyError:
+            return [self._add("live", "Postmortem draft", f"no past incident #{incident_id}: find it with seen_before",
+                              system="mamba")]
+        try:
+            from app.events import get_bus
+
+            await get_bus().publish("memory.proposed", {"id": p.id, "by": "the-watcher"})
+        except Exception:  # noqa: S110 - the draft is saved; the live event is a nicety
+            pass
+        return [self._add("live", f"Postmortem draft for incident #{incident_id} (proposal #{p.id}, waiting for "
+                          "admin approval)", p.content[:3500], system="mamba", proposal_id=p.id)]
+
     async def add_gaps(self) -> list[Evidence]:
         from app.engine import gaps
 
@@ -1109,6 +1133,8 @@ class Reasoner:
                 return await self.add_fabric_inventory(s, str(a.get("name_contains", "")))
             case "seen_before":
                 return await self.add_seen_before(str(a.get("symptom", "")))
+            case "draft_incident_review":
+                return await self.add_postmortem(int(a.get("incident_id") or 0))
             case "knowledge_gaps":
                 return await self.add_gaps()
             case "review_change":

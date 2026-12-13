@@ -11,7 +11,7 @@ export const KIND: Record<string, { label: string; icon: typeof Lightbulb; cls: 
   preference: { label: "Preference", icon: Heart, cls: "border-[#c4b5fd]/40 text-[#c4b5fd]", hint: "how the team wants answers" },
   lesson: { label: "Lesson", icon: GraduationCap, cls: "border-major/40 text-major", hint: "what an incident taught us" },
 };
-export const SOURCE: Record<string, string> = { taught: "taught", watcher: "noticed by The Watcher", feedback: "from answer feedback", client: "from a teammate's PC" };
+export const SOURCE: Record<string, string> = { taught: "taught", watcher: "noticed by The Watcher", feedback: "from answer feedback", client: "from a teammate's PC", postmortem: "postmortem draft" };
 
 export const CONFIDENCE: Record<Confidence, { label: string; cls: string; hint: string }> = {
   verified: { label: "verified", cls: "border-accent/50 text-accent", hint: "checked on the real system" },

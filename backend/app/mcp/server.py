@@ -97,6 +97,20 @@ async def search_knowledge(query: str, k: int = 6) -> list[dict]:
 
 
 @mcp.tool(annotations=RO)
+async def get_incident_related(incident_id: int) -> dict:
+    """Everything linked to one past incident: its postmortem (if drafted), the runbooks for it, incidents like it
+    and the APIC changes recorded around it."""
+    from app.engine import postmortem
+
+    await _log("get_incident_related", incident_id=incident_id)
+    async with session_scope() as s:
+        try:
+            return await postmortem.related(s, incident_id)
+        except KeyError:
+            return {"error": f"no past incident #{incident_id}"}
+
+
+@mcp.tool(annotations=RO)
 async def list_integrations() -> dict:
     """The systems The Watcher can read in this deployment (built-in and config-only), and their tools."""
     from app import integrations

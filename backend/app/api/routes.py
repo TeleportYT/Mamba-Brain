@@ -150,6 +150,34 @@ async def incident_resolution(incident_id: int, body: ResolutionIn, user: Princi
     return r
 
 
+@router.post("/history/{incident_id}/postmortem")
+async def incident_postmortem(incident_id: int, user: Principal = Depends(current_user),
+                              session: AsyncSession = Depends(get_session)):
+    """Draft a blameless postmortem from the recorded facts and stage it for an admin (kind lesson, tagged
+    incident:<id>). Running it again refreshes the pending draft instead of adding another."""
+    from app.engine import postmortem
+
+    try:
+        p, how = await postmortem.stage(session, incident_id, user.username)
+    except KeyError:
+        raise HTTPException(404, "no such past incident") from None
+    await audit(session, user.username, "history.postmortem", str(incident_id), proposal=p.id)
+    await get_bus().publish("memory.proposed", {"id": p.id, "by": user.username})
+    return {"proposal": p, "how": how}
+
+
+@router.get("/history/{incident_id}/related")
+async def incident_related(incident_id: int, _: Principal = Depends(current_user),
+                           session: AsyncSession = Depends(get_session)):
+    """Everything linked to one incident: its postmortem, runbooks for it, incidents like it, changes near it."""
+    from app.engine import postmortem
+
+    try:
+        return await postmortem.related(session, incident_id)
+    except KeyError:
+        raise HTTPException(404, "no such past incident") from None
+
+
 @router.post("/webhooks/grafana")
 async def grafana_webhook(request: Request):
     body = await request.body()

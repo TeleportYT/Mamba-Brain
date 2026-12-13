@@ -183,6 +183,8 @@ export const api = {
   history: (q = "") => req<{ incidents: (SeenBefore & { resolution: string; resolved_by: string; source: string })[] }>(`/api/history${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   setResolution: (id: number, text: string) =>
     req(`/api/history/${id}/resolution`, { method: "POST", body: JSON.stringify({ text }) }),
+  draftPostmortem: (id: number) => req<{ proposal: MemoryProposal; how: string }>(`/api/history/${id}/postmortem`, { method: "POST" }),
+  incidentRelated: (id: number) => req<Record<string, unknown>>(`/api/history/${id}/related`),
   changeReviews: () => req<{ reviews: ChangeReviewRow[] }>("/api/change-reviews"),
   changeReview: (id: number) => req<ChangeReviewRow>(`/api/change-reviews/${id}`),
   submitChange: (text: string, title = "", ticket = "", planned_at: string | null = null) =>
