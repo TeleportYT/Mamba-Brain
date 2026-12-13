@@ -44,19 +44,18 @@ export function AppHeader({ page, user, status, onOpen }: {
   const open = (d: DrawerKey) => (onOpen ? onOpen(d) : router.push(`/?open=${d}`));
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-edge bg-panel/80 px-4 backdrop-blur">
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-edge bg-panel px-5">
       <Link href="/" className="flex shrink-0 items-center gap-2.5">
-        <span className="h-2.5 w-2.5 rounded-full bg-ok shadow-[0_0_10px_var(--color-ok)]" />
-        <span className="text-[15px] font-bold tracking-[0.06em] text-text">THE WATCHER</span>
-        <span className="text-muted">•</span>
-        <span className="hidden text-[15px] font-bold tracking-[0.06em] text-text sm:inline">MAMBA L3</span>
+        <WatcherMark />
+        <span className="text-[15px] font-semibold text-text">The Watcher</span>
+        <span className="hidden text-[13px] text-muted sm:inline">Mamba L3</span>
       </Link>
       <div className="hidden shrink-0 items-center gap-1.5 md:flex">
-        <Pill>READ-ONLY</Pill>
-        {status?.demo_mode && <Pill>DEMO</Pill>}
+        <Pill>Read-only</Pill>
+        {status?.demo_mode && <Pill>Demo</Pill>}
       </div>
 
-      <nav className="mx-auto flex shrink-0 items-center rounded-xl border border-edge-2/70 bg-panel-2/50 p-1">
+      <nav className="mx-auto flex shrink-0 items-center gap-0.5">
         {page === "control"
           ? <NavItem icon={BrainIcon} label="Brain" onClick={() => router.push("/brain")} />
           : <NavItem icon={LayoutDashboard} label="Mission Control" onClick={() => router.push("/")} />}
@@ -92,7 +91,7 @@ export function AppHeader({ page, user, status, onOpen }: {
 }
 
 function Pill({ children }: { children: React.ReactNode }) {
-  return <span className="rounded-md border border-edge-2 bg-panel-2/70 px-2 py-0.5 text-[10.5px] font-semibold tracking-wider text-muted">{children}</span>;
+  return <span className="rounded border border-edge-2 px-1.5 py-px text-[11px] text-muted">{children}</span>;
 }
 
 function Sep({ className }: { className?: string }) {
@@ -102,12 +101,22 @@ function Sep({ className }: { className?: string }) {
 function NavItem({ icon: Icon, label, count, onClick }: { icon: typeof BookOpen; label: string; count?: number; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} title={label} aria-label={label}
-            className="relative flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-text/80 transition-colors hover:bg-panel-2 hover:text-text">
+            className="relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text/75 transition-colors hover:bg-panel-2 hover:text-text">
       <Icon size={15} className="text-muted" />
       <span className="hidden min-[1360px]:inline">{label}</span>
       {count ? (
         <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black min-[1360px]:static">{count}</span>
       ) : null}
     </button>
+  );
+}
+
+/** A small, quiet mark: an eye-like ring. Drawn inline, nothing fetched. */
+function WatcherMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden className="shrink-0 text-accent">
+      <circle cx="10" cy="10" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.4" opacity=".55" />
+      <circle cx="10" cy="10" r="3.2" fill="currentColor" />
+    </svg>
   );
 }

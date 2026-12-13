@@ -8,9 +8,9 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-accent text-[#021022] hover:bg-accent/90",
-        outline: "border border-edge-2 bg-panel-2/60 hover:bg-panel-2 hover:border-accent/40 text-text",
-        soft: "border border-accent/40 bg-accent/12 text-accent hover:bg-accent/20",
+        default: "bg-accent text-[#0b1220] hover:bg-accent/90",
+        outline: "border border-edge-2 bg-transparent hover:bg-panel-2 text-text",
+        soft: "border border-edge-2 bg-panel-2 text-text hover:border-accent/60 hover:text-accent",
         ghost: "hover:bg-panel-2 text-muted hover:text-text",
         danger: "border border-crit/40 text-crit hover:bg-crit/10",
       },

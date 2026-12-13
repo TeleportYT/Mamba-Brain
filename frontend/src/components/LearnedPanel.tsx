@@ -45,7 +45,7 @@ function TrustLine({ it }: { it: Learned["items"][number] }) {
 export function KindBadge({ kind }: { kind: string }) {
   const k = KIND[kind] ?? { label: kind, icon: Lightbulb, cls: "border-edge text-muted" };
   return (
-    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-px font-mono text-[10px] uppercase tracking-wide", k.cls)}>
+    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-px text-[11px]", k.cls)}>
       <k.icon size={10} />{k.label}
     </span>
   );

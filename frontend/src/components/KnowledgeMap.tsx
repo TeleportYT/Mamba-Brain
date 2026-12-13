@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 export interface MapPoint { doc: number; x: number; y: number; z: number }
 
 // Blue/cyan-leaning palette that still separates documents; index = document order.
-export const DOC_COLORS = ["#38c6ff", "#6d9bff", "#5eead4", "#a78bfa", "#7dd3fc", "#f0abfc", "#93c5fd", "#67e8f9", "#c4b5fd", "#99f6e4"];
+export const DOC_COLORS = ["#6b9cf0", "#6fb39b", "#c9a45f", "#a08ccf", "#cf8585", "#6fa9c7", "#b8b07a", "#c592b4", "#8fa3bf", "#86b87a"];
 export const docColor = (i: number) => DOC_COLORS[((i % DOC_COLORS.length) + DOC_COLORS.length) % DOC_COLORS.length];
 
 function rgb(hex: string): [number, number, number] {
@@ -34,18 +34,6 @@ function constellation(points: MapPoint[]): [number, number][] {
     if (!seen.has(k)) { seen.add(k); out.push([i, best]); }
   });
   return out;
-}
-
-/** A four-point sparkle, the shape of each chunk-star. */
-function sparkle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
-  const k = r * 0.22;
-  ctx.beginPath();
-  ctx.moveTo(x, y - r);
-  ctx.quadraticCurveTo(x + k, y - k, x + r, y);
-  ctx.quadraticCurveTo(x + k, y + k, x, y + r);
-  ctx.quadraticCurveTo(x - k, y + k, x - r, y);
-  ctx.quadraticCurveTo(x - k, y - k, x, y - r);
-  ctx.fill();
 }
 
 export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, className }: {
@@ -101,25 +89,25 @@ export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, 
 
       // core glow + orbit rings
       const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 1.4);
-      halo.addColorStop(0, `rgba(40,140,255,${0.10 + st.flash * 0.15})`);
-      halo.addColorStop(1, "rgba(10,30,90,0)");
+      halo.addColorStop(0, `rgba(120,150,200,${0.03 + st.flash * 0.06})`);
+      halo.addColorStop(1, "rgba(20,30,50,0)");
       ctx.fillStyle = halo; ctx.fillRect(0, 0, w, h);
       // holographic frame: a slowly turning wireframe sphere and faint axes, behind the stars
       const SR = R * 1.18;
       ctx.lineWidth = dpr;
-      ctx.strokeStyle = "rgba(110,170,255,.13)";
+      ctx.strokeStyle = "rgba(140,155,180,.13)";
       ctx.beginPath(); ctx.arc(cx, cy, SR, 0, Math.PI * 2); ctx.stroke();
       for (const lat of [-0.55, 0, 0.55]) {           // latitude rings, tilted like the stars
         const ry = Math.cos(Math.asin(lat)) * SR;
-        ctx.strokeStyle = `rgba(110,170,255,${lat === 0 ? 0.16 : 0.08})`;
+        ctx.strokeStyle = `rgba(140,155,180,${lat === 0 ? 0.16 : 0.08})`;
         ctx.beginPath(); ctx.ellipse(cx, cy - lat * SR * ct, ry, ry * stl, 0, 0, Math.PI * 2); ctx.stroke();
       }
-      for (let m = 0; m < 4; m++) {                    // meridians turn with the map
+      for (let m = 0; m < 2; m++) {                    // meridians turn with the map
         const a = angle + (m * Math.PI) / 4;
-        ctx.strokeStyle = "rgba(110,170,255,.06)";
+        ctx.strokeStyle = "rgba(140,155,180,.06)";
         ctx.beginPath(); ctx.ellipse(cx, cy, Math.abs(Math.cos(a)) * SR, SR, 0, 0, Math.PI * 2); ctx.stroke();
       }
-      ctx.strokeStyle = "rgba(110,170,255,.10)";
+      ctx.strokeStyle = "rgba(140,155,180,.10)";
       ctx.beginPath();
       ctx.moveTo(cx - SR * 1.05, cy); ctx.lineTo(cx + SR * 1.05, cy);
       ctx.moveTo(cx, cy - SR * 1.05); ctx.lineTo(cx, cy + SR * 1.05);
@@ -131,10 +119,9 @@ export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, 
       }
       ctx.stroke();
 
-      ctx.globalCompositeOperation = "lighter";
       for (const [x, y, z, b] of dust) {
         const [px, py, d] = project(x * 1.5, y * 1.5, z * 1.5);
-        ctx.fillStyle = `rgba(120,170,255,${(0.04 + d * 0.12) * b})`;
+        ctx.fillStyle = `rgba(150,160,180,${(0.03 + d * 0.08) * b})`;
         ctx.fillRect(px, py, dpr, dpr);
       }
 
@@ -148,7 +135,7 @@ export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, 
         const doc = st.points[a].doc;
         const [r, g, bl] = colorOf(doc);
         const d = (proj[a][2] + proj[b][2]) / 2;
-        ctx.strokeStyle = `rgba(${r},${g},${bl},${dimmed(doc) ? 0.05 : 0.25 + d * 0.4})`;
+        ctx.strokeStyle = `rgba(${r},${g},${bl},${dimmed(doc) ? 0.05 : 0.2 + d * 0.3})`;
         ctx.beginPath(); ctx.moveTo(proj[a][0], proj[a][1]); ctx.lineTo(proj[b][0], proj[b][1]); ctx.stroke();
       }
 
@@ -159,23 +146,16 @@ export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, 
         c.x += p.x; c.y += p.y; c.z += p.z; c.n++; cent.set(p.doc, c);
         const [px, py, d] = proj[i];
         const [r, g, b] = colorOf(p.doc);
-        const a = dimmed(p.doc) ? 0.12 : 0.5 + d * 0.5;
-        const s = (3 + d * 3.5 + (st.highlight === p.doc ? 2 : 0) + st.flash * 2.5) * dpr;
-        const glow = ctx.createRadialGradient(px, py, 0, px, py, s * 2.6);
-        glow.addColorStop(0, `rgba(${r},${g},${b},${a * 0.8})`);
-        glow.addColorStop(1, `rgba(${r},${g},${b},0)`);
-        ctx.fillStyle = glow;
-        ctx.fillRect(px - s * 2.6, py - s * 2.6, s * 5.2, s * 5.2);
+        const a = dimmed(p.doc) ? 0.15 : 0.55 + d * 0.45;
+        const s = (2 + d * 2 + (st.highlight === p.doc ? 1.2 : 0) + st.flash * 1.5) * dpr;
         ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
-        sparkle(ctx, px, py, s * 1.5);
-        ctx.fillStyle = `rgba(240,250,255,${a})`;
-        sparkle(ctx, px, py, s * 0.7);
+        ctx.beginPath(); ctx.arc(px, py, s, 0, Math.PI * 2); ctx.fill();
       });
       ctx.globalCompositeOperation = "source-over";
 
       // a label beside each document's cluster, nudged so labels don't sit on top of each other
-      const fs = 13 * dpr, padX = 9 * dpr, lh = fs + 10 * dpr;
-      ctx.font = `500 ${fs}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Hebrew", Arial, sans-serif`;
+      const fs = 12 * dpr, padX = 7 * dpr, lh = fs + 8 * dpr;
+      ctx.font = `400 ${fs}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Hebrew", Arial, sans-serif`;
       ctx.textBaseline = "middle";
       const placed: [number, number, number, number][] = [];
       const order = [...cent.entries()].map(([doc, c]) => ({ doc, p: project(c.x / c.n, c.y / c.n, c.z / c.n) })).sort((a, b) => a.p[1] - b.p[1]);
@@ -190,11 +170,11 @@ export function KnowledgeMap({ points, docOrder, labels = {}, highlight, pulse, 
         const [r, g, b] = colorOf(doc);
         const dim = dimmed(doc);
         ctx.globalAlpha = dim ? 0.25 : 1;
-        ctx.fillStyle = `rgba(${r},${g},${b},.14)`;
-        ctx.strokeStyle = `rgba(${r},${g},${b},.75)`;
+        ctx.fillStyle = "rgba(19,23,29,.85)";
+        ctx.strokeStyle = `rgba(${r},${g},${b},.55)`;
         ctx.lineWidth = dpr;
-        ctx.beginPath(); ctx.roundRect(x, y, tw, lh, 6 * dpr); ctx.fill(); ctx.stroke();
-        ctx.fillStyle = "rgba(235,244,255,.95)";
+        ctx.beginPath(); ctx.roundRect(x, y, tw, lh, 4 * dpr); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "rgba(215,221,230,.95)";
         ctx.fillText(text, x + padX, y + lh / 2 + dpr);
         ctx.globalAlpha = 1;
       }

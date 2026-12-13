@@ -1,7 +1,7 @@
 "use client";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
-import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageCircle, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
+import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
 import { api, streamChat, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { AnswerFeedback } from "@/components/AnswerFeedback";
@@ -99,12 +99,11 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     const examples = livePrompts(alerts, suggestions);
 
     return (
-      <div className="shrink-0 overflow-hidden rounded-2xl border border-edge-2/80 bg-panel/90 shadow-[0_0_0_1px_rgba(56,198,255,.04),0_-12px_40px_-24px_rgba(56,198,255,.35)]">
+      <div className="shrink-0 overflow-hidden rounded-lg border border-edge-2 bg-panel">
         {msgs.length > 0 && (
           <div className="flex items-center gap-2 border-b border-edge px-4 py-2">
-            <MessageCircle size={14} className="text-accent" />
             <span className="text-[13px] font-semibold">Conversation</span>
-            <span className="font-mono text-[11px] text-muted">{Math.ceil(msgs.length / 2)} question{msgs.length > 2 ? "s" : ""}</span>
+            <span className="text-[12px] text-muted">{Math.ceil(msgs.length / 2)} question{msgs.length > 2 ? "s" : ""}</span>
             <div className="ms-auto flex items-center gap-0.5">
               <Button variant="ghost" size="sm" disabled={busy} title="Start a new conversation"
                       onClick={() => { setMsgs([]); conv.current = null; }}><RotateCcw size={12} />New</Button>
@@ -118,8 +117,8 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           <div ref={scroller} className="max-h-[min(46vh,560px)] space-y-3 overflow-y-auto px-4 py-3">
             {msgs.map((m, i) => (
               <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cn("max-w-[min(88%,900px)] rounded-xl px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                  m.role === "user" ? "bg-accent-2/15 text-text" : "border border-edge bg-panel-2")} dir="auto">
+                <div className={cn("max-w-[min(88%,900px)] rounded-md px-3.5 py-2.5 text-[13.5px] leading-relaxed",
+                  m.role === "user" ? "bg-panel-2 text-text" : "border border-edge")} dir="auto">
                   {m.role === "assistant" && m.pending && (m.trace?.length ?? 0) > 0 && (
                     <p className="mb-1 flex items-center gap-1.5 font-mono text-[10.5px] text-accent">
                       <Loader2 size={10} className="animate-spin" />{m.trace![m.trace!.length - 1].detail}
@@ -144,14 +143,13 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
         )}
         {msgs.length === 0 && (
           <div className="flex items-center gap-2 overflow-hidden border-b border-edge px-4 py-2.5">
-            <MessageCircle size={14} className="shrink-0 text-muted" />
-            <span className="shrink-0 text-[13px] font-semibold">Ask about:</span>
+            <span className="shrink-0 text-[12.5px] text-muted">Try:</span>
             <div className="flex min-w-0 items-center gap-1 overflow-hidden">
               {examples.map((e, i) => (
                 <span key={e.q} className="flex min-w-0 items-center gap-1">
                   {i > 0 && <span className="text-muted/50">•</span>}
                   <button type="button" dir="auto" onClick={() => setInput(e.q)} title={e.q}
-                          className="min-w-0 truncate rounded px-1 text-[13px] text-text/75 transition-colors hover:text-accent">
+                          className="min-w-0 truncate rounded px-1 text-[12.5px] text-text/80 underline-offset-2 transition-colors hover:text-text hover:underline">
                     {e.label}
                   </button>
                 </span>
@@ -169,18 +167,18 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           />
           <div className="flex items-center gap-2 px-3 pb-3">
             <button type="button" onClick={() => setMode("ask")}
-                    className={cn("flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] transition-colors", mode === "ask" ? "border-accent/50 bg-accent/10 text-accent" : "border-edge text-text/75 hover:border-edge-2")}>
+                    className={cn("flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] transition-colors", mode === "ask" ? "border-edge-2 bg-panel-2 text-text" : "border-transparent text-muted hover:text-text")}>
               <MessageSquare size={13} />Ask
             </button>
             <button type="button" onClick={() => setMode("task")} title="Give The Watcher a read-only investigation; the report lands in Tasks"
-                    className={cn("flex h-8 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] transition-colors", mode === "task" ? "border-accent/50 bg-accent/10 text-accent" : "border-edge text-text/75 hover:border-edge-2")}>
-              <ClipboardList size={13} />Assign Task
+                    className={cn("flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] transition-colors", mode === "task" ? "border-edge-2 bg-panel-2 text-text" : "border-transparent text-muted hover:text-text")}>
+              <ClipboardList size={13} />Assign task
             </button>
-            <span className="ms-2 hidden font-mono text-[11px] text-muted 2xl:inline">עברית / English · read-only</span>
+            <span className="ms-2 hidden text-[12px] text-muted 2xl:inline">עברית / English · read-only</span>
             {busy ? (
               <Button type="button" variant="danger" className="ms-auto" onClick={() => abort.current?.abort()}><Square size={12} />Stop</Button>
             ) : (
-              <Button type="submit" variant="soft" className="ms-auto" disabled={!input.trim()}><Send size={13} />{mode === "ask" ? "Send" : "Assign"}</Button>
+              <Button type="submit" className="ms-auto" disabled={!input.trim()}><Send size={13} />{mode === "ask" ? "Send" : "Assign"}</Button>
             )}
           </div>
         </form>
