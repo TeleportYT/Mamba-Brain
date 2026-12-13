@@ -67,6 +67,11 @@ class AviClient:
         return cls(ReadOnlyClient("avi", s.avi_url, headers=headers,
                                   auth=(sec["username"], sec["password"]), verify=s.tls_verify(s.avi_verify_tls)))
 
+    async def version(self) -> str:
+        """Controller software version, e.g. '22.1.6' (GET /api/initial-data)."""
+        data = await self._c.get_json("/api/initial-data")
+        return str(((data or {}).get("version") or {}).get("Version", ""))
+
     async def virtual_services(self) -> list[VirtualService]:
         out = []
         async for vs in self._c.get_paged("/api/virtualservice-inventory",
