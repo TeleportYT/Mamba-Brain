@@ -1,11 +1,12 @@
 "use client";
 import { useState } from "react";
-import { CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Search, Server, ShieldOff, TrendingDown, TrendingUp, UserPlus, X } from "lucide-react";
+import { ChevronDown, Eye, CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Search, Server, ShieldOff, TrendingDown, TrendingUp, UserPlus, X } from "lucide-react";
 import { InsightEvidence } from "@/components/InsightEvidence";
 import type { Suggestion } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { timeAgo } from "@/lib/utils";
+import { cn, timeAgo } from "@/lib/utils";
+import { SEV_ORDER, SevCounts, SevPill, sevKey, sevSurface, type Sev } from "@/components/ui/severity";
 
 const CAT: Record<string, { icon: typeof Lock; label: string }> = {
   cert_expiry: { icon: Lock, label: "Cert expiry" },
@@ -19,7 +20,6 @@ const CAT: Record<string, { icon: typeof Lock; label: string }> = {
   insight_capacity: { icon: Gauge, label: "Heading for a limit" },
   insight_unplanned_change: { icon: Clock3, label: "Change outside window" },
 };
-const SEV_TEXT: Record<string, string> = { critical: "text-crit", major: "text-major", minor: "text-warn", warning: "text-warn", info: "text-info" };
 const isInsight = (s: Suggestion) => s.category.startsWith("insight_");
 
 export function SuggestionsPanel({ items, lastRun, onAction }: {
@@ -27,70 +27,76 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
   lastRun: { finished_at: string | null; status: string } | null;
   onAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) => void;
 }) {
-  const [assigning, setAssigning] = useState<number | null>(null);
-  const [who, setWho] = useState("");
+  const [filter, setFilter] = useState<Sev | null>(null);
+  const bySev: Partial<Record<Sev, number>> = {};
+  for (const s of items) bySev[sevKey(s.severity)] = (bySev[sevKey(s.severity)] ?? 0) + 1;
+  const rank = (s: Suggestion) => SEV_ORDER.indexOf(sevKey(s.severity));
+  // insights first (things The Watcher noticed on its own), then by severity
+  const shown = items.filter((s) => !filter || sevKey(s.severity) === filter)
+    .sort((a, b) => Number(isInsight(b)) - Number(isInsight(a)) || rank(a) - rank(b));
   return (
     <Card className="flex h-full min-h-0 flex-col">
-      <CardHeader className="items-start">
-        <div className="min-w-0">
+      <CardHeader className="flex-col items-start justify-center gap-2 py-3">
+        <div className="flex w-full items-baseline gap-2">
           <CardTitle>Suggestions to improve</CardTitle>
-          <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted" title="Nightly audit runs at 02:00">
-            <CalendarClock size={12} />Audit {lastRun?.finished_at ? `completed ${timeAgo(lastRun.finished_at)}` : "not run yet"}
-          </p>
-        </div>
-        {items.length > 0 && (
-          <span className="mt-0.5 shrink-0 text-[12.5px] text-muted">
-            {items.length} {items.length === 1 ? "finding" : "findings"}
+          <span className="ms-auto flex items-center gap-1 text-[12px] text-muted" title="Nightly audit runs at 02:00">
+            <CalendarClock size={12} />Audit {lastRun?.finished_at ? timeAgo(lastRun.finished_at) : "not run yet"}
           </span>
-        )}
+        </div>
+        <SevCounts counts={bySev} active={filter} onToggle={setFilter} />
       </CardHeader>
-      <CardContent className="flex-1 space-y-2.5 overflow-y-auto">
+      <CardContent className="flex-1 space-y-2 overflow-y-auto">
         {items.length === 0 && <p className="py-16 text-center text-xs text-muted">No open findings.</p>}
-        {/* insights first: things The Watcher noticed on its own */}
-        {[...items].sort((a, b) => Number(isInsight(b)) - Number(isInsight(a))).map((s) => {
-          const insight = isInsight(s);
-          const trendDown = s.category === "insight_trend" && Number((s.evidence as { now?: number }).now) < Number((s.evidence as { then?: number }).then);
-          const C = trendDown ? { icon: TrendingDown, label: "Trend" } : CAT[s.category] ?? { icon: FileWarning, label: s.category };
-          return (
-            <div key={s.id} id={`sug-${s.id}`} className={insight
-              ? "group relative rounded-md border border-edge-2 border-s-2 border-s-accent bg-panel-2 px-3.5 py-3"
-              : "group rounded-md border border-edge bg-panel-2 px-3.5 py-3 transition-colors hover:border-edge-2"}>
-              {insight && (
-                <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-accent">
-                  Noticed by The Watcher
-                  <span className="ms-auto font-normal text-muted">{timeAgo(s.updated_at)}</span>
-                </div>
-              )}
-              <div className="flex items-center gap-1.5 text-[12px] text-muted">
-                <C.icon size={12} />{C.label}
-              </div>
-              <p className="mt-1 text-[14px] font-semibold leading-snug" dir="auto">
-                {s.title}
-                <span className={`ms-1.5 whitespace-nowrap text-[12.5px] font-normal ${SEV_TEXT[s.severity] ?? "text-muted"}`}>· {s.severity[0].toUpperCase() + s.severity.slice(1)}</span>
-              </p>
-              <p className="mt-1 text-[13px] leading-snug text-text/75" dir="auto">{s.detail}</p>
-              {insight && <InsightEvidence category={s.category} evidence={s.evidence} />}
-              {s.status !== "open" && (
-                <p className="mt-1 text-[11.5px] text-muted">{s.status}{s.assigned_to ? ` → ${s.assigned_to}` : ""}</p>
-              )}
-              {assigning === s.id ? (
-                <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (who) { onAction(s.id, "assign", who); setAssigning(null); setWho(""); } }}>
-                  <input autoFocus value={who} onChange={(e) => setWho(e.target.value)} placeholder="AD username"
-                         className="h-7 flex-1 rounded-md border border-edge bg-bg px-2 text-xs outline-none focus:border-accent" />
-                  <Button size="sm" type="submit">Assign</Button>
-                  <Button size="sm" variant="ghost" type="button" onClick={() => setAssigning(null)}><X size={12} /></Button>
-                </form>
-              ) : (
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  <Button size="sm" variant="soft" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
-                  <Button size="sm" variant="outline" onClick={() => onAction(s.id, "dismiss")}>Dismiss</Button>
-                  <Button size="sm" variant="outline" onClick={() => setAssigning(s.id)}><UserPlus size={12} />Assign to team</Button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+        {shown.map((s) => <Finding key={s.id} s={s} onAction={onAction} />)}
       </CardContent>
     </Card>
+  );
+}
+
+function Finding({ s, onAction }: { s: Suggestion; onAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [assigning, setAssigning] = useState(false);
+  const [who, setWho] = useState("");
+  const insight = isInsight(s);
+  const trendDown = s.category === "insight_trend" && Number((s.evidence as { now?: number }).now) < Number((s.evidence as { then?: number }).then);
+  const C = trendDown ? { icon: TrendingDown, label: "Trend" } : CAT[s.category] ?? { icon: FileWarning, label: s.category };
+  return (
+    <div id={`sug-${s.id}`} className="sev-stripe rounded-md border" style={sevSurface(s.severity)}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="block w-full ps-4 pe-3 py-2.5 text-start">
+        <span className="flex items-start gap-2">
+          <span className="min-w-0 flex-1 text-[13.5px] font-semibold leading-snug" dir="auto">{s.title}</span>
+          <SevPill severity={s.severity} />
+        </span>
+        <span className="mt-1 flex items-center gap-1.5 text-[12px] text-muted">
+          <C.icon size={12} />{C.label}
+          {insight && <><span>·</span><span className="inline-flex items-center gap-1 text-accent"><Eye size={12} />noticed by The Watcher</span></>}
+          {s.status !== "open" && <><span>·</span><span>{s.status}{s.assigned_to ? ` → ${s.assigned_to}` : ""}</span></>}
+          <span className="ms-auto inline-flex items-center gap-0.5 text-[11.5px]">
+            {open ? "Less" : "Details"}<ChevronDown size={13} className={cn("transition-transform", open && "rotate-180")} />
+          </span>
+        </span>
+      </button>
+      {open && (
+        <div className="border-t border-edge/70 ps-4 pe-3 pt-2 pb-3">
+          <p className="text-[13px] leading-snug text-text/85" dir="auto">{s.detail}</p>
+          {insight && <InsightEvidence category={s.category} evidence={s.evidence} />}
+          <p className="mt-1.5 text-[11.5px] text-muted">Updated {timeAgo(s.updated_at)}</p>
+          {assigning ? (
+            <form className="mt-2 flex gap-1.5" onSubmit={(e) => { e.preventDefault(); if (who) { onAction(s.id, "assign", who); setAssigning(false); setWho(""); } }}>
+              <input autoFocus value={who} onChange={(e) => setWho(e.target.value)} placeholder="AD username"
+                     className="h-7 flex-1 rounded-md border border-edge bg-bg px-2 text-xs outline-none focus:border-accent" />
+              <Button size="sm" type="submit">Assign</Button>
+              <Button size="sm" variant="ghost" type="button" onClick={() => setAssigning(false)}><X size={12} /></Button>
+            </form>
+          ) : (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <Button size="sm" variant="soft" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
+              <Button size="sm" variant="outline" onClick={() => onAction(s.id, "dismiss")}>Dismiss</Button>
+              <Button size="sm" variant="outline" onClick={() => setAssigning(true)}><UserPlus size={12} />Assign to team</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
