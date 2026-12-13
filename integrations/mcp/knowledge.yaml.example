@@ -1,0 +1,13 @@
+# Example: the Mamba-Knowledge pack's own MCP server (stdio, Python standard library only), run inside the
+# backend container from the pack the bundle already ships. Copy to knowledge.yaml to use it.
+# The Watcher already indexes the pack itself, so this is mostly a template for other teams' servers.
+name: knowledge
+title: Mamba-Knowledge search
+description: BM25 search and section reads over the offline vendor documentation pack.
+transport: stdio
+command: python3
+args: [/knowledge-pack/mcp/watcher_mcp.py]
+env: {MAMBA_CACHE_DIR: /tmp/mamba-knowledge-cache}
+allow: [search, read_section, read_document, list_topics, get_manifest]
+timeout_s: 30
+max_result_chars: 5000

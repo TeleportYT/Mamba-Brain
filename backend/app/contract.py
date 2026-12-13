@@ -237,6 +237,35 @@ async def rest_rows() -> list[Row]:
     return rows
 
 
+async def mcp_rows() -> list[Row]:
+    """External MCP servers and skills: whether each loads, and how many tools/skills (names of tools only)."""
+    from app import skills
+    from app.integrations import mcp_servers
+
+    specs, errors = mcp_servers.specs()
+    rows = [Row("mcp", "config file", FAIL, note=e.split(":")[0] + ": invalid (see /api/integrations)")
+            for e in errors]
+    for spec in mcp_servers.enabled_specs():
+        t = time.perf_counter()
+        _, st = await mcp_servers.discover_one(spec)
+        ms = int((time.perf_counter() - t) * 1000)
+        if st["status"] != "ok":
+            rows.append(Row(spec.integration, "connect + list tools", FAIL, ms=ms, note=st["error"][:200]))
+            continue
+        note = f"{st['offered']} offered"
+        if st["refused"]:
+            note += "; refused: " + ", ".join(f"{r['tool']} ({r['reason']})" for r in st["refused"])
+        if st["missing"]:
+            note += "; allowed but not offered: " + ", ".join(st["missing"])
+        rows.append(Row(spec.integration, "connect + list tools", OK if st["allowed"] else WARN, len(st["allowed"]),
+                        ms, note))
+    loaded, skill_errors = skills.load()
+    if loaded or skill_errors:
+        rows.append(Row("skills", "loaded", WARN if skill_errors else OK, len(loaded),
+                        note=f"{len(skill_errors)} skill(s) failed to load (see /api/skills)" if skill_errors else ""))
+    return rows
+
+
 async def _objs(n) -> list[dict]:
     return [o.__dict__ for o in await n.objects()]
 
@@ -319,7 +348,7 @@ async def run() -> list[Row]:
     if get_settings().demo_mode:
         print("demo mode: nothing real to test (set MAMBA_DEMO_MODE=false)", file=sys.stderr)
     rows = []
-    for part in (apic_rows, avi_rows, grafana_rows, ndo_rows, rest_rows, llm_rows):
+    for part in (apic_rows, avi_rows, grafana_rows, ndo_rows, rest_rows, mcp_rows, llm_rows):
         rows += await part()
     return rows
 

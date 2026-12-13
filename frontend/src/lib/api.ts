@@ -88,8 +88,14 @@ export interface UsageMetrics {
 export interface Integration {
   name: string; title: string; kind: string; builtin: boolean; enabled: boolean; disabled_by_config: boolean; tools: string[];
 }
+export interface McpServer {
+  name: string; title: string; transport: string; enabled: boolean; status: string; error: string;
+  offered: number; allowed: string[]; refused: { tool: string; reason: string }[]; missing: string[];
+}
+export interface Skill { name: string; description: string; source: string; files: string[] }
 export interface IntegrationsStatus {
   integrations: Integration[]; core_tools: string[]; config_errors: (string | { file?: string; error?: string })[]; integrations_dir: string;
+  mcp_servers?: McpServer[]; skills?: { skills: Skill[]; errors: string[] };
 }
 export type LearnedKind = "fact" | "procedure" | "preference" | "lesson";
 export interface LearnedItem {

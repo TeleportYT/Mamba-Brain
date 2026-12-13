@@ -23,3 +23,5 @@ Files here stay in place on upgrade: the bundle ships only this README.
 Not possible by config alone: APIs that need a POST to log in or to read (VMware vCenter's REST session,
 Check Point's management API, Elasticsearch searches). Mamba's client is GET-only by design; those need a
 built-in connector or a read-only proxy in front of them.
+
+MCP servers are configured in `mcp/` (see [mcp/README.md](mcp/README.md)); skills live in `../skills/`.

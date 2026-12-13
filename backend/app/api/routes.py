@@ -384,12 +384,22 @@ async def integrations_status(_: Principal = Depends(current_user)):
     return integrations.status()
 
 
+@router.get("/skills")
+async def skills_list(_: Principal = Depends(current_user)):
+    """The skills The Watcher can load (name, description, files) and any skill that failed to load."""
+    from app import skills
+
+    return skills.status()
+
+
 @router.post("/integrations/reload")
 async def integrations_reload(admin: Principal = Depends(require_admin), session: AsyncSession = Depends(get_session)):
-    """Re-read MAMBA_INTEGRATIONS_DIR after adding or editing a file (no restart needed)."""
+    """Re-read MAMBA_INTEGRATIONS_DIR, the MCP server files and the skills folders (no restart needed)."""
     from app import integrations
+    from app.integrations import mcp_servers
 
     integrations.reload()
+    await mcp_servers.ensure_fresh()
     st = integrations.status()
     await audit(session, admin.username, "integrations.reload", "",
                 loaded=[i["name"] for i in st["integrations"] if not i["builtin"]], errors=len(st["config_errors"]))

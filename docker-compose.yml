@@ -87,6 +87,7 @@ x-backend-volumes: &backend-volumes
   - ./models:/models:ro
   - ${MAMBA_KNOWLEDGE_PACK_HOST_DIR:-./knowledge-pack}:/knowledge-pack:ro   # Mamba-Knowledge, from the bundle
   - ${MAMBA_INTEGRATIONS_HOST_DIR:-./integrations}:/app/integrations.d:ro
+  - ${MAMBA_SKILLS_HOST_DIR:-./skills}:/app/skills.d:ro   # SKILL.md instruction packs (skills/README.md)
   - ./tls/ca.pem:/certs/ca.pem:ro
   - ${MAMBA_DENYLIST_HOST_FILE:-/dev/null}:/run/mamba-denylist:ro
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -26,8 +27,12 @@ mcp_app = mcp.http_app(path="/")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await migrate()
+    from app.integrations import mcp_servers
+
+    warm = asyncio.create_task(mcp_servers.ensure_fresh())  # list external MCP tools without delaying start-up
     async with mcp_app.lifespan(app):
         yield
+    warm.cancel()
 
 
 app = FastAPI(title="Mamba Brain", version="0.1.0", lifespan=lifespan)
