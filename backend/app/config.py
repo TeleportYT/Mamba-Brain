@@ -127,6 +127,8 @@ class Settings(BaseSettings):
     # The offline vendor/standards knowledge pack (Mamba-Knowledge repo), shipped in the bundle and mounted
     # read-only. Indexed next to the team's own documents; skipped when the folder is missing or empty.
     knowledge_pack_dir: str = "/knowledge-pack"
+    # Learned knowledge not re-confirmed for this many days is flagged "to re-check" (0 = never).
+    knowledge_stale_days: int = 180
 
     # Active Directory
     ldap_url: str = "ldaps://dc01.corp.local:636"
