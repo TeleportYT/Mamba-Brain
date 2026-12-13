@@ -15,7 +15,7 @@ permissions:
 jobs:
   bundle:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - name: checkout (this repo uses SHA-256 objects, which actions/checkout cannot fetch)
         working-directory: .
@@ -60,6 +60,19 @@ jobs:
             ARGS+=(--no-knowledge-pack)
           fi
           offline/build-bundle.sh "${ARGS[@]}"
+      - name: install test - the bundle's own install.sh, exactly as on-prem (demo mode, lab certs)
+        run: |
+          V=${{ steps.v.outputs.version }}
+          B="$PWD/dist/mamba-brain-$V-offline"; D="$RUNNER_TEMP/mamba"
+          sudo "$B/install.sh" --dir "$D"                    # first run: loads images, creates .env, stops
+          grep -qx "MAMBA_VERSION=$V" "$D/.env" || { echo "install.sh did not set MAMBA_VERSION=$V"; exit 1; }
+          printf 'MAMBA_HOSTNAME=mamba.lab\nMAMBA_HTTPS_PORT=9443\nMAMBA_HTTP_PORT=9080\n' | sudo tee -a "$D/.env" >/dev/null
+          # --force: the example hostnames in .env.example don't resolve here, so the preflight fails as expected
+          sudo "$B/install.sh" --dir "$D" --force
+          curl -skf https://127.0.0.1:9443/api/health
+          sudo test -s "$D/selfcheck.json" && sudo test -s "$D/contract.json"
+          (cd "$D" && sudo offline/bao-put.sh llm api_key=@/etc/hostname)
+          (cd "$D" && sudo docker compose down -v)
       - name: pack into parts
         id: pack
         run: |
@@ -69,11 +82,14 @@ jobs:
           rm -rf "mamba-brain-$V-offline"
           sha256sum mamba-brain-$V-offline.tar.part* > "mamba-brain-$V-offline.parts.sha256"
           cat > "HOW-TO-IMPORT-$V.txt" <<TXT
-          1. Download every .tar.partNN file and the .parts.sha256 file.
+          Full steps: docs/ONPREM-INSTALL.md in the repo (also inside the bundle's source).
+          1. Download every .tar.partNN file and the .parts.sha256 file into one folder.
           2. Verify: sha256sum -c mamba-brain-$V-offline.parts.sha256
-          3. Join and unpack on the import machine or the target host:
+             (on a Mac: shasum -a 256 -c mamba-brain-$V-offline.parts.sha256)
+          3. Carry the parts + .parts.sha256 into the closed network (one import), verify again there.
+          4. Join and unpack on the target host:
                cat mamba-brain-$V-offline.tar.part* | tar -xf -
-          4. On the target host: cd mamba-brain-$V-offline && sudo ./install.sh
+          5. On the target host: cd mamba-brain-$V-offline && sudo ./install.sh --dir /opt/mamba-brain
           TXT
           ls -lh
       - name: publish release

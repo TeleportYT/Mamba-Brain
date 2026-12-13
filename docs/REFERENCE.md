@@ -61,6 +61,8 @@ build.nvidia.com key in it, then `set -a; . ./.env.dev; set +a` before starting 
 
 ## Installing on the air-gapped site
 
+The ordered runbook is [ONPREM-INSTALL.md](ONPREM-INSTALL.md). In short:
+
 1. **Get the bundle.** Push a release tag (`v0.3.0`). CI builds it on amd64 after the full simulated test
    passes, and attaches it to the GitHub Release (see *Releases for the closed network* below). You can also run
    `offline/build-bundle.sh` yourself. The bundle holds every image, `models/bge-m3`, `mcp-remote`, the source,
@@ -168,14 +170,15 @@ proposals, audit log).
 webhook HMAC secret. An admin then loads the read-only service accounts:
 
 ```bash
-export BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=<admin token with mamba-admin-seed policy>
-bao kv put secret/mamba/apic    username=mamba-ro cert_name=mamba private_key_pem=@mamba-ro.key
-bao kv put secret/mamba/avi     username=mamba-ro password=...
-bao kv put secret/mamba/grafana token=glsa_...
-bao kv put secret/mamba/smb     username='CORP\svc-mamba-ro' password=...
+cd /opt/mamba-brain     # offline/bao-put.sh needs no bao CLI on the host; "-" prompts without echo
+offline/bao-put.sh apic    username=mamba-ro cert_name=mamba private_key_pem=@mamba-ro.key
+offline/bao-put.sh avi     username=mamba-ro password=-
+offline/bao-put.sh grafana token=-
+offline/bao-put.sh smb     username='CORP\svc-mamba-ro' password=-
 ```
 
-Optional: `bao kv put secret/mamba/llm api_key=...` if your AI API needs a key.
+Optional: `offline/bao-put.sh llm api_key=-` if your AI API needs a key. The script mints a 10-minute token
+with the `mamba-admin-seed` policy from the root token in the `bao-keys` volume and revokes it afterwards.
 
 Then set `MAMBA_DEMO_MODE=false` and the real endpoints in `.env`. The bootstrap stores the unseal key in a
 private volume for a lab; for production use Shamir shares or auto-unseal (see `openbao/bootstrap.sh`).
@@ -196,7 +199,7 @@ Each site uses `secret/mamba/apic/<NAME>` if it exists, otherwise the shared `se
 the same `mamba-ro` user and certificate on every APIC to share one secret, or load one per site:
 
 ```bash
-bao kv put secret/mamba/apic/DC2 username=mamba-ro cert_name=mamba private_key_pem=@mamba-ro-dc2.key
+offline/bao-put.sh apic/DC2 username=mamba-ro cert_name=mamba private_key_pem=@mamba-ro-dc2.key
 ```
 
 Chat evidence, MCP tools (`list_aci_sites`, and a `site` filter on the other ACI tools), alerts and the nightly
