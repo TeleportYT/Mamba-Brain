@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Blocks a commit that adds a secret, or a real on-prem name from your denylist (app.leakcheck).
+#   git config core.hooksPath ci/hooks
+#   export MAMBA_DENYLIST_FILE=~/mamba-denylist.txt     # one regex per line, never committed
+set -euo pipefail
+ROOT="$(git rev-parse --show-toplevel)"
+mapfile -d '' FILES < <(git diff --cached --name-only --diff-filter=ACMR -z)
+[[ ${#FILES[@]} -eq 0 ]] && exit 0
+PY="$ROOT/backend/.venv/bin/python"; [[ -x "$PY" ]] || PY=python3
+cd "$ROOT/backend"
+abs=(); for f in "${FILES[@]}"; do abs+=("$ROOT/$f"); done
+"$PY" -m app.leakcheck "${abs[@]}" || { echo "commit blocked by leakcheck (see above; line ends with 'leakcheck: allow' to accept a fixture)"; exit 1; }

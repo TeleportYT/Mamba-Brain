@@ -12,6 +12,9 @@ openbao/runtime/
 .DS_Store
 .env.dev
 /knowledge-pack/
+# real names for app.leakcheck: never commit
+*denylist*.txt
+.denylist
 models/*
 !models/README.md
 !models/.gitignore

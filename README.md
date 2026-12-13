@@ -179,6 +179,12 @@ cd frontend && npm install && npm run dev
 models, and `ci/e2e.sh`. That last one runs the whole stack against the simulator and checks the self-check,
 chat, worker jobs, the contract test, preflight, and that the simulator saw zero writes.
 
+**Leak check** (`python -m app.leakcheck`): secrets (keys, tokens, quoted passwords) in any tracked file, and,
+with `MAMBA_DENYLIST_FILE`, the real names from your private denylist (one regex per line; kept on your PC,
+on-prem, or in the `MAMBA_DENYLIST` CI secret, never in git). Hits show file:line and the entry number only.
+It runs in CI, as a pre-commit hook (`git config core.hooksPath ci/hooks`), and on-prem on the contract report,
+which is withheld if it would carry a denylisted name out.
+
 **Retrieval checks** (no model; safe on-prem, prints only pass/fail and file names): golden queries that must
 keep finding the right document. `evals/retrieval/demo.json` runs in CI (pytest and e2e on Postgres);
 `pack.json` covers the knowledge pack and runs where the pack is indexed.

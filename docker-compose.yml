@@ -44,6 +44,7 @@ x-backend-env: &backend-env
   MAMBA_LLM_HISTORY_CHARS: ${MAMBA_LLM_HISTORY_CHARS:-6000}
   MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
+  MAMBA_DENYLIST_FILE: /run/mamba-denylist   # real names that must never leave (app.leakcheck); empty = none
   MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_DOCLING: ${MAMBA_DOCLING:-auto}
@@ -87,6 +88,7 @@ x-backend-volumes: &backend-volumes
   - ${MAMBA_KNOWLEDGE_PACK_HOST_DIR:-./knowledge-pack}:/knowledge-pack:ro   # Mamba-Knowledge, from the bundle
   - ${MAMBA_INTEGRATIONS_HOST_DIR:-./integrations}:/app/integrations.d:ro
   - ./tls/ca.pem:/certs/ca.pem:ro
+  - ${MAMBA_DENYLIST_HOST_FILE:-/dev/null}:/run/mamba-denylist:ro
 
 services:
   openbao:
