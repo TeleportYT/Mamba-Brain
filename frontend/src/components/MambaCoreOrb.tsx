@@ -1,73 +1,104 @@
 "use client";
-import { BookOpen, Cpu, Laptop, Timer, Inbox, Sparkles } from "lucide-react";
+import { BookOpen, Inbox, Laptop, Loader2, Sparkles, Timer } from "lucide-react";
 import type { BrainStatus, TraceEvent } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
-import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { MambaGlobe } from "@/components/MambaGlobe";
+import { Heartbeat } from "@/components/Heartbeat";
 
-export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critical, flare = 0, noticed = null }: {
+/**
+ * The centre of Mission Control: The Watcher itself. A big open globe (no card around it),
+ * a heart-monitor line, four vital tiles and the live observation log.
+ */
+export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critical, flare = 0, noticed = null, compact = false }: {
   status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean; beat: number; lastEvent: number | null; critical: number;
   flare?: number; noticed?: { count: number; at: number } | null;
+  compact?: boolean;   // a conversation is open: give it the room
 }) {
   const running = status?.running_jobs ?? [];
   const busy = thinking || running.length > 0;
+  const jobs = status?.jobs ?? [];
+  const state = thinking ? "THINKING" : running.length ? "CHECKING" : "ACTIVE";
   return (
-    <Card className="@container flex h-full min-h-0 flex-col overflow-hidden">
-      <CardHeader>
-        <CardTitle>
-          <span className={cn("h-2 w-2 rounded-full", busy ? "bg-accent-2 animate-pulse" : "bg-accent")} />
-          The Watcher
-        </CardTitle>
-        <span className="truncate font-mono text-[10px] text-muted" title={status?.llm}>
-          <Cpu size={10} className="me-1 inline -translate-y-px" />{status?.llm ?? "…"}
-        </span>
-      </CardHeader>
+    <div className="flex min-h-0 flex-1 flex-col items-center gap-3">
+      <div className="shrink-0 text-center">
+        <h2 className="text-[22px] font-bold tracking-[0.04em] text-text [@media(max-height:820px)]:text-lg">MAMBA · THE WATCHER</h2>
+        <p className="mt-0.5 flex items-center justify-center gap-2 font-mono text-[12px] tracking-wider text-muted">
+          <span className={cn("h-2 w-2 rounded-full", busy ? "animate-pulse bg-accent" : "bg-ok shadow-[0_0_8px_var(--color-ok)]")} />
+          {state}
+          <span>•</span>
+          {thinking ? "reasoning over live data"
+            : running.length ? running.join(", ")
+            : critical ? <span className="text-crit/90">{critical} CRITICAL ALERT{critical > 1 ? "S" : ""}</span> : "ALL QUIET"}
+        </p>
+      </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
-        <div className="flex shrink-0 flex-col items-center gap-1">
-          <MambaGlobe busy={busy} beat={beat} alert={critical > 0} flare={flare} className="h-60 w-60 [@media(max-height:960px)]:h-48 [@media(max-height:960px)]:w-48 [@media(max-height:820px)]:h-32 [@media(max-height:820px)]:w-32" />
-          <p className={cn("rounded-full border px-2.5 py-0.5 font-mono text-[10.5px]",
-            busy ? "border-accent/60 bg-accent/10 text-accent" : critical ? "border-crit/40 text-crit/90" : "border-accent/25 text-accent/85")}>
-            {thinking ? "thinking…" : running.length ? `checking ${running.join(", ")}` : critical ? `watching · ${critical} critical open` : "all quiet · watching"}
+      {/* the globe takes whatever height is left, and shrinks first when the chat opens */}
+      <div className={cn("relative flex min-h-[110px] w-full flex-1 flex-col items-center justify-center", compact && "max-h-[220px]")}>
+        <MambaGlobe busy={busy} beat={beat} alert={critical > 0} flare={flare} dense
+                    className="aspect-square h-full max-h-[540px] min-h-0 max-w-full" />
+        {noticed && Date.now() - noticed.at < 10 * 60_000 && (
+          <p className="absolute top-2 flex items-center gap-1 rounded-full border border-accent/40 bg-panel/80 px-2.5 py-0.5 text-[11.5px] text-accent backdrop-blur">
+            <Sparkles size={11} />noticed {noticed.count} new thing{noticed.count === 1 ? "" : "s"} · see Suggestions
           </p>
-          {noticed && Date.now() - noticed.at < 10 * 60_000 && (
-            <p className="flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2 py-0.5 text-[10.5px] text-accent">
-              <Sparkles size={10} />noticed {noticed.count} new thing{noticed.count === 1 ? "" : "s"} · see Suggestions
-            </p>
-          )}
-          <p className="font-mono text-[10px] text-muted" suppressHydrationWarning>
-            {lastEvent ? `last signal ${timeAgo(new Date(lastEvent).toISOString())}` : `last check ${timeAgo(lastJobRun(status))}`}
+        )}
+      </div>
+      {!compact && (
+        <div className="flex w-full shrink-0 flex-col items-center [@media(max-height:760px)]:hidden">
+          <Heartbeat beat={beat} busy={busy} alert={critical > 0} className="h-11 w-full max-w-[560px]" />
+          <p className="text-[12.5px] text-muted" suppressHydrationWarning>
+            Continuous read-only observation • {lastEvent ? `last signal ${timeAgo(new Date(lastEvent).toISOString())}` : `last check ${timeAgo(lastJobRun(status))}`}
           </p>
         </div>
+      )}
 
-        <div className="grid shrink-0 grid-cols-2 gap-2 @md:grid-cols-4">
-          <Stat icon={Timer} label="Jobs" value={`${(status?.jobs ?? []).filter((j) => j.enabled).length}`} sub={`${running.length} running`} />
-          <Stat icon={Laptop} label="PC clients" value={`${status?.mcp_clients.length ?? 0}`}
-                sub={[...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "none connected"} />
-          <Stat icon={BookOpen} label="Indexed docs" value={`${status?.indexed_docs ?? 0}`}
-                sub={Object.entries(status?.docs_by_type ?? {}).map(([k, v]) => `${v} ${k}`).join(" · ")} />
-          <Stat icon={Inbox} label="Memory" value={`${status?.pending_memory ?? 0}`} sub="awaiting admin" warn={(status?.pending_memory ?? 0) > 0} />
-        </div>
+      <div className="grid w-full shrink-0 grid-cols-2 gap-2.5 xl:grid-cols-4">
+        <Stat icon={Timer} label="Jobs" value={`${jobs.filter((j) => j.enabled).length} active`} sub={running.length ? `${running.length} running now` : "0 running"} spin={running.length > 0} />
+        <Stat icon={Laptop} label="PC agents" value={`${status?.mcp_clients.length ?? 0} connected`}
+              sub={[...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "Claude Code / Desktop via MCP"} />
+        <Stat icon={BookOpen} label="Knowledge" value={`${status?.indexed_docs ?? 0} documents`}
+              sub={Object.entries(status?.docs_by_type ?? {}).map(([k, v]) => `${v} ${k}`).join(", ")} />
+        <Stat icon={Inbox} label="Memory" value={`${status?.pending_memory ?? 0} item${status?.pending_memory === 1 ? "" : "s"}`}
+              sub="pending team verification" warn={(status?.pending_memory ?? 0) > 0} />
+      </div>
 
-        <div className="flex min-h-28 flex-1 flex-col overflow-hidden rounded-lg border border-edge bg-bg/50">
-          <div className="flex shrink-0 items-center justify-between border-b border-edge px-3 py-1.5">
-            <span className="label">Reasoning trace</span>
-            {busy && <span className="font-mono text-[10px] text-accent-2">live</span>}
-          </div>
-          <ol className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2 font-mono text-[11px] leading-5">
-            {trace.length === 0 && <li className="text-muted">Idle. Ask something in the dock below.</li>}
-            {/* newest first so the live step is always visible */}
-            {trace.slice(-12).reverse().map((t, i) => (
-              <li key={i} className={cn("flex gap-2 rounded px-1", i === 0 && "bg-accent/5")}>
-                <span className={cn("w-16 shrink-0", i === 0 ? "text-accent" : "text-accent-2/80")}>{t.step}</span>
-                <span className="min-w-0 flex-1 truncate text-text/80" dir="auto" title={t.detail}>{t.detail}</span>
+      {!compact && <ObservationLog trace={trace} status={status} />}
+    </div>
+  );
+}
+
+/** What The Watcher is doing: its reasoning while answering, otherwise what each job last saw. */
+function ObservationLog({ trace, status }: { trace: TraceEvent[]; status: BrainStatus | null }) {
+  const recentJobs = (status?.jobs ?? []).filter((j) => j.last_run && j.last_status)
+    .sort((a, b) => (b.last_run ?? "").localeCompare(a.last_run ?? "")).slice(0, 4);
+  const live = trace.length > 0;
+  return (
+    <div className="flex h-32 w-full shrink-0 flex-col overflow-hidden rounded-xl border border-edge bg-panel/70 [@media(max-height:900px)]:h-24">
+      <div className="flex shrink-0 items-center justify-between px-3.5 pt-2.5">
+        <span className="font-mono text-[11px] tracking-[0.12em] text-muted">{live ? "REASONING TRACE" : "LIVE OBSERVATION LOG"}</span>
+        {live && <span className="flex items-center gap-1 font-mono text-[10.5px] text-accent"><Loader2 size={10} className="animate-spin" />live</span>}
+      </div>
+      <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3.5 py-1.5 font-mono text-[12px] leading-5 text-text/85">
+        {live
+          ? trace.slice(-12).reverse().map((t, i) => (
+              <li key={i} className="flex gap-2">
+                <span className="text-muted">•</span>
+                <span className={cn("w-20 shrink-0", i === 0 ? "text-accent" : "text-accent-2/80")}>{t.step}</span>
+                <span className="min-w-0 flex-1 truncate" dir="auto" title={t.detail}>{t.detail}</span>
                 <span className="shrink-0 text-muted">{timeAgo(new Date(t.t * 1000).toISOString())}</span>
               </li>
+            ))
+          : recentJobs.map((j) => (
+              <li key={j.id} className="flex gap-2" title={j.last_status}>
+                <span className="text-muted">•</span>
+                <span className={cn("min-w-0 flex-1 truncate", j.last_status.startsWith("error") && "text-crit")} dir="auto">
+                  {j.description}: {j.last_status.replace(/^ok: /, "")}
+                </span>
+                <span className="shrink-0 text-muted">{timeAgo(j.last_run)}</span>
+              </li>
             ))}
-          </ol>
-        </div>
-      </div>
-    </Card>
+        {!live && recentJobs.length === 0 && <li className="text-muted">• Waiting for the first scheduled check…</li>}
+      </ul>
+    </div>
   );
 }
 
@@ -76,12 +107,15 @@ function lastJobRun(status: BrainStatus | null): string | null {
   return runs.sort().at(-1) ?? null;
 }
 
-function Stat({ icon: Icon, label, value, sub, warn }: { icon: typeof Cpu; label: string; value: string; sub?: string; warn?: boolean }) {
+function Stat({ icon: Icon, label, value, sub, warn, spin }: { icon: typeof Timer; label: string; value: string; sub?: string; warn?: boolean; spin?: boolean }) {
   return (
-    <div className="min-w-0 rounded-lg border border-edge bg-panel-2/70 px-2.5 py-2">
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted"><Icon size={11} /><span className="truncate">{label}</span></div>
-      <div className={cn("mt-0.5 text-lg font-semibold tabular-nums leading-6", warn ? "text-major" : "text-text")}>{value}</div>
-      {sub && <div className="truncate text-[10px] text-muted" title={sub}>{sub}</div>}
+    <div className="relative min-w-0 rounded-xl border border-edge bg-panel/75 px-3.5 py-2.5">
+      <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.08em] text-muted">
+        <Icon size={12} /><span className="truncate">{label}</span>
+        {spin && <Loader2 size={14} className="ms-auto animate-spin text-accent" />}
+      </div>
+      <div className={cn("mt-1 truncate text-[15px] font-semibold min-[1560px]:text-[17px] tabular-nums leading-6", warn ? "text-major" : "text-text")}>{value}</div>
+      {sub && <div className="truncate text-[12px] text-muted" title={sub}>{sub}</div>}
     </div>
   );
 }

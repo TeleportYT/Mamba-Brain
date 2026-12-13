@@ -1,12 +1,12 @@
 @import "tailwindcss";
 
 @theme {
-  --color-bg: #030814;
-  --color-panel: #071225;
-  --color-panel-2: #0b1a31;
-  --color-edge: #13284a;
-  --color-muted: #7f96ba;
-  --color-text: #d7e5f8;
+  --color-bg: #060d1a;
+  --color-panel: #0b1628;
+  --color-panel-2: #101e34;
+  --color-edge: #1b2c46;
+  --color-muted: #8a9cb8;
+  --color-text: #e4ecf7;
   --color-accent: #38c6ff;
   --color-accent-2: #6d9bff;
   --color-crit: #ff4d5e;
@@ -14,7 +14,7 @@
   --color-warn: #f7d154;
   --color-info: #8fb0ff;
   --color-ok: #3ddc97;
-  --color-edge-2: #1e3d6b;
+  --color-edge-2: #2a4264;
   /* System font stacks only: nothing is fetched at runtime (air-gapped). */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Hebrew", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -29,7 +29,9 @@ body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 
 * { scrollbar-width: thin; scrollbar-color: #1a3358 transparent; }
 
 /* Panel label: one consistent style for every section heading. */
-.label { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--color-muted); }
+.label { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--color-muted); }
+/* Card title: bold, light, uppercase (the mockup look). */
+.title { font-size: 13.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--color-text); }
 
 /* Severity stripe on the inline-start edge of a list item. */
 .sev-stripe { position: relative; overflow: hidden; }
@@ -38,9 +40,9 @@ body { font-family: var(--font-sans); font-feature-settings: "tnum"; font-size: 
 .grid-bg {
   background-color: var(--color-bg);
   background-image:
-    radial-gradient(ellipse 60% 50% at 50% 35%, rgba(30, 90, 200, 0.16), transparent 70%),
-    linear-gradient(rgba(56, 160, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(56, 160, 255, 0.035) 1px, transparent 1px);
+    radial-gradient(ellipse 50% 45% at 50% 38%, rgba(30, 110, 220, 0.14), transparent 70%),
+    linear-gradient(rgba(56, 160, 255, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 160, 255, 0.022) 1px, transparent 1px);
   background-size: 100% 100%, 32px 32px, 32px 32px;
   background-attachment: fixed;
 }

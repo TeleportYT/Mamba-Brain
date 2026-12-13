@@ -4,7 +4,6 @@ import { CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Se
 import { InsightEvidence } from "@/components/InsightEvidence";
 import type { Suggestion } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { timeAgo } from "@/lib/utils";
 
@@ -20,6 +19,7 @@ const CAT: Record<string, { icon: typeof Lock; label: string }> = {
   insight_capacity: { icon: Gauge, label: "Heading for a limit" },
   insight_unplanned_change: { icon: Clock3, label: "Change outside window" },
 };
+const SEV_TEXT: Record<string, string> = { critical: "text-crit", major: "text-major", minor: "text-warn", warning: "text-warn", info: "text-info" };
 const isInsight = (s: Suggestion) => s.category.startsWith("insight_");
 
 export function SuggestionsPanel({ items, lastRun, onAction }: {
@@ -31,13 +31,20 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
   const [who, setWho] = useState("");
   return (
     <Card className="flex h-full min-h-0 flex-col">
-      <CardHeader>
-        <CardTitle>Suggestions to Improve{items.length > 0 && <span className="font-mono text-text/70">{items.length}</span>}</CardTitle>
-        <span title="Nightly audit runs at 02:00" className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted">
-          <CalendarClock size={11} /> audit {timeAgo(lastRun?.finished_at)}
-        </span>
+      <CardHeader className="items-start">
+        <div className="min-w-0">
+          <CardTitle>Suggestions to Improve</CardTitle>
+          <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted" title="Nightly audit runs at 02:00">
+            <CalendarClock size={12} />Audit {lastRun?.finished_at ? `completed ${timeAgo(lastRun.finished_at)}` : "not run yet"}
+          </p>
+        </div>
+        {items.length > 0 && (
+          <span className="mt-0.5 shrink-0 rounded-full border border-edge-2 bg-panel-2/70 px-2.5 py-0.5 text-[10.5px] font-semibold tracking-wider text-muted">
+            {items.length} {items.length === 1 ? "FINDING" : "FINDINGS"}
+          </span>
+        )}
       </CardHeader>
-      <CardContent className="flex-1 space-y-2 overflow-y-auto">
+      <CardContent className="flex-1 space-y-2.5 overflow-y-auto">
         {items.length === 0 && <p className="py-16 text-center text-xs text-muted">No open findings.</p>}
         {/* insights first: things The Watcher noticed on its own */}
         {[...items].sort((a, b) => Number(isInsight(b)) - Number(isInsight(a))).map((s) => {
@@ -46,21 +53,22 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
           const C = trendDown ? { icon: TrendingDown, label: "Trend" } : CAT[s.category] ?? { icon: FileWarning, label: s.category };
           return (
             <div key={s.id} id={`sug-${s.id}`} className={insight
-              ? "group relative overflow-hidden rounded-lg border border-accent/35 bg-[linear-gradient(135deg,rgba(56,198,255,.09),rgba(109,155,255,.03)_55%,transparent)] px-3 py-2.5 shadow-[0_0_24px_-14px_var(--color-accent)]"
-              : "group rounded-lg border border-edge bg-panel-2/80 px-3 py-2.5 transition-colors hover:border-edge-2"}>
+              ? "group relative overflow-hidden rounded-xl border border-accent/35 bg-[linear-gradient(135deg,rgba(56,198,255,.09),rgba(109,155,255,.03)_55%,transparent)] px-3.5 py-3 shadow-[0_0_24px_-14px_var(--color-accent)]"
+              : "group rounded-xl border border-edge bg-panel-2/70 px-3.5 py-3 transition-colors hover:border-edge-2"}>
               {insight && (
                 <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-medium text-accent">
                   <Sparkles size={11} />Noticed by The Watcher
                   <span className="ms-auto font-mono font-normal text-muted">{timeAgo(s.updated_at)}</span>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <C.icon size={12} className={insight ? "text-accent" : "text-accent-2"} />
-                <span className="text-[10px] uppercase tracking-wider text-muted">{C.label}</span>
-                <Badge severity={s.severity} className="ms-auto">{s.severity}</Badge>
+              <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted">
+                <C.icon size={12} className={insight ? "text-accent" : "text-accent-2"} />{C.label}
               </div>
-              <p className="mt-1.5 text-[13.5px] font-medium leading-snug" dir="auto">{s.title}</p>
-              <p className="mt-0.5 text-xs leading-snug text-muted" dir="auto">{s.detail}</p>
+              <p className="mt-1 text-[15px] font-semibold leading-snug" dir="auto">
+                {s.title}
+                <span className={`ms-1.5 whitespace-nowrap text-[13px] font-medium ${SEV_TEXT[s.severity] ?? "text-muted"}`}>· {s.severity[0].toUpperCase() + s.severity.slice(1)}</span>
+              </p>
+              <p className="mt-1 text-[13px] leading-snug text-text/75" dir="auto">{s.detail}</p>
               {insight && <InsightEvidence category={s.category} evidence={s.evidence} />}
               {s.status !== "open" && (
                 <p className="mt-1 font-mono text-[10px] text-accent">{s.status}{s.assigned_to ? ` → ${s.assigned_to}` : ""}</p>
@@ -73,10 +81,10 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
                   <Button size="sm" variant="ghost" type="button" onClick={() => setAssigning(null)}><X size={12} /></Button>
                 </form>
               ) : (
-                <div className="-ms-2 mt-1.5 flex gap-0.5">
-                  <Button size="sm" variant="ghost" className="text-accent-2 hover:text-accent-2" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
-                  <Button size="sm" variant="ghost" onClick={() => onAction(s.id, "dismiss")}>Dismiss</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setAssigning(s.id)}><UserPlus size={12} />Assign</Button>
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <Button size="sm" variant="soft" onClick={() => onAction(s.id, "investigate")}><Search size={12} />Investigate</Button>
+                  <Button size="sm" variant="outline" onClick={() => onAction(s.id, "dismiss")}>Dismiss</Button>
+                  <Button size="sm" variant="outline" onClick={() => setAssigning(s.id)}><UserPlus size={12} />Assign to Team</Button>
                 </div>
               )}
             </div>
