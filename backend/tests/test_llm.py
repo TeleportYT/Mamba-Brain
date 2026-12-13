@@ -258,3 +258,50 @@ async def test_dropped_connection_while_thinking_is_retried():
     c.retry_backoff_s = 0
     events = [e async for e in c.stream_events([ChatMessage("user", "q")])]
     assert events == [("retry", "ReadError"), ("thinking", ""), ("retry", "ReadError"), ("content", "fine")]
+
+
+# --- LiteLLM keys from a site login script (MAMBA_LLM_TOKEN_COMMAND) ---
+
+def test_token_parse_plain_and_json():
+    from app.config import CommandToken
+    t = CommandToken("true", 3000)
+    assert t.parse("logging in...\nBearer sk-abc\n") == ("sk-abc", 3000.0)
+    assert t.parse('{"access_token": "jwt.x.y", "expires_in": 600}') == ("jwt.x.y", 540.0)
+    assert t.parse('{"key": "sk-1"}') == ("sk-1", 3000.0)
+    assert t.parse("") == ("", 3000.0)
+
+
+@respx.mock
+async def test_token_command_used_cached_and_refreshed_on_401(tmp_path, monkeypatch):
+    from app import config
+    from app.config import CommandToken
+    monkeypatch.setattr(config, "get_secrets", lambda: type("S", (), {"read": lambda self, n: {"username": "svc"}})())
+    counter = tmp_path / "n"
+    script = tmp_path / "get-token.sh"
+    script.write_text('#!/bin/sh\nn=$(cat "$1" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$1"\n'
+                      'echo "debug" >&2\necho "key-$MAMBA_LLM_AUTH_USERNAME-$n"\n')
+    src = CommandToken(f"sh {script} {counter}", 3000)
+    seen = []
+
+    def handler(req: httpx.Request):
+        seen.append(req.headers["Authorization"])
+        if req.headers["Authorization"] == "Bearer key-svc-2" or len(seen) == 1:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(401, json={"error": "expired"})
+
+    respx.post("http://litellm/v1/chat/completions").mock(side_effect=handler)
+    c = LLMClient(provider="openai_compat", base_url="http://litellm/v1", model="glm", token_source=src)
+    assert await c.complete([ChatMessage("user", "a")]) == "ok"          # key-svc-1, script ran once
+    assert await c.complete([ChatMessage("user", "b")]) == "ok"          # 401 with key 1 -> refresh -> key 2
+    assert seen == ["Bearer key-svc-1", "Bearer key-svc-1", "Bearer key-svc-2"]
+    assert counter.read_text().strip() == "2"
+
+
+async def test_token_command_failure_is_clear(tmp_path):
+    import pytest
+
+    from app.config import CommandToken
+    with pytest.raises(RuntimeError, match="exit 3"):
+        await CommandToken("sh -c 'echo secret-ish >&2; exit 3'", 60).get()
+    with pytest.raises(RuntimeError, match="no key"):
+        await CommandToken("true", 60).get()

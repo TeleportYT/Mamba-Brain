@@ -25,11 +25,13 @@ Also get ready (none of it is code, all of it can be done after the import):
 
 * A DNS name for Mamba (e.g. `mamba.dc.local`) pointing at the host, and a server certificate for it from the
   internal CA (`server.crt` with the full chain, `server.key`), plus the internal CA chain as `ca.pem`.
-* AD groups `Mamba-Admins` and `Mamba-Engineers`, with yourself in `Mamba-Admins`.
+* Which existing AD groups get admin and engineer access (`MAMBA_LDAP_ADMIN_GROUP`, `MAMBA_LDAP_ENGINEER_GROUP`;
+  defaults `Mamba-Admins`/`Mamba-Engineers`, no new groups needed), with yourself in the admin one.
 * Read-only service accounts: APIC local user `mamba-ro` (`read-all`) with an X.509 cert named `mamba` on every
   APIC, Avi read-only user, Grafana Viewer service-account token, SMB read-only account, NDO read-only API key
   (optional), the LiteLLM virtual key (if LiteLLM needs one), SMTP relay login (only if the relay needs one).
-* The LiteLLM URL (with `/v1`) and its model aliases (GLM for chat, Qwen for background jobs).
+* The LiteLLM URL (with `/v1`) and its model aliases (GLM for chat, Qwen for background jobs), and either a
+  long-lived key for Mamba or the site's key login script (see `llm-auth/README.md`).
 
 ## 1. Get the bundle (internet PC)
 
@@ -92,6 +94,8 @@ certificates, and stops.
    | `MAMBA_AVI_URL`, `MAMBA_AVI_API_VERSION`, `MAMBA_GRAFANA_URL`, `MAMBA_NDO_URL` | the controllers (leave NDO empty to skip it) |
    | `MAMBA_INTEGRATIONS_DISABLED` | built-ins this site doesn't run, e.g. `grafana` |
    | `MAMBA_LDAP_URL`, `MAMBA_LDAP_BASE_DN`, `MAMBA_LDAP_USER_DOMAIN` | your AD (LDAPS) |
+   | `MAMBA_LDAP_ADMIN_GROUP`, `MAMBA_LDAP_ENGINEER_GROUP` | existing AD group names (cn) for admins and engineers |
+   | `MAMBA_LLM_TOKEN_COMMAND` | only if LiteLLM keys come from a login script: `sh /app/llm-auth/get-token.sh` (script in `/opt/mamba-brain/llm-auth/`) |
    | `MAMBA_SMB_SERVER`, `MAMBA_SMB_SHARE`, `MAMBA_SMB_PATHS` | the team's document share |
    | `MAMBA_SMTP_HOST`, `MAMBA_DIGEST_TIMES`, `MAMBA_DIGEST_TO`, `MAMBA_DIGEST_FROM` | Exchange relay and the digest email (optional) |
    | `MAMBA_CHANGE_WINDOWS`, `MAMBA_CAPACITY_LIMITS` | optional, for proactive insights |
@@ -124,7 +128,7 @@ offline/bao-put.sh apic    username=mamba-ro cert_name=mamba private_key_pem=@/r
 offline/bao-put.sh avi     username=mamba-ro password=-
 offline/bao-put.sh grafana token=-
 offline/bao-put.sh smb     username='CORP\svc-mamba-ro' password=-
-offline/bao-put.sh llm     api_key=-              # only if LiteLLM needs a key
+offline/bao-put.sh llm     api_key=-              # LiteLLM key; with a login script instead: llm username=... password=-
 offline/bao-put.sh ndo     username=mamba-ro api_key=-   # only with NDO
 offline/bao-put.sh smtp    username=... password=-       # only if the relay needs a login
 shred -u /root/mamba-ro.key                               # the key now lives only in OpenBao
@@ -157,7 +161,7 @@ else (no answers, no fabric data) should leave.
 ## 9. First login
 
 1. On your PC, trust the internal CA (if it isn't already) and open `https://<MAMBA_HOSTNAME>/`.
-2. Log in with your AD account (`CORP\you` or `you`). Members of `Mamba-Admins` get the admin drawers.
+2. Log in with your AD account (`CORP\you` or `you`). Members of the admin group get the admin drawers.
 3. Ask `What is the status of our ACI sites?`: the answer should cite one live inventory per site.
 4. Open **Jobs**: the scheduler heartbeat is green and the pollers have run.
 5. Open **Knowledge**: the SMB share and the knowledge pack are indexed (the first bge-m3 pass over the pack takes a while on CPU).

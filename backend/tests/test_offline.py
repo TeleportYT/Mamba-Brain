@@ -56,3 +56,16 @@ def test_api_and_mcp_offline(no_internet):
         assert c.get("/api/brain/status", headers=h).status_code == 200
         with c.stream("POST", "/api/chat", headers=h, json={"message": "is vs-payments ok?"}) as r:
             assert "event: done" in "".join(r.iter_text())
+
+
+def test_every_env_example_setting_reaches_the_containers():
+    """A setting in .env.example that docker-compose.yml doesn't pass on is silently ignored on-prem."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    example = (root / ".env.example").read_text()
+    compose = (root / "docker-compose.yml").read_text()
+    names = set(re.findall(r"^#?\s*(MAMBA_[A-Z0-9_]+)=", example, re.M))
+    host_only = {"MAMBA_HTTPS_PORT", "MAMBA_HTTP_PORT", "MAMBA_VERSION", "MAMBA_HOSTNAME"}
+    missing = sorted(n for n in names - host_only if n not in compose)
+    assert not missing, f"in .env.example but not passed by docker-compose.yml: {missing}"

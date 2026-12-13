@@ -25,3 +25,5 @@ models/*
 !models/README.md
 !models/.gitignore
 *.tsbuildinfo
+/llm-auth/*
+!/llm-auth/README.md
