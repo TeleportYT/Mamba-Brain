@@ -427,7 +427,8 @@ class Reasoner:
         for h in await search(self.session, query, k=k):
             if h.score < 0.05 or h.chunk_id in known:
                 continue
-            loc = ", ".join(f"{k} {v}" for k, v in h.meta.items() if k in ("heading", "slide", "page", "table"))
+            loc = ", ".join(f"{k} {v}" for k, v in h.meta.items()
+                            if k in ("heading", "slide", "page", "table", "product", "version"))
             out.append(self._add("doc", f"{h.title}{' (' + loc + ')' if loc else ''}", h.text[:1500],
                                  path=h.path, chunk_id=h.chunk_id, score=round(h.score, 3)))
         return out

@@ -83,11 +83,13 @@ async def ask_the_watcher(question: str) -> dict:
 
 @mcp.tool(annotations=RO)
 async def search_knowledge(query: str, k: int = 6) -> list[dict]:
-    """Semantic search (Hebrew + English) over the team's indexed .docx/.pptx/.vsdx/.txt documents."""
+    """Hybrid search (meaning + exact keywords such as fault codes, Hebrew + English) over the team's documents,
+    the vendor knowledge pack and approved team knowledge. Each hit says how it matched (`via`)."""
     await _log("search_knowledge", query=query[:200])
     async with session_scope() as s:
         hits = await search(s, query, k=min(k, 20))
-    return [{"title": h.title, "path": h.path, "score": round(h.score, 3), "meta": h.meta, "text": h.text[:1500]}
+    return [{"title": h.title, "path": h.path, "score": round(h.score, 3), "via": h.via, "meta": h.meta,
+             "text": h.text[:1500]}
             for h in hits]
 
 

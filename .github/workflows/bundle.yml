@@ -47,8 +47,19 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - name: build bundle (linux/amd64, INSTALL_ML=true, bge-m3 included)
-        env: { MAMBA_VERSION: "${{ steps.v.outputs.version }}" }
-        run: offline/build-bundle.sh --platform linux/amd64 --out "dist/mamba-brain-${{ steps.v.outputs.version }}-offline"
+        env:
+          MAMBA_VERSION: "${{ steps.v.outputs.version }}"
+          # Mamba-Knowledge is private: a read-only token for it (fine-grained PAT, Contents: read) in this secret
+          KNOWLEDGE_TOKEN: "${{ secrets.KNOWLEDGE_PACK_TOKEN }}"
+        run: |
+          ARGS=(--platform linux/amd64 --out "dist/mamba-brain-${{ steps.v.outputs.version }}-offline")
+          if [[ -n "$KNOWLEDGE_TOKEN" ]]; then
+            export MAMBA_KNOWLEDGE_PACK="https://x-access-token:${KNOWLEDGE_TOKEN}@github.com/TeleportYT/Mamba-Knowledge.git"
+          else
+            echo "::warning::secret KNOWLEDGE_PACK_TOKEN is not set: this bundle ships WITHOUT the knowledge pack"
+            ARGS+=(--no-knowledge-pack)
+          fi
+          offline/build-bundle.sh "${ARGS[@]}"
       - name: pack into parts
         id: pack
         run: |

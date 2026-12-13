@@ -1,0 +1,14 @@
+{
+  "comment": "Golden retrieval queries for the demo corpus (sample_docs + tests/fixtures/knowledge-pack). Each query must return a chunk of the expected document (a path substring) in the top `top` hits. Run in CI by tests/test_retrieval.py with the hash embedder, so these mostly prove the keyword half and the fusion.",
+  "top": 3,
+  "queries": [
+    {"q": "F199144", "expect": "aci/10-fault-codes-tca.md"},
+    {"q": "what does fault F93241 mean", "expect": "aci/10-fault-codes-tca.md"},
+    {"q": "recurring F0532 on a leaf uplink", "expect": "RB-NET-02"},
+    {"q": "pool member down virtual service degraded", "expect": "RB-LB-03"},
+    {"q": "GSLB follower site marked down", "expect": "avi/07-gslb-troubleshooting.md"},
+    {"q": "border leaf BGP peering external routers", "expect": "aci/03-l3out.md"},
+    {"q": "ARP flooding bridge domain standard", "expect": "DC-Network-Standards"},
+    {"q": "EPG_WEB consumes C_WEB_TO_APP", "expect": "Shop-HLD"}
+  ]
+}

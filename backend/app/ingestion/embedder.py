@@ -126,8 +126,11 @@ def chunk(doc: ParsedDoc) -> list[Chunk]:
 
 async def upsert_document(session: AsyncSession, doc_row: Document, parsed: ParsedDoc) -> int:
     chunks = chunk(parsed)
-    header = f"[{parsed.title}] "
-    vecs = await asyncio.to_thread(get_embedder().embed, [header + c.text for c in chunks]) if chunks else []
+    def header(c: Chunk) -> str:  # title and heading path give a short chunk its context
+        h = c.meta.get("heading")
+        return f"[{parsed.title}{' > ' + h if h else ''}] "
+
+    vecs = await asyncio.to_thread(get_embedder().embed, [header(c) + c.text for c in chunks]) if chunks else []
     if doc_row.id is not None:
         await session.exec(delete(DocChunk).where(DocChunk.document_id == doc_row.id))  # type: ignore[arg-type]
     session.add(doc_row)
@@ -147,30 +150,147 @@ class Hit:
     title: str
     text: str
     meta: dict
-    score: float
+    score: float  # cosine similarity to the query (0..1); the ranking itself is the hybrid fusion below
+    via: str = "semantic"  # semantic | keyword | both | exact (holds the rare identifier the query names)
+
+
+# ------------------------------------------------------------------ hybrid search --- #
+# Vectors find meaning ("uplink keeps flapping"); keywords find exact strings that embeddings blur: fault codes
+# (F199144), CLI commands, error text, object names. Both lists are fused by reciprocal rank (RRF), so a chunk
+# near the top of either list surfaces, and one near the top of both wins.
+POOL = 40  # candidates taken from each list before fusion
+RRF_K = 60
+MAX_TERMS = 12
+COMMON_DF = 0.3  # a term in more than this share of chunks says little (acts as a stop word)
+_STOP = frozenset("""a an and are as at be by can do does for from has have how i if in is it its me my of on or our
+should so that the their there this to was we what when where which who why will with you your
+את של על עם זה זו מה איך למה האם יש אין אני אנחנו הוא היא לא כן או גם כי אם""".split())
+_WORD = re.compile(r"\w+")
+
+
+def keyword_terms(query: str) -> list[str]:
+    """Distinct query words worth matching on, identifiers (with a digit) first."""
+    seen: list[str] = []
+    for w in _WORD.findall(query.lower()):
+        if w in _STOP or (len(w) < 2 and not w.isdigit()) or w in seen:
+            continue
+        seen.append(w)
+    seen.sort(key=lambda w: not any(ch.isdigit() for ch in w))
+    return seen[:MAX_TERMS]
+
+
+def _weight(term: str, df: int, n: int) -> float:
+    idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+    return idf * (2.0 if any(ch.isdigit() for ch in term) else 1.0)
+
+
+def _fuse(*ranked: list[Hit], k: int) -> list[Hit]:
+    score: dict[int, float] = {}
+    best: dict[int, Hit] = {}
+    for lst in ranked:
+        for rank, h in enumerate(lst):
+            score[h.chunk_id] = score.get(h.chunk_id, 0.0) + 1.0 / (RRF_K + rank + 1)
+            if h.chunk_id in best and best[h.chunk_id].via != h.via:
+                best[h.chunk_id].via = "both"
+            best.setdefault(h.chunk_id, h)
+    order = sorted(score, key=lambda c: score[c], reverse=True)
+    return [best[c] for c in order[:k]]
 
 
 async def search(session: AsyncSession, query: str, k: int = 6) -> list[Hit]:
+    """Hybrid search over the indexed documents and approved knowledge: semantic + keyword, fused."""
     qv = (await asyncio.to_thread(get_embedder().embed, [query]))[0]
+    terms = keyword_terms(query)
     dialect = session.bind.dialect.name if session.bind is not None else ""
     if dialect == "postgresql":
-        rows = (await session.execute(
-            text(
-                "SELECT c.id, c.document_id, d.path, d.title, c.text, c.meta, "
-                "1 - (c.embedding <=> CAST(:q AS vector)) AS score "
-                "FROM docchunk c JOIN document d ON d.id = c.document_id "
-                "ORDER BY c.embedding <=> CAST(:q AS vector) LIMIT :k"
-            ),
-            {"q": str(qv), "k": k},
-        )).all()
-        return [Hit(r[0], r[1], r[2], r[3], r[4], r[5] or {}, float(r[6])) for r in rows]
-    # Fallback (sqlite tests): brute-force cosine
+        vec = await _vector_pg(session, qv, POOL)
+        kw, exact = await _keyword_pg(session, qv, terms, POOL) if terms else ([], 0)
+    else:
+        vec, kw, exact = await _search_py(session, qv, terms, POOL)
+    # A rare identifier in the question (a fault code, an object name with a number) is what the engineer is
+    # asking about: chunks that contain it lead, in up to half the slots; the fused list fills the rest.
+    pinned = kw[:min(exact, max(1, k // 2))]
+    for h in pinned:
+        h.via = "exact"
+    ids = {h.chunk_id for h in pinned}
+    rest = _fuse([h for h in vec if h.chunk_id not in ids], [h for h in kw if h.chunk_id not in ids], k=k)
+    return (pinned + rest)[:k]
+
+
+def _identifiers(terms: list[str], dfs, total: int) -> list[int]:
+    """Indexes of the terms that look like identifiers (contain a digit) and are rare in the corpus."""
+    return [i for i, t in enumerate(terms) if any(ch.isdigit() for ch in t) and 0 < dfs[i] <= max(20, total * 0.002)]
+
+
+_COLS = ("SELECT c.id, c.document_id, d.path, d.title, c.text, c.meta, "
+         "1 - (c.embedding <=> CAST(:q AS vector)) AS score FROM docchunk c JOIN document d ON d.id = c.document_id ")
+
+
+async def _vector_pg(session: AsyncSession, qv: list[float], n: int) -> list[Hit]:
+    rows = (await session.execute(text(_COLS + "ORDER BY c.embedding <=> CAST(:q AS vector) LIMIT :n"),
+                                  {"q": str(qv), "n": n})).all()
+    return [Hit(r[0], r[1], r[2], r[3], r[4], r[5] or {}, float(r[6])) for r in rows]
+
+
+async def _keyword_pg(session: AsyncSession, qv: list[float], terms: list[str], n: int) -> tuple[list[Hit], int]:
+    """Keyword hits (best first) and how many of the first ones contain every rare identifier of the query."""
+    params: dict = {"q": str(qv), "n": n} | {f"t{i}": t for i, t in enumerate(terms)}
+    tsq = [f"plainto_tsquery('simple', :t{i})" for i in range(len(terms))]
+    df_sql = ", ".join(f"count(*) FILTER (WHERE tsv @@ {q})" for q in tsq)
+    try:
+        async with session.begin_nested():  # a missing column must not poison the caller's transaction
+            total = (await session.execute(text("SELECT count(*) FROM docchunk"))).scalar() or 0
+            dfs = (await session.execute(text(f"SELECT {df_sql} FROM docchunk WHERE tsv @@ ({' || '.join(tsq)})"),
+                                         params)).one()
+    except Exception as exc:  # migration 0002 not applied: vector search alone still works
+        log.warning("keyword search unavailable: %s", exc)
+        return [], 0
+    keep = [i for i, df in enumerate(dfs) if df and (df <= COMMON_DF * total or len(terms) == 1)]
+    if not keep:
+        return [], 0
+    idents = _identifiers(terms, dfs, total)
+    exact = f"(c.tsv @@ ({' && '.join(tsq[i] for i in idents)}))::int" if idents else "0"
+    # IDF-weighted term presence (a chunk holding the rare terms wins over one repeating common ones), then
+    # density of all kept terms as the tie-break
+    rank = " + ".join(f"{_weight(terms[i], dfs[i], total):.4f} * (c.tsv @@ {tsq[i]})::int" for i in keep)
+    match = " || ".join(tsq[i] for i in keep)
+    cols = _COLS.replace(" AS score ", f" AS score, {exact} AS exact ")
+    rows = (await session.execute(text(cols + f"WHERE c.tsv @@ ({match}) ORDER BY exact DESC, {rank} DESC, "
+                                              f"ts_rank_cd(c.tsv, ({match}), 1) DESC LIMIT :n"),
+                                  params)).all()
+    hits = [Hit(r[0], r[1], r[2], r[3], r[4], r[5] or {}, float(r[6]), "keyword") for r in rows]
+    return hits, sum(1 for r in rows if r[7])
+
+
+async def _search_py(session: AsyncSession, qv: list[float], terms: list[str],
+                     n: int) -> tuple[list[Hit], list[Hit], int]:
+    """Same two lists without Postgres (sqlite tests and demos): brute-force cosine and BM25."""
     rows = (await session.exec(select(DocChunk, Document).join(Document))).all()
-    scored = []
+    hits, toks = [], []
     for c, d in rows:
         if not c.embedding:
             continue
         s = sum(a * b for a, b in zip(qv, c.embedding, strict=False))
-        scored.append(Hit(c.id, d.id, d.path, d.title, c.text, c.meta or {}, s))
-    scored.sort(key=lambda h: h.score, reverse=True)
-    return scored[:k]
+        hits.append(Hit(c.id, d.id, d.path, d.title, c.text, c.meta or {}, s))
+        toks.append(_WORD.findall(c.text.lower()))
+    vec = sorted(hits, key=lambda h: h.score, reverse=True)[:n]
+    if not terms or not hits:
+        return vec, [], 0
+    total = len(hits)
+    avg = sum(len(t) for t in toks) / total or 1.0
+    df = {t: sum(1 for ws in toks if t in ws) for t in terms}
+    keep = [t for t in terms if df[t] and (df[t] <= COMMON_DF * total or len(terms) == 1)]
+    idents = [terms[i] for i in _identifiers(terms, [df[t] for t in terms], total)]
+    scored = []
+    for h, ws in zip(hits, toks, strict=True):
+        s = 0.0
+        for t in keep:
+            tf = ws.count(t)
+            if tf:
+                s += _weight(t, df[t], total) * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * len(ws) / avg))
+        if s > 0:
+            scored.append((bool(idents) and all(t in ws for t in idents), s, h))
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    kw = [Hit(h.chunk_id, h.document_id, h.path, h.title, h.text, h.meta, h.score, "keyword")
+          for _, _, h in scored[:n]]
+    return vec, kw, sum(1 for e, _, _ in scored[:n] if e)

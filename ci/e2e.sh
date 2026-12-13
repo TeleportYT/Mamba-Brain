@@ -30,6 +30,7 @@ MAMBA_HOSTNAME=localhost
 MAMBA_LLM_PROVIDER=stub
 MAMBA_EMBEDDER=hash
 INSTALL_ML=false
+MAMBA_KNOWLEDGE_PACK_HOST_DIR=$ROOT/backend/tests/fixtures/knowledge-pack
 ENV
 DC=(docker compose --env-file "$ENV_FILE" -f docker-compose.yml -f docker-compose.sim.yml -p mamba-e2e)
 OUT="${E2E_OUT:-$ROOT/ci/out}"
@@ -105,6 +106,9 @@ assert not bad, f"jobs did not run in the worker: {bad}"
 print("jobs OK:", ", ".join(f"{k} {v['last_duration_ms']} ms" for k, v in jobs.items() if v["last_run"]))
 PY
 then :; else "${DC[@]}" logs worker | grep -v httpx | tail -60; exit 1; fi
+
+echo "==> golden retrieval queries on Postgres (keyword + vector search, knowledge pack mounted)"
+"${DC[@]}" exec -T backend python -m app.retrieval --set demo | tee "$OUT/retrieval.txt"
 
 echo "==> contract test against the simulator (report must hold no fabric data)"
 "${DC[@]}" exec -T backend python -m app.contract | tee "$OUT/contract.txt"
