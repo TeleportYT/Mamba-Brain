@@ -231,3 +231,30 @@ def test_fast_model_role(monkeypatch):
     monkeypatch.setattr(get_settings(), "llm_fast_model", "qwen")
     assert get_llm().model == "glm" and get_llm("fast").model == "qwen"
     get_llm.cache_clear()
+
+
+@respx.mock
+async def test_dropped_connection_while_thinking_is_retried():
+    """A busy endpoint (NVIDIA free tier, a proxy) can cut the stream with a ReadError after minutes of
+    hidden thinking. Nothing visible arrived, so it is retried instead of failing the answer."""
+    ok = b'data: {"choices":[{"delta":{"content":"fine"}}]}\n\ndata: [DONE]\n\n'
+
+    class Cut(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'data: {"choices":[{"delta":{"reasoning_content":"hmm"}}]}\n\n'
+            raise httpx.ReadError("connection reset")
+
+    seq = [httpx.ReadError("reset"), httpx.Response(200, stream=Cut()), httpx.Response(200, content=ok)]
+
+    def handler(req):
+        r = seq.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    respx.post("http://vllm:8000/v1/chat/completions").mock(side_effect=handler)
+    c = client()
+    c.retries = 2
+    c.retry_backoff_s = 0
+    events = [e async for e in c.stream_events([ChatMessage("user", "q")])]
+    assert events == [("retry", "ReadError"), ("thinking", ""), ("retry", "ReadError"), ("content", "fine")]
