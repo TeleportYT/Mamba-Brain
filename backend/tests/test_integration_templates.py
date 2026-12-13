@@ -120,3 +120,11 @@ async def test_the_watcher_crosses_systems(sim):
     assert any("10.10.20.16:443" in t and "down" in t for t in tool_msgs)
     assert any("CHG0004398" in t for t in tool_msgs)
     assert "x_k8s_nodes" in {t["function"]["name"] for t in active_tools()}
+
+
+def test_sim_f5_answers_members_for_every_pool():
+    """The model reads pool members for any pool it sees: a pool without a members endpoint looked broken."""
+    from app.sim.integrations import F5
+
+    for p in F5["/mgmt/tm/ltm/pool"]["items"]:
+        assert f"/mgmt/tm/ltm/pool/~{p['partition']}~{p['name']}/members" in F5, p["name"]
