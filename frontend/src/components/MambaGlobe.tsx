@@ -7,14 +7,14 @@ import { useEffect, useRef } from "react";
  * `busy` speeds it up, brightens it and fires pulses along the links.
  */
 
-const N = 380;          // points on the sphere
+const N_BASE = 380;     // points on the sphere (dense: 600)
 const LINKS = 5;        // nearest neighbours each point links to
 const TILT = 0.38;
 const BUCKETS = 10;     // depth bands for batched line drawing      // radians, fixed tilt toward the viewer
 
 interface Mesh { pts: Float32Array; edges: Uint16Array }
 
-function buildMesh(): Mesh {
+function buildMesh(N: number): Mesh {
   // Fibonacci sphere with a little radial jitter so it reads as organic, not a lattice.
   const pts = new Float32Array(N * 3);
   const golden = Math.PI * (3 - Math.sqrt(5));
@@ -49,7 +49,7 @@ function buildMesh(): Mesh {
   return { pts, edges: Uint16Array.from(edges) };
 }
 
-export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, className }: { busy: boolean; beat?: number; alert?: boolean; flare?: number; className?: string }) {
+export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, dense = false, className }: { busy: boolean; beat?: number; alert?: boolean; flare?: number; dense?: boolean; className?: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -66,7 +66,8 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, className
     if (!cv) return;
     const ctx = cv.getContext("2d");
     if (!ctx) return;
-    const { pts, edges } = buildMesh();
+    const N = dense ? 600 : N_BASE;
+    const { pts, edges } = buildMesh(N);
     const E = edges.length / 2;
     const proj = new Float32Array(N * 3);
     const pulses: { e: number; t: number; hot: boolean }[] = [];
@@ -148,8 +149,8 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, className
 
       for (let i = 0; i < N; i++) {
         const d = proj[i * 3 + 2];
-        ctx.fillStyle = `rgba(170,230,255,${(0.15 + d * 0.75).toFixed(3)})`;
-        const s = (0.6 + d * 1.1) * dpr;
+        ctx.fillStyle = `rgba(170,230,255,${(0.15 + d * 0.8).toFixed(3)})`;
+        const s = (0.6 + d * (dense ? 1.7 : 1.1)) * dpr;
         ctx.fillRect(proj[i * 3] - s / 2, proj[i * 3 + 1] - s / 2, s, s);
       }
 
@@ -189,7 +190,7 @@ export function MambaGlobe({ busy, beat = 0, alert = false, flare = 0, className
     const redraw = still ? setInterval(() => requestAnimationFrame(frame), 1000) : null;
 
     return () => { cancelAnimationFrame(raf); ro.disconnect(); if (redraw) clearInterval(redraw); };
-  }, []);
+  }, [dense]);
 
   return <canvas ref={canvas} className={className} aria-hidden />;
 }
