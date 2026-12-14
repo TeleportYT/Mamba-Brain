@@ -1,8 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
-import { api, setToken } from "@/lib/api";
+import { api, ApiError, setToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { MambaGlobe } from "@/components/MambaGlobe";
 
@@ -12,6 +12,8 @@ export default function LoginPage() {
   const [p, setP] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { api.health().then((h) => setDemo(!!h.demo_mode)).catch(() => {}); }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -20,8 +22,15 @@ export default function LoginPage() {
       const r = await api.login(u, p);
       setToken(r.token);
       router.replace("/");
-    } catch {
-      setErr("Sign-in failed. Use your AD account; it must be in one of the groups that give access to Mamba.");
+    } catch (e) {
+      // the API says which step failed (password, base DN, group); anything else is a server error
+      let detail = "";
+      if (e instanceof ApiError && e.status === 401) {
+        try { detail = JSON.parse(e.message).detail ?? ""; } catch { detail = ""; }
+      } else if (e instanceof ApiError) {
+        detail = `The server answered ${e.status}. An admin can check: docker compose logs backend`;
+      }
+      setErr(detail || "Sign-in failed. Use your AD account; it must be in one of the groups that give access to Mamba.");
     } finally { setBusy(false); }
   }
 
@@ -33,6 +42,13 @@ export default function LoginPage() {
           <h1 className="text-lg font-semibold text-text">The Watcher</h1>
           <p className="text-xs text-muted">Mamba · Active Directory sign-in</p>
         </div>
+        {demo && (
+          <p className="rounded-md border border-crit/50 bg-crit/10 p-2 text-xs text-text">
+            <b>Demo mode.</b> Sample data and demo sign-in (password <code>mamba</code>); Active Directory and the real
+            systems are not used. On a real install set <code>MAMBA_DEMO_MODE=false</code> in .env, then
+            <code> docker compose up -d</code>.
+          </p>
+        )}
         <input value={u} onChange={(e) => setU(e.target.value)} placeholder="username (CORP\\user or UPN)" autoComplete="username"
                className="h-9 w-full rounded-md border border-edge bg-bg px-3 text-sm outline-none focus:border-accent" />
         <input value={p} onChange={(e) => setP(e.target.value)} type="password" placeholder="password" autoComplete="current-password"

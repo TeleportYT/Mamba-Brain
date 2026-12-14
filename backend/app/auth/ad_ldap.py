@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets as pysecrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -54,9 +55,30 @@ LEVELS: list[dict] = [
 ]
 
 
+# Invisible direction marks that Hebrew/Arabic text copied from Windows often carries, and quotes around values.
+_INVISIBLE = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"))
+
+
+def clean_group(value: str) -> str:
+    """A group name as typed in .env or on the Access page, without invisible marks, quotes or odd spacing."""
+    import unicodedata
+
+    v = unicodedata.normalize("NFC", value.translate(_INVISIBLE)).strip().strip('"\'').strip()
+    return re.sub(r"\s+", " ", v)
+
+
+def group_key(value: str) -> str:
+    """What a configured group is compared on: the CN for a plain name, the whole DN (spacing around ',' and
+    '=' ignored) for a DN. Case-insensitive."""
+    v = clean_group(value)
+    if "=" in v:
+        v = re.sub(r"\s*([,=])\s*", r"\1", v)
+    return v.casefold()
+
+
 def groups_of(value: str) -> list[str]:
     """'A; B' -> ['A', 'B']. ';' separates groups because a DN contains commas."""
-    return [g.strip() for g in (value or "").split(";") if g.strip()]
+    return [clean_group(g) for g in (value or "").split(";") if clean_group(g)]
 
 
 def env_rules() -> list[tuple[str, str]]:
@@ -70,7 +92,8 @@ def env_rules() -> list[tuple[str, str]]:
 
 
 def best_role(matched: list[str], rules: list[tuple[str, str]]) -> str | None:
-    roles = [r for g, r in rules if g.lower() in {m.lower() for m in matched} and r in RANK]
+    keys = {group_key(m) for m in matched}
+    roles = [r for g, r in rules if group_key(g) in keys and r in RANK]
     return max(roles, key=RANK.__getitem__) if roles else None
 
 
@@ -115,6 +138,25 @@ def _escape(value: str) -> str:
     return escape_filter_chars(value)
 
 
+def _tls_hint(exc: Exception) -> str:
+    """Why an LDAPS/StartTLS connection failed, in words an admin can act on (no hostnames)."""
+    text = f"{type(exc).__name__} {exc}".lower()
+    if "hostname" in text or "doesn't match" in text or "ip address mismatch" in text:
+        return "the DC certificate does not carry the name in MAMBA_LDAP_URL: use the DC's own FQDN"
+    if "certificate verify failed" in text or "unable to get local issuer" in text or "self signed" in text \
+            or "self-signed" in text:
+        return "the DC certificate is not trusted: add the domain's root CA to tls/ca.pem"
+    if "expired" in text:
+        return "the DC certificate has expired"
+    if "timed out" in text or "timeout" in text:
+        return "no answer from the DC on that port: check MAMBA_LDAP_URL and the firewall"
+    if "refused" in text:
+        return "connection refused: the DC does not listen on that port (try ldaps://...:636 or ldap://...:389)"
+    if "name or service not known" in text or "nodename nor servname" in text or "getaddrinfo" in text:
+        return "the DC name in MAMBA_LDAP_URL does not resolve"
+    return "see the backend log"
+
+
 def bind_name(username: str) -> str:
     """The name for an LDAP simple bind. AD accepts a UPN (user@corp.local) or DOMAIN\\user."""
     s = get_settings()
@@ -152,8 +194,8 @@ def _ldap_authenticate_sync(username: str, password: str,
     except AuthError:
         raise
     except Exception as exc:
-        log.warning("LDAP connection failed: %s", type(exc).__name__)
-        raise AuthError("cannot reach the directory over TLS") from exc
+        log.warning("LDAP connection failed: %s: %s", type(exc).__name__, str(exc)[:300])
+        raise AuthError(f"cannot reach the directory over TLS ({_tls_hint(exc)})") from exc
     if not conn.bind():
         raise AuthError("invalid credentials")
     try:
@@ -164,20 +206,24 @@ def _ldap_authenticate_sync(username: str, password: str,
         entry = conn.entries[0]
         user_dn = str(entry.distinguishedName)
         display = str(entry.displayName) if "displayName" in entry else sam
-        rules = env_rules() + list(extra_rules or [])
-        groups: list[str] = []
-        for g in dict.fromkeys(g for g, _ in rules):
-            # a DN is matched exactly, a plain name by CN; nested membership via LDAP_MATCHING_RULE_IN_CHAIN
-            what = f"(distinguishedName={_escape(g)})" if "=" in g else f"(cn={_escape(g)})"
-            conn.search(s.ldap_base_dn,
-                        f"(&(objectClass=group){what}(member:1.2.840.113556.1.4.1941:={_escape(user_dn)}))",
-                        SUBTREE, attributes=["cn"])
-            if conn.entries:
-                groups.append(g)
+        rules = [(clean_group(g), r) for g, r in env_rules() + list(extra_rules or [])]
+        # Every group the user is in, nested included (LDAP_MATCHING_RULE_IN_CHAIN), in one query. They are
+        # matched here rather than in the LDAP filter, so a configured name may differ from AD in case, DN
+        # spacing or invisible direction marks (common with Hebrew names) and still match.
+        conn.search(s.ldap_base_dn,
+                    f"(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={_escape(user_dn)}))",
+                    SUBTREE, attributes=["cn", "sAMAccountName"])
+        found = [(str(e.cn.value or ""), str(e.entry_dn), str(e.sAMAccountName.value or "")) for e in conn.entries]
     finally:
         conn.unbind()
+    # a group is known by its CN (the name in AD Users and Computers), its pre-Windows-2000 name or its DN
+    found_keys = {group_key(v) for row in found for v in row if v}
+    groups = [g for g in dict.fromkeys(g for g, _ in rules) if group_key(g) in found_keys]
     role = best_role(groups, rules)
     if role is None:
+        # Stays in the on-prem log: what AD returned, to compare with MAMBA_LDAP_*_GROUP.
+        log.warning("login refused for %s: in %d groups under %s, none configured. AD groups: %s; configured: %s",
+                    sam, len(found), s.ldap_base_dn, [cn for cn, _, _ in found][:50], [g for g, _ in rules])
         raise AuthError("not a member of a Mamba AD group")
     return Principal(username=sam.lower(), display_name=display, role=role, groups=tuple(groups))
 

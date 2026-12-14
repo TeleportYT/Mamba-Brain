@@ -75,3 +75,19 @@ def test_viewer_level(monkeypatch):
     monkeypatch.setattr(get_settings(), "ldap_viewer_group", "Mamba-Leads")  # alice is in it, carol is not
     monkeypatch.setattr(get_settings(), "ldap_admin_group", "Nobody-Here")
     assert ad_ldap._ldap_authenticate_sync("alice", "Al1ce-Passw0rd!").role == "viewer"
+
+
+def test_hebrew_group_deep_in_ous_with_copy_paste_noise(monkeypatch):
+    """Real sites: a Hebrew CN four OUs deep, pasted from Windows with direction marks, quotes, odd spacing."""
+    s = get_settings()
+    dn = "CN=צוות ממבה,OU=Teams,OU=Net,OU=IT,OU=HQ,DC=corp,DC=local"
+    spaced = "cn=צוות ממבה, ou=Teams, ou=Net, ou=IT, ou=HQ, dc=corp, dc=local"
+    for value in ("צוות ממבה", "\u200fצוות ממבה\u200f ", '"צוות  ממבה"', spaced, f"Nobody; \u202b{dn}\u202c"):
+        monkeypatch.setattr(s, "ldap_admin_group", value)
+        assert ad_ldap._ldap_authenticate_sync("carol", "Car0l-Passw0rd!").role == "admin", repr(value)
+
+
+def test_refusal_logs_what_ad_returned(caplog):
+    with caplog.at_level("WARNING", logger="mamba.auth"), pytest.raises(ad_ldap.AuthError):
+        ad_ldap._ldap_authenticate_sync("carol", "Car0l-Passw0rd!")
+    assert "צוות ממבה" in caplog.text and "Mamba-Admins" in caplog.text

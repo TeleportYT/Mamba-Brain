@@ -305,3 +305,51 @@ async def test_token_command_failure_is_clear(tmp_path):
         await CommandToken("sh -c 'echo secret-ish >&2; exit 3'", 60).get()
     with pytest.raises(RuntimeError, match="no key"):
         await CommandToken("true", 60).get()
+
+
+def test_llm_verify_tls_switch(monkeypatch):
+    from app import config
+    monkeypatch.setenv("MAMBA_LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("MAMBA_LLM_VERIFY_TLS", "false")
+    config.get_settings.cache_clear()
+    config.get_llm.cache_clear()
+    try:
+        assert config.get_llm().verify is False
+    finally:
+        config.get_settings.cache_clear()
+        config.get_llm.cache_clear()
+
+
+def test_llm_extra_headers_and_user_agent(monkeypatch):
+    from app import config
+    monkeypatch.setenv("MAMBA_LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("MAMBA_LLM_USER_AGENT", "claude-desktop/1.0")
+    monkeypatch.setenv("MAMBA_LLM_EXTRA_HEADERS", '{"X-App": "mamba"}')
+    config.get_settings.cache_clear()
+    try:
+        h = config._llm_headers()
+        assert h["User-Agent"] == "claude-desktop/1.0" and h["X-App"] == "mamba"
+    finally:
+        config.get_settings.cache_clear()
+    # key:value,key:value form
+    monkeypatch.setenv("MAMBA_LLM_EXTRA_HEADERS", "X-App: mamba, X-Env: prod")
+    config.get_settings.cache_clear()
+    try:
+        assert config._llm_headers()["X-Env"] == "prod"
+    finally:
+        config.get_settings.cache_clear()
+
+
+@respx.mock
+async def test_extra_headers_sent_on_chat():
+    seen = {}
+
+    def handler(req):
+        seen.update(req.headers)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    respx.post("http://g/v1/chat/completions").mock(side_effect=handler)
+    c = LLMClient(provider="openai_compat", base_url="http://g/v1", model="m",
+                  extra_headers={"User-Agent": "claude-code/9", "X-App": "mamba"})
+    await c.complete([ChatMessage("user", "x")])
+    assert seen["user-agent"] == "claude-code/9" and seen["x-app"] == "mamba"
