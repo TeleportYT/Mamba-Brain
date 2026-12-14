@@ -85,6 +85,6 @@ def test_revoked_pc_token_is_refused_at_once():
 
 def test_group_names_are_cleaned_and_compared_loosely():
     from app.auth import ad_ldap
-    assert ad_ldap.groups_of('‏צוות ממבה‏ ; "Net-Eng" ;; ') == ["צוות ממבה", "Net-Eng"]
+    assert ad_ldap.groups_of('\u200fצוות ממבה\u200f ; "Net-Eng" ;; ') == ["צוות ממבה", "Net-Eng"]
     assert ad_ldap.group_key("CN=A b, OU=X ,DC=corp") == ad_ldap.group_key("cn=a B,ou=x,dc=CORP")
     assert ad_ldap.best_role(["CN=Ops,OU=T,DC=c"], [("cn=ops, ou=t, dc=c", "engineer")]) == "engineer"
