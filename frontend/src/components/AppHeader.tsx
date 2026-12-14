@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Radio, ShieldCheck, User as UserIcon,
+  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Network, Radio, ShieldCheck, User as UserIcon,
 } from "lucide-react";
 import { api, setToken, type BrainStatus, type User } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ const NAV: { key: DrawerKey; icon: typeof BookOpen; label: string }[] = [
  * On a page without the drawers, a drawer button goes to Mission Control and opens it there.
  */
 export function AppHeader({ page, user, status, onOpen }: {
-  page: "control" | "brain" | "access";
+  page: "control" | "brain" | "access" | "sites";
   user: User | null;
   status: BrainStatus | null;
   onOpen?: (d: DrawerKey) => void;
@@ -35,7 +35,7 @@ export function AppHeader({ page, user, status, onOpen }: {
   const [clock, setClock] = useState("");
   useEffect(() => { if (user) setRole(user.role); }, [user]);
   // warm both pages so switching between them doesn't stall on a cold compile/fetch
-  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); }, [router]);
+  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); }, [router]);
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
     tick();
@@ -67,7 +67,9 @@ export function AppHeader({ page, user, status, onOpen }: {
           <NavItem key={n.key} icon={n.icon} label={n.label} onClick={() => open(n.key)}
                    count={n.key === "memory" ? status?.pending_memory : undefined} />
         ))}
-        <NavItem icon={ShieldCheck} label="Access" active={page === "access"} onClick={() => router.push("/access")} />
+        {/* setup pages: icon only until there is room, so the header stays one row at 1366 */}
+        <NavItem icon={Network} label="Sites" wide active={page === "sites"} onClick={() => router.push("/sites")} />
+        <NavItem icon={ShieldCheck} label="Access" wide active={page === "access"} onClick={() => router.push("/access")} />
       </nav>
 
       <div className="flex shrink-0 items-center gap-3 text-[13px] text-text/85">
@@ -103,13 +105,13 @@ function Sep({ className }: { className?: string }) {
   return <span className={cn("text-muted/60", className)}>•</span>;
 }
 
-function NavItem({ icon: Icon, label, count, active = false, onClick }: { icon: typeof BookOpen; label: string; count?: number; active?: boolean; onClick: () => void }) {
+function NavItem({ icon: Icon, label, count, active = false, wide = false, onClick }: { icon: typeof BookOpen; label: string; count?: number; active?: boolean; wide?: boolean; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} title={label} aria-label={label} aria-current={active ? "page" : undefined}
             className={cn("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text/75 transition-colors hover:bg-panel-2 hover:text-text",
               active && "bg-panel-2 text-text")}>
       <Icon size={15} className="text-muted" />
-      <span className="hidden min-[1360px]:inline">{label}</span>
+      <span className={cn("hidden", wide ? "min-[1560px]:inline" : "min-[1360px]:inline")}>{label}</span>
       {count ? (
         <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black min-[1360px]:static">{count}</span>
       ) : null}

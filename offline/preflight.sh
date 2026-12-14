@@ -7,6 +7,10 @@
 # filled-in .env, that every system Mamba talks to resolves, accepts a TCP connection and presents
 # a TLS certificate that the internal CA (tls/ca.pem) trusts.
 #
+# APIC and Avi sites: on an upgrade (Mamba running) the list and each site's TLS choice come from the
+# Sites page; on a first install from .env (MAMBA_APIC_SITES / MAMBA_AVI_SITES, *_VERIFY_TLS). A site set
+# to "pin" must present the pinned certificate; one set to "off" is only checked for TCP (a warning).
+#
 # The report names systems by their ROLE only (apic:DC1, avi, ai-api, ldap ...): no hostnames,
 # IPs or certificate details are printed, so it can be read out of the closed network.
 set -uo pipefail
@@ -101,16 +105,29 @@ echo "Network (from ${ENV_FILE:-NO .env found: pass --env})"
 [[ -n "$ENV_FILE" ]] || { echo; echo "$PASS pass, $WARN warn, $((FAIL+1)) fail"; exit 1; }
 getv() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/^"//' -e 's/"$//'; }
 
-probe() {  # label url-or-host default_port tls(yes/no) [verify(true/false) setting-name]
-  local label="$1" target="$2" port="$3" tls="$4" hostport host
+probe() {  # label url-or-host default_port tls(yes/no) [mode ca|pin|off] [pinned sha256 | .env setting name]
+  local label="$1" target="$2" port="$3" tls="$4" mode="${5:-ca}" extra="${6:-}" hostport host
   hostport="${target#*://}"; hostport="${hostport%%/*}"; host="${hostport%%:*}"
   [[ "$hostport" == *:* ]] && port="${hostport##*:}"
   if [[ -z "$host" ]]; then row WARN "$label" "not configured"; return; fi
   if ! getent hosts "$host" >/dev/null 2>&1; then row FAIL "$label" "DNS does not resolve"; return; fi
   if ! timeout 5 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
     row FAIL "$label" "DNS ok, TCP $port refused or filtered"; return; fi
+  if [[ "$tls" == yes && "$mode" == off ]]; then
+    if [[ "$extra" == MAMBA_* ]]; then row WARN "$label" "TCP $port ok, certificate NOT verified ($extra=false in .env)"
+    else row WARN "$label" "TCP $port ok, certificate NOT verified (set to 'off' on the Sites page)"; fi
+    return
+  fi
+  if [[ "$tls" == yes && "$mode" == pin ]]; then
+    local fp
+    fp=$(timeout 10 openssl s_client -connect "$host:$port" -servername "$host" </dev/null 2>/dev/null \
+         | openssl x509 -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)
+    if [[ -z "$fp" ]]; then row FAIL "$label" "TCP $port ok but no TLS handshake"
+    elif [[ "${fp^^}" == "${extra^^}" ]]; then row PASS "$label" "DNS, TCP $port ok; TLS certificate matches the pinned one"
+    else row FAIL "$label" "TLS certificate differs from the one pinned on the Sites page (renewed? fetch and pin it again)"; fi
+    return
+  fi
   if [[ "$tls" == yes ]]; then
-    if [[ "${5:-true}" == false ]]; then row WARN "$label" "TCP $port ok, certificate NOT verified (${6:-verify}=false in .env)"; return; fi
     if [[ -z "$CA" ]]; then row WARN "$label" "TCP $port ok, TLS not checked (no CA bundle)"; return; fi
     local out code
     out=$(timeout 10 openssl s_client -connect "$host:$port" -servername "$host" -CAfile "$CA" \
@@ -130,19 +147,41 @@ probe() {  # label url-or-host default_port tls(yes/no) [verify(true/false) sett
 }
 
 vflag() { local v; v=$(getv "$1" | tr '[:upper:]' '[:lower:]'); [[ "$v" == false || "$v" == 0 || "$v" == no ]] && echo false || echo true; }
-SITES=$(getv MAMBA_APIC_SITES)
-if [[ -n "$SITES" ]]; then
-  IFS=',' read -ra parts <<<"$SITES"
-  for p in "${parts[@]}"; do probe "apic:${p%%=*}" "${p#*=}" 443 yes "$(vflag MAMBA_APIC_VERIFY_TLS)" MAMBA_APIC_VERIFY_TLS; done
-else
-  probe apic "$(getv MAMBA_APIC_URL)" 443 yes "$(vflag MAMBA_APIC_VERIFY_TLS)" MAMBA_APIC_VERIFY_TLS
+vmode() { [[ "$(vflag "$1")" == false ]] && echo off || echo ca; }
+# APIC clusters and Avi controllers: the Sites page when Mamba already runs here, else .env
+SITES_TSV=""
+if (( UPGRADE )) && have docker; then
+  SITES_TSV=$(cd "$(dirname "$ENV_FILE")" && docker compose exec -T backend python -m app.sites 2>/dev/null)
 fi
-probe avi "$(getv MAMBA_AVI_URL)" 443 yes "$(vflag MAMBA_AVI_VERIFY_TLS)" MAMBA_AVI_VERIFY_TLS
-probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes "$(vflag MAMBA_GRAFANA_VERIFY_TLS)" MAMBA_GRAFANA_VERIFY_TLS
+if [[ -n "$SITES_TSV" ]]; then
+  echo "  (APIC and Avi sites from the Sites page)"
+  multi_avi=$(awk -F'\t' '$1=="avi" && $6=="1"' <<<"$SITES_TSV" | wc -l)
+  while IFS=$'\t' read -r kind name url mode pin enabled; do
+    [[ "$enabled" == 1 ]] || continue
+    label="$kind:$name"; [[ "$kind" == avi && "$multi_avi" -le 1 ]] && label=avi
+    probe "$label" "$url" 443 yes "$mode" "$pin"
+  done <<<"$SITES_TSV"
+else
+  SITES=$(getv MAMBA_APIC_SITES)
+  if [[ -n "$SITES" ]]; then
+    IFS=',' read -ra parts <<<"$SITES"
+    for p in "${parts[@]}"; do p="${p// /}"; probe "apic:${p%%=*}" "${p#*=}" 443 yes "$(vmode MAMBA_APIC_VERIFY_TLS)" MAMBA_APIC_VERIFY_TLS; done
+  else
+    probe apic "$(getv MAMBA_APIC_URL)" 443 yes "$(vmode MAMBA_APIC_VERIFY_TLS)" MAMBA_APIC_VERIFY_TLS
+  fi
+  AVIS=$(getv MAMBA_AVI_SITES)
+  if [[ -n "$AVIS" ]]; then
+    IFS=',' read -ra parts <<<"$AVIS"
+    for p in "${parts[@]}"; do p="${p// /}"; probe "avi:${p%%=*}" "${p#*=}" 443 yes "$(vmode MAMBA_AVI_VERIFY_TLS)" MAMBA_AVI_VERIFY_TLS; done
+  else
+    probe avi "$(getv MAMBA_AVI_URL)" 443 yes "$(vmode MAMBA_AVI_VERIFY_TLS)" MAMBA_AVI_VERIFY_TLS
+  fi
+fi
+probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes "$(vmode MAMBA_GRAFANA_VERIFY_TLS)" MAMBA_GRAFANA_VERIFY_TLS
 NDO=$(getv MAMBA_NDO_URL)
-[[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes "$(vflag MAMBA_NDO_VERIFY_TLS)" MAMBA_NDO_VERIFY_TLS
+[[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes "$(vmode MAMBA_NDO_VERIFY_TLS)" MAMBA_NDO_VERIFY_TLS
 LLM=$(getv MAMBA_LLM_BASE_URL)
-[[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes "$(vflag MAMBA_LLM_VERIFY_TLS)" MAMBA_LLM_VERIFY_TLS
+[[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes "$(vmode MAMBA_LLM_VERIFY_TLS)" MAMBA_LLM_VERIFY_TLS
 LDAP=$(getv MAMBA_LDAP_URL)
 [[ "$LDAP" == ldaps://* ]] && probe ldap "$LDAP" 636 yes || probe ldap "$LDAP" 389 no
 probe smb "$(getv MAMBA_SMB_SERVER)" 445 no

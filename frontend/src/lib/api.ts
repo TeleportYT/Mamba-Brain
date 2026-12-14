@@ -16,6 +16,20 @@ export interface AccessOverview {
   directory: { mode: "demo" | "ad"; host: string; base_dn: string; session_hours: number };
   my_tokens: AccessToken[]; users?: AccessUser[]; tokens?: AccessToken[]; events?: AccessEvent[];
 }
+export type SiteKind = "apic" | "avi";
+export type TlsMode = "ca" | "pin" | "off";
+export interface CertInfo { subject: string; issuer: string; self_signed: boolean; not_after: string; sha256: string; dns_names: string[]; error?: string }
+export interface SiteTestStep { step: string; ok: boolean; detail: string; ms: number }
+export interface SiteTest { ok: boolean; status: "pass" | "warn" | "fail"; steps: SiteTestStep[]; at: string; cert?: CertInfo | null }
+export interface SiteLogin { set: boolean; path: string; username: string; from: "page" | "bao-put" | "shared" | "demo" | "" }
+export interface SiteRow {
+  id: number; kind: SiteKind; name: string; url: string; enabled: boolean; tls_mode: TlsMode;
+  options: Record<string, string>; note: string; source: "env" | "page"; created_by: string; created_at: string | null;
+  updated_by: string; updated_at: string | null; last_test: SiteTest | null; cert: CertInfo | null; credentials: SiteLogin | null;
+}
+export interface SitesOverview { sites: SiteRow[]; can_edit: boolean; kinds: SiteKind[]; tls_modes: TlsMode[]; env_seeded: boolean; demo: boolean }
+export interface SiteIn { kind?: SiteKind; name?: string; url?: string; enabled?: boolean; tls_mode?: TlsMode; tls_cert_pem?: string; options?: Record<string, string>; note?: string }
+export interface SiteLoginIn { username: string; password?: string; cert_name?: string; private_key_pem?: string }
 export interface Alert {
   id: number; fingerprint: string; source: "aci" | "avi" | "grafana"; severity: Severity; state: string;
   title: string; detail: string; object_dn: string; first_seen: string; last_seen: string;
@@ -168,6 +182,13 @@ export const api = {
     req<{ id: number }>("/api/access/rules", { method: "POST", body: JSON.stringify({ group, role, note }) }),
   removeAccessRule: (id: number) => req<unknown>(`/api/access/rules/${id}`, { method: "DELETE" }),
   revokeToken: (id: number) => req<unknown>(`/api/access/tokens/${id}/revoke`, { method: "POST" }),
+  sites: () => req<SitesOverview>("/api/sites"),
+  addSite: (body: SiteIn) => req<SiteRow>("/api/sites", { method: "POST", body: JSON.stringify(body) }),
+  updateSite: (id: number, body: SiteIn) => req<SiteRow>(`/api/sites/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeSite: (id: number) => req<unknown>(`/api/sites/${id}`, { method: "DELETE" }),
+  setSiteLogin: (id: number, body: SiteLoginIn) => req<SiteLogin>(`/api/sites/${id}/credentials`, { method: "PUT", body: JSON.stringify(body) }),
+  testSite: (id: number) => req<SiteTest>(`/api/sites/${id}/test`, { method: "POST" }),
+  fetchCertificate: (url: string) => req<{ pem: string; info: CertInfo }>("/api/sites/certificate", { method: "POST", body: JSON.stringify({ url }) }),
   learned: (kind = "") => req<Learned>(`/api/knowledge/learned${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
   teach: (content: string, kind: LearnedKind, tags: string[] = [], confidence: Confidence = "observed", applies_to: string[] = []) =>
     req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags, confidence, applies_to }) }),

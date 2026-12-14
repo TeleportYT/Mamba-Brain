@@ -66,21 +66,23 @@ async def collect_aci(apic: ApicClient | ApicFabric) -> list[Observation]:
 
 
 async def collect_avi(avi: AviClient) -> list[Observation]:
-    pools = {f"/api/pool/{p.uuid}": p for p in await avi.pools()}
+    pools = {(p.site, f"/api/pool/{p.uuid}"): p for p in await avi.pools()}
     out = []
     for vs in await avi.virtual_services():
-        pool = pools.get(vs.pool_ref)
+        pool = pools.get((vs.site, vs.pool_ref))
+        where = f"{vs.site}: " if vs.site else ""
+        fp = f"avi:{vs.site}:vs:{vs.uuid}" if vs.site else f"avi:vs:{vs.uuid}"  # single site: keys unchanged
         pool_note = f"pool {pool.name}: {pool.servers_up}/{len(pool.members)} members up" if pool else "pool unknown"
         if vs.oper_state == "OPER_DOWN":
             out.append(Observation(
-                fingerprint=f"avi:vs:{vs.uuid}:down", source=AlertSource.avi, severity=Severity.critical,
-                title=f"VS {vs.name} DOWN", detail="; ".join(vs.reasons) or "oper_status OPER_DOWN",
+                fingerprint=f"{fp}:down", source=AlertSource.avi, severity=Severity.critical,
+                title=f"{where}VS {vs.name} DOWN", detail="; ".join(vs.reasons) or "oper_status OPER_DOWN",
                 object_dn=vs.name, verification=f"Avi oper_status=OPER_DOWN, {pool_note}", raw=vs.__dict__,
             ))
         elif vs.health is not None and vs.health < 60:
             out.append(Observation(
-                fingerprint=f"avi:vs:{vs.uuid}:degraded", source=AlertSource.avi, severity=Severity.major,
-                title=f"VS {vs.name} degraded (health {vs.health})", detail=pool_note, object_dn=vs.name,
+                fingerprint=f"{fp}:degraded", source=AlertSource.avi, severity=Severity.major,
+                title=f"{where}VS {vs.name} degraded (health {vs.health})", detail=pool_note, object_dn=vs.name,
                 verification=f"Avi health_score={vs.health}, {pool_note}", raw=vs.__dict__,
             ))
     return out

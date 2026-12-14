@@ -119,7 +119,8 @@ async def read_live() -> tuple[dict[str, set[str]], dict[str, list[str]]]:
     if "avi" not in off:
         avi = AviClient.from_settings()
         try:
-            add("avi", "", await avi.version())
+            for site, v in (await avi.versions()).items():
+                add("avi", site if len(avi.clients) > 1 else "", v)
         except Exception as exc:
             log.info("live versions: Avi unreadable: %s", exc)
         finally:

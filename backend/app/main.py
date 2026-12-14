@@ -16,6 +16,7 @@ from app.api.feedback import router as feedback_router
 from app.api.job_runs import router as job_runs_router
 from app.api.routes import router
 from app.api.schedules import router as schedules_router
+from app.api.sites import router as sites_router
 from app.config import get_settings
 from app.db import migrate
 from app.mcp.server import McpAuth, mcp
@@ -28,12 +29,18 @@ mcp_app = mcp.http_app(path="/")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await migrate()
+    from app import sites
     from app.integrations import mcp_servers
+
+    await sites.seed_from_env()  # first start of a release with the Sites page: copy the .env sites once
+    await sites.refresh()
+    refresher = sites.start_refresher()
 
     warm = asyncio.create_task(mcp_servers.ensure_fresh())  # list external MCP tools without delaying start-up
     async with mcp_app.lifespan(app):
         yield
     warm.cancel()
+    refresher.cancel()
 
 
 app = FastAPI(title="Mamba Brain", version="0.1.0", lifespan=lifespan)
@@ -51,4 +58,5 @@ app.include_router(schedules_router)
 app.include_router(change_review_router)
 app.include_router(job_runs_router)
 app.include_router(access_router)
+app.include_router(sites_router)
 app.mount("/mcp", McpAuth(mcp_app))

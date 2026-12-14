@@ -6,7 +6,7 @@ import enum
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Column, Text
+from sqlalchemy import JSON, Column, Text, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
@@ -413,3 +413,28 @@ class KnowledgeGap(SQLModel, table=True):
     proposal_id: int | None = None
     closed_by: str = ""
     closed_at: datetime | None = None
+
+
+class Site(SQLModel, table=True):
+    """A system Mamba reads (an APIC cluster or an Avi controller), managed by admins on the Sites page.
+
+    Seeded once from .env (MAMBA_APIC_SITES / MAMBA_AVI_URL). Credentials are never stored here: they live
+    in OpenBao (secret/mamba/sites/<id>, or the older per-kind paths loaded with bao-put.sh)."""
+
+    __table_args__ = (UniqueConstraint("kind", "name"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    kind: str = Field(index=True)  # apic | avi
+    name: str
+    url: str
+    enabled: bool = True
+    tls_mode: str = "ca"  # ca (internal CA bundle) | pin (trust exactly this server certificate) | off
+    tls_cert_pem: str = Field(default="", sa_column=Column(Text))  # the pinned certificate (public part only)
+    options: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # e.g. avi tenant, api_version
+    note: str = ""
+    last_test: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # last Test result (no data)
+    source: str = "page"  # env (seeded from .env) | page
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_by: str = ""
+    updated_at: datetime = Field(default_factory=utcnow)

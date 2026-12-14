@@ -80,7 +80,7 @@ The only writes go to Mamba Brain's **own** database. Every action is in the aud
 
 ## 5. Integrations: technology-agnostic
 
-* **Built-in:** ACI (many APIC clusters, `MAMBA_APIC_SITES`), NDO, Avi, Grafana, and **VMware vCenter through
+* **Built-in:** ACI (many APIC clusters) and Avi (many controllers), managed by admins on the **Sites** page with TLS per site (CA, pinned certificate or off), NDO, Grafana, and **VMware vCenter through
   the ACI VMM integration**. That last one is read via APIC, with no vCenter account and no login POST. It
   covers VM to EPG/port group to ESXi host to leaf, and flags VMM problems: a host with no LLDP/CDP leaf
   neighbour, an EPG with no port group, a VM with no leaf path, or vCenter offline.

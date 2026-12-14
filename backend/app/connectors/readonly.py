@@ -34,7 +34,7 @@ class ReadOnlyTransport(httpx.AsyncBaseTransport):
         await self._inner.aclose()
 
 
-def ssl_context(verify: bool | str) -> bool | ssl.SSLContext:
+def ssl_context(verify: bool | str | ssl.SSLContext) -> bool | ssl.SSLContext:
     """A CA-bundle path becomes an SSLContext trusting the standard public roots PLUS that
     (internal) CA. `create_default_context(cafile=...)` alone would trust ONLY the internal
     CA and break any public endpoint, e.g. the NVIDIA dev API."""
@@ -60,7 +60,7 @@ class ReadOnlyClient:
         *,
         headers: dict[str, str] | None = None,
         auth: httpx.Auth | None = None,
-        verify: bool | str = True,
+        verify: bool | str | ssl.SSLContext = True,
         timeout: float = 20.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ):

@@ -77,19 +77,17 @@ async def check_openbao():
         return FAIL, "AppRole token could WRITE to OpenBao; policy is not read-only", present
     except hvac.exceptions.Forbidden:
         pass
-    from app.connectors.aci_apic import configured_sites
+    from app import sites
 
-    for site, _ in configured_sites():  # optional per-site APIC credentials
-        try:
-            present[f"apic/{site}"] = sorted(sec.read(f"apic/{site}"))
-        except Exception:
-            pass
-        if present.get(f"apic/{site}"):
-            present["apic"] = present.get("apic") or [f"per-site: {site}"]
+    for cfg in sites.current("apic") + sites.current("avi"):  # per-site logins (Sites page or bao-put.sh)
+        st = sites.credential_status(cfg)
+        present[f"{cfg.kind}:{cfg.name}"] = [st["path"]] if st["set"] else None
+        if st["set"]:
+            present[cfg.kind] = present.get(cfg.kind) or [f"per-site: {cfg.name}"]
     missing = [n for n in ("apic", "avi", "grafana", "smb") if not present.get(n)]
     if missing:
         return WARN, f"read OK, write denied; no credentials loaded yet for: {', '.join(missing)}", present
-    return PASS, "AppRole login OK, secrets readable, write denied", present
+    return PASS, "AppRole login OK, secrets readable, write denied outside secret/mamba/sites", present
 
 
 async def check_postgres():
@@ -213,24 +211,48 @@ async def check_apic(apic=None, username: str | None = None, site: str | None = 
 
 
 async def check_avi(avi=None, username: str | None = None):
-    from app.connectors.avi_lb import AviClient
+    """Every Avi site: VS read works and the login's roles carry no WRITE_ACCESS."""
+    from app.connectors.avi_lb import AviClient, AviFleet
 
     s = get_settings()
     if s.demo_mode and avi is None:
         return SKIP, "demo mode (fixtures)", {}
     avi = avi or AviClient.from_settings()
-    username = username or get_secrets().read("avi")["username"]
+    clients = avi.clients if isinstance(avi, AviFleet) else [avi]
+    errors = dict(getattr(avi, "errors", {}) or {})
+    results = []
     try:
-        vs = await avi.virtual_services()
-        users = await avi._c.get_json("/api/user", {"username": username})
-        privileges = []
-        for acc in (users.get("results") or [{}])[0].get("access", []):
-            ref = acc.get("role_ref", "")
-            path = "/api/role/" + ref.rstrip("/").rsplit("/role/", 1)[-1].split("#")[0]
-            role = await avi._c.get_json(path)
-            privileges += [(role.get("name"), p.get("resource"), p.get("type")) for p in role.get("privileges", [])]
+        for c in clients:
+            try:
+                results.append((c.site, *await _check_avi_one(c, username)))
+            except Exception as exc:
+                errors[c.site or "main"] = f"{type(exc).__name__}: {exc}"[:200]
     finally:
         await avi.aclose()
+    if not results and errors:
+        raise RuntimeError("; ".join(f"{k}: {v}" for k, v in errors.items()))
+    if len(results) == 1 and not errors:
+        return results[0][1:]
+    worst = FAIL if errors or any(r[1] == FAIL for r in results) else WARN if any(r[1] == WARN for r in results) \
+        else PASS
+    msg = "; ".join([f"{site}: {m}" for site, _, m, _ in results] + [f"{k}: {v}" for k, v in errors.items()])
+    return worst, msg, {"sites": {site: d for site, _, _, d in results}, "errors": errors}
+
+
+async def _check_avi_one(avi, username: str | None):
+    from app import sites
+
+    if username is None:
+        cfg = sites.get("avi", avi.site) if avi.site else None
+        username = sites.credentials(cfg)["username"] if cfg else get_secrets().read("avi")["username"]
+    vs = await avi.virtual_services()
+    users = await avi._c.get_json("/api/user", {"username": username})
+    privileges = []
+    for acc in (users.get("results") or [{}])[0].get("access", []):
+        ref = acc.get("role_ref", "")
+        path = "/api/role/" + ref.rstrip("/").rsplit("/role/", 1)[-1].split("#")[0]
+        role = await avi._c.get_json(path)
+        privileges += [(role.get("name"), p.get("resource"), p.get("type")) for p in role.get("privileges", [])]
     writable = [f"{r}:{res}" for r, res, t in privileges if t == "WRITE_ACCESS"]
     d = {"virtual_services": len(vs), "roles": sorted({p[0] for p in privileges})}
     if not privileges:
@@ -382,6 +404,12 @@ def _apic_checks() -> list[tuple[str, Any]]:
 
 
 async def run(args) -> list[Result]:
+    try:  # the Sites page's sites, not .env (the page is the source of truth after the first start)
+        from app import sites
+
+        await sites.refresh()
+    except Exception as exc:
+        print(f"sites table not readable ({exc}); using the sites in .env", file=sys.stderr)
     checks = [("tls-ca-bundle", check_tls_bundle()), ("openbao", check_openbao()), ("postgres", check_postgres()),
               ("redis", check_redis()), ("embedder", check_embedder()),
               ("docling", check_docling()), ("llm", check_llm()),

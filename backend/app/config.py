@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     avi_api_version: str = "22.1.6"
     avi_tenant: str = "*"
     avi_verify_tls: bool = True
+    # Several Avi controllers: NAME=url,... (like MAMBA_APIC_SITES). Like the APIC settings these only seed the
+    # Sites page on first start; after that admins manage sites there.
+    avi_sites: str = ""
+    avi_site_name: str = "main"
     # Nexus Dashboard Orchestrator (read-only, ND API key in OpenBao secret/mamba/ndo). Empty = not used.
     ndo_url: str = ""
     ndo_verify_tls: bool = True
@@ -254,8 +258,9 @@ def get_settings() -> Settings:
 class SecretStore:
     """Reads KV-v2 secrets under secret/mamba/<name> via AppRole.
 
-    The AppRole policy (openbao/init-policies.hcl) only grants `read`, so even a
-    bug here cannot write to OpenBao.
+    The AppRole policy (openbao/init-policies.hcl) grants `read` on the credential paths and write only on
+    secret/mamba/sites/* (logins an admin sets on the Sites page), so a bug here cannot change any other
+    secret, and the API never returns what is stored.
     """
 
     MOUNT = "secret"
@@ -298,6 +303,17 @@ class SecretStore:
         data = resp["data"]["data"]
         self._cache[name] = (now, data)
         return data
+
+    def write(self, name: str, data: dict[str, Any]) -> None:
+        """Only secret/mamba/sites/* is writable by the backend's policy (Sites page logins)."""
+        if not name.startswith("sites/"):
+            raise PermissionError("the backend only writes secret/mamba/sites/*")
+        if not self.available:
+            raise RuntimeError("OpenBao is not available (no AppRole credentials)")
+        client = self._client if self._client and self._client.is_authenticated() else self._login()
+        client.secrets.kv.v2.create_or_update_secret(path=f"{self.PREFIX}/{name}", secret=data,
+                                                     mount_point=self.MOUNT)
+        self._cache.pop(name, None)
 
     def get(self, name: str, key: str, default: Any = None) -> Any:
         try:

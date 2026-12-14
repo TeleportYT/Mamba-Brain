@@ -90,9 +90,10 @@ certificates, and stops.
    | `MAMBA_HOSTNAME` | the DNS name in the server certificate |
    | `MAMBA_DEMO_MODE` | `false` |
    | `MAMBA_LLM_BASE_URL`, `MAMBA_LLM_MODEL`, `MAMBA_LLM_FAST_MODEL` | LiteLLM URL with `/v1`, the GLM alias, the Qwen alias |
-   | `MAMBA_APIC_SITES` | `DC1=https://apic-dc1...,DC2=https://apic-dc2...` (one entry per APIC cluster) |
-   | `MAMBA_AVI_URL`, `MAMBA_AVI_API_VERSION`, `MAMBA_GRAFANA_URL`, `MAMBA_NDO_URL` | the controllers (leave NDO empty to skip it) |
-   | `MAMBA_APIC_VERIFY_TLS`, `MAMBA_AVI_VERIFY_TLS`, `MAMBA_LLM_VERIFY_TLS`, ... | `false` only for systems with a self-signed or mismatched certificate (preflight shows WARN for them). Better: add the issuing CA to `tls/ca.pem` |
+   | `MAMBA_APIC_SITES` | `DC1=https://apic-dc1...,DC2=https://apic-dc2...` (one entry per APIC cluster). Only the starting list: after the first start, sites are managed on the **Sites** page |
+   | `MAMBA_APIC_VERIFY_TLS`, `MAMBA_AVI_VERIFY_TLS` | `false` if the APICs / Avi use their self-signed certificates: they start with TLS "off", and you pin each certificate on the Sites page (step 9) |
+   | `MAMBA_AVI_URL` or `MAMBA_AVI_SITES`, `MAMBA_AVI_API_VERSION`, `MAMBA_GRAFANA_URL`, `MAMBA_NDO_URL` | the controllers (`MAMBA_AVI_SITES=DC1=https://...,DC2=https://...` for several Avi controllers; leave NDO empty to skip it) |
+   | `MAMBA_GRAFANA_VERIFY_TLS`, `MAMBA_NDO_VERIFY_TLS`, `MAMBA_LLM_VERIFY_TLS` | `false` only for systems with a self-signed or mismatched certificate (preflight shows WARN for them). Better: add the issuing CA to `tls/ca.pem` |
    | `MAMBA_INTEGRATIONS_DISABLED` | built-ins this site doesn't run, e.g. `grafana` |
    | `MAMBA_LDAP_URL`, `MAMBA_LDAP_BASE_DN`, `MAMBA_LDAP_USER_DOMAIN` | your AD (LDAPS) |
    | `MAMBA_LDAP_ADMIN_GROUP`, `MAMBA_LDAP_ENGINEER_GROUP`, `MAMBA_LDAP_VIEWER_GROUP` | existing AD groups per level, `;`-separated, each a CN or a full DN. Nested groups count, the highest level wins. Viewer is empty (off) by default |
@@ -113,7 +114,9 @@ You can check the network before starting anything: `/opt/mamba-brain/offline/pr
 ./install.sh --dir /opt/mamba-brain
 ```
 
-It runs the **preflight** (host, DNS, TCP and TLS to every system in `.env`, verified against `tls/ca.pem`) and
+It runs the **preflight** (host, DNS, TCP and TLS to every system in `.env`, verified against `tls/ca.pem`;
+on an upgrade the APIC and Avi rows follow the Sites page: a pinned site must present its pinned certificate,
+and a site set to "off" is a warning, not a failure) and
 refuses to start if anything fails. Fix what it reports and run it again (`--force` only if you accept a
 failure, e.g. a system you'll connect later). Then it starts the stack with no build and no pulls and runs the
 self-check and the contract test. Those fail on credentials at this point: that is expected, OpenBao is empty.
@@ -126,6 +129,7 @@ From `/opt/mamba-brain`, one command per secret. `-` asks for the value without 
 cd /opt/mamba-brain
 offline/bao-put.sh apic    username=mamba-ro cert_name=mamba private_key_pem=@/root/mamba-ro.key
 #   or one per site if the APICs have different keys:  offline/bao-put.sh apic/DC2 username=... private_key_pem=@...
+#   (or set each site's login later on the Sites page, step 9)
 offline/bao-put.sh avi     username=mamba-ro password=-
 offline/bao-put.sh grafana token=-
 offline/bao-put.sh smb     username='CORP\svc-mamba-ro' password=-
@@ -165,9 +169,15 @@ else (no answers, no fabric data) should leave.
 2. Log in with your AD account (`CORP\you` or `you`). Admins see the admin drawers and the **Access** page,
    where more AD group rules can be added (kept in the database; `.env` groups stay the starting point) and
    PC (MCP) tokens can be revoked.
-3. Ask `What is the status of our ACI sites?`: the answer should cite one live inventory per site.
-4. Open **Jobs**: the scheduler heartbeat is green and the pollers have run.
-5. Open **Knowledge**: the SMB share and the knowledge pack are indexed (the first bge-m3 pass over the pack takes a while on CPU).
+3. Open **Sites** (admins): every APIC cluster and Avi controller, its TLS choice, where its login comes
+   from, and a **Test** button (connect, TLS, sign in, one read-only GET; it shows only pass/fail and counts).
+   For a self-signed certificate choose **Pin this server's certificate**, press **Fetch certificate**,
+   compare the SHA-256 with the one in the APIC/Avi GUI, save, then Test. Add, rename, turn off or remove
+   sites here when the APICs change; it applies within seconds, with no restart and no `.env` edit. A login
+   typed here goes straight into OpenBao (`secret/mamba/sites/<id>`) and is never shown again.
+4. Ask `What is the status of our ACI sites?`: the answer should cite one live inventory per site.
+5. Open **Jobs**: the scheduler heartbeat is green and the pollers have run.
+6. Open **Knowledge**: the SMB share and the knowledge pack are indexed (the first bge-m3 pass over the pack takes a while on CPU).
 
 ## 10. Teach it the site (no new import needed)
 
@@ -183,6 +193,12 @@ else (no answers, no fabric data) should leave.
 Next release: `offline/backup.sh`, then the same steps 1 to 3 with the new bundle and
 `./install.sh --dir /opt/mamba-brain` once. `.env`, `tls/`, `imports/`, the data and OpenBao are kept, and
 `MAMBA_VERSION` is updated for you. To roll back: `offline/restore.sh backups/<dir>`.
+
+The first start of a release with the Sites page copies the APIC and Avi sites from `.env` into it once
+(with TLS "off" where `MAMBA_*_VERIFY_TLS=false`) and keeps using the logins already in OpenBao. After that,
+change sites on the page; editing `MAMBA_APIC_SITES` in `.env` no longer changes anything. Any local edit to
+`docker-compose.yml` (such as the TLS workaround lines) is replaced by the release's file, which now passes
+these settings itself.
 
 Chat says the AI API returned 403 `not_whitelisted`? The gateway allow-lists the calling application.
 Ask its admins to allow Mamba, or set `MAMBA_LLM_USER_AGENT` (and `MAMBA_LLM_EXTRA_HEADERS`) to what it expects.

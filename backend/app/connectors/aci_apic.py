@@ -30,7 +30,7 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
-from app.config import get_secrets, get_settings
+from app.config import get_settings
 from app.connectors import fixtures
 from app.connectors.readonly import ReadOnlyClient
 
@@ -122,28 +122,26 @@ def site_key(site: str, dn: str) -> str:
 
 
 def configured_sites() -> list[tuple[str, str]]:
-    """[(name, url)] from MAMBA_APIC_SITES, else the single MAMBA_APIC_URL."""
-    s = get_settings()
-    if s.demo_mode:
-        return list(fixtures.APIC_DEMO_SITES)
-    out = []
-    for part in (s.apic_sites or "").split(","):
-        if "=" in part:
-            name, url = (x.strip() for x in part.split("=", 1))
-            if name and url:
-                out.append((name, url))
-    return out or [(s.apic_site_name or "main", s.apic_url)]
+    """[(name, url)] of the enabled APIC sites (Sites page; .env before the page is loaded)."""
+    from app import sites
+
+    return [(x.name, x.url) for x in sites.current("apic")]
+
+
+def _site_cfg(name: str, url: str):
+    from dataclasses import replace
+
+    from app import sites
+
+    cfg = sites.get("apic", name)
+    return sites.SiteCfg("apic", name, url) if cfg is None else replace(cfg, url=url)
 
 
 def apic_credentials(site: str) -> dict:
-    sec = get_secrets()
-    try:
-        own = sec.read(f"apic/{site}")
-        if own.get("private_key_pem"):
-            return own
-    except Exception:
-        pass
-    return sec.read("apic")
+    from app import sites
+
+    cfg = sites.get("apic", site) or sites.SiteCfg("apic", site, "")
+    return sites.credentials(cfg)
 
 
 class ApicClient:
@@ -156,9 +154,12 @@ class ApicClient:
         s = get_settings()
         if s.demo_mode:
             return cls(ReadOnlyClient("apic", url, transport=fixtures.mock(fixtures.apic_handler_for(name))), name)
-        sec = apic_credentials(name)
+        from app import sites
+
+        cfg = _site_cfg(name, url)
+        sec = sites.credentials(cfg)
         auth = ApicSignatureAuth(sec["username"], sec["cert_name"], sec["private_key_pem"])
-        return cls(ReadOnlyClient("apic", url, auth=auth, verify=s.tls_verify(s.apic_verify_tls)), name)
+        return cls(ReadOnlyClient("apic", url, auth=auth, verify=sites.verify(cfg)), name)
 
     @classmethod
     def from_settings(cls) -> ApicClient:
