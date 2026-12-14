@@ -87,7 +87,7 @@ echo "Network (from ${ENV_FILE:-NO .env found: pass --env})"
 [[ -n "$ENV_FILE" ]] || { echo; echo "$PASS pass, $WARN warn, $((FAIL+1)) fail"; exit 1; }
 getv() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/^"//' -e 's/"$//'; }
 
-probe() {  # label url-or-host default_port tls(yes/no)
+probe() {  # label url-or-host default_port tls(yes/no) [verify(true/false) setting-name]
   local label="$1" target="$2" port="$3" tls="$4" hostport host
   hostport="${target#*://}"; hostport="${hostport%%/*}"; host="${hostport%%:*}"
   [[ "$hostport" == *:* ]] && port="${hostport##*:}"
@@ -96,11 +96,13 @@ probe() {  # label url-or-host default_port tls(yes/no)
   if ! timeout 5 bash -c "exec 3<>/dev/tcp/$host/$port" 2>/dev/null; then
     row FAIL "$label" "DNS ok, TCP $port refused or filtered"; return; fi
   if [[ "$tls" == yes ]]; then
+    if [[ "${5:-true}" == false ]]; then row WARN "$label" "TCP $port ok, certificate NOT verified (${6:-verify}=false in .env)"; return; fi
     if [[ -z "$CA" ]]; then row WARN "$label" "TCP $port ok, TLS not checked (no CA bundle)"; return; fi
     local out code
     out=$(timeout 10 openssl s_client -connect "$host:$port" -servername "$host" -CAfile "$CA" \
-          -verify_hostname "$host" </dev/null 2>/dev/null)
+          -verify_hostname "$host" -showcerts </dev/null 2>/dev/null)
     code=$(sed -n 's/.*Verify return code: \([0-9]*\).*/\1/p' <<<"$out" | tail -1)
+    grep -q "BEGIN CERTIFICATE" <<<"$out" || code=""   # openssl prints code 0 even when no handshake happened
     case "$code" in
       0) row PASS "$label" "DNS, TCP $port and TLS (trusted by tls/ca.pem) ok" ;;
       "") row FAIL "$label" "TCP $port ok but no TLS handshake" ;;
@@ -113,17 +115,18 @@ probe() {  # label url-or-host default_port tls(yes/no)
   fi
 }
 
+vflag() { local v; v=$(getv "$1" | tr '[:upper:]' '[:lower:]'); [[ "$v" == false || "$v" == 0 || "$v" == no ]] && echo false || echo true; }
 SITES=$(getv MAMBA_APIC_SITES)
 if [[ -n "$SITES" ]]; then
   IFS=',' read -ra parts <<<"$SITES"
-  for p in "${parts[@]}"; do probe "apic:${p%%=*}" "${p#*=}" 443 yes; done
+  for p in "${parts[@]}"; do probe "apic:${p%%=*}" "${p#*=}" 443 yes "$(vflag MAMBA_APIC_VERIFY_TLS)" MAMBA_APIC_VERIFY_TLS; done
 else
-  probe apic "$(getv MAMBA_APIC_URL)" 443 yes
+  probe apic "$(getv MAMBA_APIC_URL)" 443 yes "$(vflag MAMBA_APIC_VERIFY_TLS)" MAMBA_APIC_VERIFY_TLS
 fi
-probe avi "$(getv MAMBA_AVI_URL)" 443 yes
-probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes
+probe avi "$(getv MAMBA_AVI_URL)" 443 yes "$(vflag MAMBA_AVI_VERIFY_TLS)" MAMBA_AVI_VERIFY_TLS
+probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes "$(vflag MAMBA_GRAFANA_VERIFY_TLS)" MAMBA_GRAFANA_VERIFY_TLS
 NDO=$(getv MAMBA_NDO_URL)
-[[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes
+[[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes "$(vflag MAMBA_NDO_VERIFY_TLS)" MAMBA_NDO_VERIFY_TLS
 LLM=$(getv MAMBA_LLM_BASE_URL)
 [[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes
 LDAP=$(getv MAMBA_LDAP_URL)

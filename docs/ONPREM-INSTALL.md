@@ -92,6 +92,7 @@ certificates, and stops.
    | `MAMBA_LLM_BASE_URL`, `MAMBA_LLM_MODEL`, `MAMBA_LLM_FAST_MODEL` | LiteLLM URL with `/v1`, the GLM alias, the Qwen alias |
    | `MAMBA_APIC_SITES` | `DC1=https://apic-dc1...,DC2=https://apic-dc2...` (one entry per APIC cluster) |
    | `MAMBA_AVI_URL`, `MAMBA_AVI_API_VERSION`, `MAMBA_GRAFANA_URL`, `MAMBA_NDO_URL` | the controllers (leave NDO empty to skip it) |
+   | `MAMBA_APIC_VERIFY_TLS`, `MAMBA_AVI_VERIFY_TLS`, ... | `false` only for systems with a self-signed or mismatched certificate (preflight shows WARN for them). Better: add the issuing CA to `tls/ca.pem` |
    | `MAMBA_INTEGRATIONS_DISABLED` | built-ins this site doesn't run, e.g. `grafana` |
    | `MAMBA_LDAP_URL`, `MAMBA_LDAP_BASE_DN`, `MAMBA_LDAP_USER_DOMAIN` | your AD (LDAPS) |
    | `MAMBA_LDAP_ADMIN_GROUP`, `MAMBA_LDAP_ENGINEER_GROUP`, `MAMBA_LDAP_VIEWER_GROUP` | existing AD groups per level, `;`-separated, each a CN or a full DN. Nested groups count, the highest level wins. Viewer is empty (off) by default |
