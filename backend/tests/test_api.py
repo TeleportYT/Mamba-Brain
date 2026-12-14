@@ -137,3 +137,9 @@ def test_citation_opens_the_exact_passage():
         assert all(x["ordinal"] < p["chunk"]["ordinal"] for x in p["before"])
         assert all(x["ordinal"] > p["chunk"]["ordinal"] for x in p["after"])
         assert c.get("/api/kb/chunks/99999999", headers=h).status_code == 404
+
+
+def test_login_failure_says_which_step():
+    with _client() as c:
+        r = c.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
+    assert r.status_code == 401 and "Sign-in failed: demo mode" in r.json()["detail"]

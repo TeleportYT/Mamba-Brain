@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
-import { api, setToken } from "@/lib/api";
+import { api, ApiError, setToken } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { MambaGlobe } from "@/components/MambaGlobe";
 
@@ -20,8 +20,15 @@ export default function LoginPage() {
       const r = await api.login(u, p);
       setToken(r.token);
       router.replace("/");
-    } catch {
-      setErr("Sign-in failed. Use your AD account; it must be in one of the groups that give access to Mamba.");
+    } catch (e) {
+      // the API says which step failed (password, base DN, group); anything else is a server error
+      let detail = "";
+      if (e instanceof ApiError && e.status === 401) {
+        try { detail = JSON.parse(e.message).detail ?? ""; } catch { detail = ""; }
+      } else if (e instanceof ApiError) {
+        detail = `The server answered ${e.status}. An admin can check: docker compose logs backend`;
+      }
+      setErr(detail || "Sign-in failed. Use your AD account; it must be in one of the groups that give access to Mamba.");
     } finally { setBusy(false); }
   }
 

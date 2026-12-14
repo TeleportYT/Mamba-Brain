@@ -65,7 +65,15 @@ async def login(body: LoginIn, response: Response, session: AsyncSession = Depen
         p = await authenticate(body.username, body.password)
     except AuthError as exc:
         await audit(session, body.username, "login.failed", detail={"reason": str(exc)})
-        raise HTTPException(401, "invalid credentials or not in a Mamba AD group") from exc
+        # Tell people which step failed (internal tool; the reasons name no group or account).
+        reason = str(exc)
+        msg = {"not a member of a Mamba AD group": "Signed in to AD, but you are in none of the groups that give "
+               "access (MAMBA_LDAP_*_GROUP or the Access page). An admin can check the backend log for the groups "
+               "AD returned.",
+               "user not found": "AD accepted the password but the user is not under MAMBA_LDAP_BASE_DN.",
+               "invalid credentials": "AD rejected the username or password.",
+               "empty password": "Enter your password."}.get(reason, f"Sign-in failed: {reason}.")
+        raise HTTPException(401, msg) from exc
     u = (await session.exec(select(User).where(User.username == p.username))).first() or User(username=p.username)
     u.display_name, u.role, u.last_login = p.display_name, p.role, utcnow()
     u.groups, u.login_count = list(p.groups), (u.login_count or 0) + 1
