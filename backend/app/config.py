@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     # cached for llm_token_ttl_s (or expires_in minus a minute) and fetched again at once on a 401.
     # Scripts go in ./llm-auth on the host (mounted read-only at /app/llm-auth).
     llm_token_command: str = ""
+    llm_verify_tls: bool = True  # false only if the AI API certificate cannot be trusted (self-signed, wrong name)
     llm_token_ttl_s: int = 3000
 
     # Embeddings
@@ -700,7 +701,7 @@ def get_llm(role: str = "main") -> LLMClient:
         api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", ""))
         if s.llm_provider != "stub" and not s.llm_token_command else "",
         token_source=_token_source() if s.llm_provider != "stub" and s.llm_token_command else None,
-        verify=s.tls_verify(),
+        verify=s.tls_verify(s.llm_verify_tls),
         tools_supported=s.llm_tools.lower() != "off",
         retries=s.llm_retries,
     )

@@ -128,7 +128,7 @@ probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes "$(vflag MAMBA_GRAFANA_VERIFY_
 NDO=$(getv MAMBA_NDO_URL)
 [[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes "$(vflag MAMBA_NDO_VERIFY_TLS)" MAMBA_NDO_VERIFY_TLS
 LLM=$(getv MAMBA_LLM_BASE_URL)
-[[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes
+[[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes "$(vflag MAMBA_LLM_VERIFY_TLS)" MAMBA_LLM_VERIFY_TLS
 LDAP=$(getv MAMBA_LDAP_URL)
 [[ "$LDAP" == ldaps://* ]] && probe ldap "$LDAP" 636 yes || probe ldap "$LDAP" 389 no
 probe smb "$(getv MAMBA_SMB_SERVER)" 445 no

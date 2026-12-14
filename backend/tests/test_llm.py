@@ -305,3 +305,16 @@ async def test_token_command_failure_is_clear(tmp_path):
         await CommandToken("sh -c 'echo secret-ish >&2; exit 3'", 60).get()
     with pytest.raises(RuntimeError, match="no key"):
         await CommandToken("true", 60).get()
+
+
+def test_llm_verify_tls_switch(monkeypatch):
+    from app import config
+    monkeypatch.setenv("MAMBA_LLM_PROVIDER", "openai_compat")
+    monkeypatch.setenv("MAMBA_LLM_VERIFY_TLS", "false")
+    config.get_settings.cache_clear()
+    config.get_llm.cache_clear()
+    try:
+        assert config.get_llm().verify is False
+    finally:
+        config.get_settings.cache_clear()
+        config.get_llm.cache_clear()
