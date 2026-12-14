@@ -395,7 +395,7 @@ function SiteDialog({ kind, site, demo, onClose, onSaved }: {
             {kind === "apic" && (
               <Field label="Private key (PEM)" hint="The key that signs requests for that certificate.">
                 <textarea className={cn(input, "h-28 py-2 font-mono text-[11.5px]")} value={secret} onChange={(e) => setSecret(e.target.value)}
-                          placeholder="-----BEGIN PRIVATE KEY-----" spellCheck={false} />
+                          placeholder="Paste the PEM key (BEGIN ... PRIVATE KEY)" spellCheck={false} />
               </Field>
             )}
           </section>
