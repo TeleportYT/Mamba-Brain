@@ -161,6 +161,7 @@ export const api = {
   login: (username: string, password: string) =>
     req<{ token: string; user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
   logout: () => req("/api/auth/logout", { method: "POST" }),
+  health: () => req<{ ok: boolean; demo_mode: boolean }>("/api/health"),
   me: () => req<User>("/api/auth/me"),
   access: () => req<AccessOverview>("/api/access"),
   addAccessRule: (group: string, role: Role, note = "") =>

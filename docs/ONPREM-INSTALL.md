@@ -184,4 +184,7 @@ Next release: `offline/backup.sh`, then the same steps 1 to 3 with the new bundl
 `./install.sh --dir /opt/mamba-brain` once. `.env`, `tls/`, `imports/`, the data and OpenBao are kept, and
 `MAMBA_VERSION` is updated for you. To roll back: `offline/restore.sh backups/<dir>`.
 
+Sign-in says "Demo mode" or accepts password `mamba`? `.env` still has `MAMBA_DEMO_MODE=true`: set it to
+`false` and run `docker compose up -d` (a restart doesn't reload `.env`). The preflight fails on it too.
+
 If something is wrong: `docker compose logs backend worker`, `docker compose logs proxy` (TLS, 502s).

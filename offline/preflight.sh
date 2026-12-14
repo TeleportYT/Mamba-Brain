@@ -77,6 +77,20 @@ if have timedatectl; then
 fi
 
 echo
+echo "Mode"
+if [[ -n "$ENV_FILE" ]]; then
+  DEMO=$(grep -E "^MAMBA_DEMO_MODE=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/"//g' | tr '[:upper:]' '[:lower:]')
+  AUTHM=$(grep -E "^MAMBA_AUTH_MODE=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/"//g' | tr '[:upper:]' '[:lower:]')
+  if [[ "$DEMO" == true || "$DEMO" == 1 || -z "$DEMO" ]]; then
+    row FAIL demo-mode "MAMBA_DEMO_MODE is on: sample data, demo logins, AD and real systems NOT used. Set MAMBA_DEMO_MODE=false"
+  elif [[ "$AUTHM" == demo ]]; then
+    row FAIL demo-login "MAMBA_AUTH_MODE=demo: anyone can sign in with the demo password, AD is NOT used"
+  else
+    row PASS mode "live systems, AD sign-in"
+  fi
+fi
+
+echo
 echo "Certificates"
 if [[ -n "$CA" && -f "$CA" ]]; then
   n=$(grep -c "BEGIN CERTIFICATE" "$CA"); row PASS ca-bundle "$n CA certificate(s)"

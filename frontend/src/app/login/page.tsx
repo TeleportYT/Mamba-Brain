@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Lock } from "lucide-react";
 import { api, ApiError, setToken } from "@/lib/api";
@@ -12,6 +12,8 @@ export default function LoginPage() {
   const [p, setP] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { api.health().then((h) => setDemo(!!h.demo_mode)).catch(() => {}); }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -40,6 +42,13 @@ export default function LoginPage() {
           <h1 className="text-lg font-semibold text-text">The Watcher</h1>
           <p className="text-xs text-muted">Mamba · Active Directory sign-in</p>
         </div>
+        {demo && (
+          <p className="rounded-md border border-crit/50 bg-crit/10 p-2 text-xs text-text">
+            <b>Demo mode.</b> Sample data and demo sign-in (password <code>mamba</code>); Active Directory and the real
+            systems are not used. On a real install set <code>MAMBA_DEMO_MODE=false</code> in .env, then
+            <code> docker compose up -d</code>.
+          </p>
+        )}
         <input value={u} onChange={(e) => setU(e.target.value)} placeholder="username (CORP\\user or UPN)" autoComplete="username"
                className="h-9 w-full rounded-md border border-edge bg-bg px-3 text-sm outline-none focus:border-accent" />
         <input value={p} onChange={(e) => setP(e.target.value)} type="password" placeholder="password" autoComplete="current-password"
