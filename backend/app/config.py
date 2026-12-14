@@ -49,8 +49,6 @@ class Settings(BaseSettings):
     llm_provider: str = "stub"  # openai_compat | stub
     llm_base_url: str = "https://ai.dc.local/v1"
     llm_model: str = "z-ai/glm-5.3-flash"
-    # false = don't verify the AI API's TLS certificate (only if its CA can't be added to tls/ca.pem)
-    llm_verify_tls: bool = True
     # Optional second model for short background jobs (premise extraction, summaries). On a LiteLLM
     # proxy both are just its model aliases, e.g. MAMBA_LLM_MODEL=glm, MAMBA_LLM_FAST_MODEL=qwen.
     llm_fast_model: str = ""
@@ -86,6 +84,12 @@ class Settings(BaseSettings):
     # cached for llm_token_ttl_s (or expires_in minus a minute) and fetched again at once on a 401.
     # Scripts go in ./llm-auth on the host (mounted read-only at /app/llm-auth).
     llm_token_command: str = ""
+    llm_verify_tls: bool = True  # false only if the AI API certificate cannot be trusted (self-signed, wrong name)
+    # Some LiteLLM gateways allow-list the calling application (User-Agent) and reject others with 403.
+    # Point the User-Agent at whatever the gateway expects, and add any extra headers it wants (JSON object or
+    # k=v,k=v). These go on every call to the AI API only. Never put a secret in a header here; keys go in OpenBao.
+    llm_user_agent: str = ""
+    llm_extra_headers: str = ""
     llm_token_ttl_s: int = 3000
 
     # Embeddings
@@ -461,10 +465,12 @@ class LLMClient:
     retries: int = 2  # extra attempts when the endpoint times out or is overloaded before answering
     retry_backoff_s: float = 2.0  # 2 s, then 8 s
     token_source: CommandToken | None = field(default=None, repr=False)  # expiring keys from a login script
+    extra_headers: dict[str, str] = field(default_factory=dict)  # e.g. a User-Agent a gateway allow-lists
 
     def _client(self) -> httpx.AsyncClient:
         if self._http is None:
             headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+            headers.update(self.extra_headers)
             from app.connectors.readonly import ssl_context
 
             self._http = httpx.AsyncClient(base_url=self.base_url.rstrip("/") + "/",
@@ -693,6 +699,25 @@ def _stub_completion(messages: list[ChatMessage], json_mode: bool) -> str:
     )
 
 
+def _llm_headers() -> dict[str, str]:
+    """User-Agent + extra headers for the AI API, from MAMBA_LLM_USER_AGENT and MAMBA_LLM_EXTRA_HEADERS."""
+    s = get_settings()
+    out: dict[str, str] = {}
+    raw = (s.llm_extra_headers or "").strip()
+    if raw:
+        try:
+            out = {str(k): str(v) for k, v in json.loads(raw).items()}
+        except ValueError:
+            for part in raw.split(","):
+                if ":" in part or "=" in part:
+                    k, _, v = part.partition(":" if ":" in part else "=")
+                    if k.strip():
+                        out[k.strip()] = v.strip()
+    if s.llm_user_agent:
+        out["User-Agent"] = s.llm_user_agent
+    return out
+
+
 @lru_cache
 def _token_source() -> CommandToken:
     """One shared key for every LLM client (main and fast), so the login script runs once per expiry."""
@@ -719,6 +744,7 @@ def get_llm(role: str = "main") -> LLMClient:
         if s.llm_provider != "stub" and not s.llm_token_command else "",
         token_source=_token_source() if s.llm_provider != "stub" and s.llm_token_command else None,
         verify=s.tls_verify(s.llm_verify_tls),
+        extra_headers=_llm_headers(),
         tools_supported=s.llm_tools.lower() != "off",
         retries=s.llm_retries,
     )

@@ -81,3 +81,18 @@ def test_revoked_pc_token_is_refused_at_once():
         assert c.get("/api/alerts", headers=mcp).status_code == 401
         assert c.post("/mcp/", headers=mcp, json={}).status_code == 401
         assert c.get("/api/access", headers=eng).json()["my_tokens"][0]["state"] == "revoked"
+
+
+def test_group_names_are_cleaned_and_compared_loosely():
+    from app.auth import ad_ldap
+    assert ad_ldap.groups_of('\u200fצוות ממבה\u200f ; "Net-Eng" ;; ') == ["צוות ממבה", "Net-Eng"]
+    assert ad_ldap.group_key("CN=A b, OU=X ,DC=corp") == ad_ldap.group_key("cn=a B,ou=x,dc=CORP")
+    assert ad_ldap.best_role(["CN=Ops,OU=T,DC=c"], [("cn=ops, ou=t, dc=c", "engineer")]) == "engineer"
+
+
+def test_tls_hints_name_the_fix():
+    from app.auth import ad_ldap
+    assert "root CA" in ad_ldap._tls_hint(Exception("[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer"))
+    assert "FQDN" in ad_ldap._tls_hint(Exception("Hostname mismatch, certificate is not valid for 'corp.local'"))
+    refused = Exception("socket connection error while opening: [Errno 111] Connection refused")
+    assert "port" in ad_ldap._tls_hint(refused)

@@ -93,6 +93,7 @@ certificates, and stops.
    | `MAMBA_APIC_SITES` | `DC1=https://apic-dc1...,DC2=https://apic-dc2...` (one entry per APIC cluster). Only the starting list: after the first start, sites are managed on the **Sites** page |
    | `MAMBA_APIC_VERIFY_TLS`, `MAMBA_AVI_VERIFY_TLS` | `false` if the APICs / Avi use their self-signed certificates: they start with TLS "off", and you pin each certificate on the Sites page (step 9) |
    | `MAMBA_AVI_URL` or `MAMBA_AVI_SITES`, `MAMBA_AVI_API_VERSION`, `MAMBA_GRAFANA_URL`, `MAMBA_NDO_URL` | the controllers (`MAMBA_AVI_SITES=DC1=https://...,DC2=https://...` for several Avi controllers; leave NDO empty to skip it) |
+   | `MAMBA_GRAFANA_VERIFY_TLS`, `MAMBA_NDO_VERIFY_TLS`, `MAMBA_LLM_VERIFY_TLS` | `false` only for systems with a self-signed or mismatched certificate (preflight shows WARN for them). Better: add the issuing CA to `tls/ca.pem` |
    | `MAMBA_INTEGRATIONS_DISABLED` | built-ins this site doesn't run, e.g. `grafana` |
    | `MAMBA_LDAP_URL`, `MAMBA_LDAP_BASE_DN`, `MAMBA_LDAP_USER_DOMAIN` | your AD (LDAPS) |
    | `MAMBA_LDAP_ADMIN_GROUP`, `MAMBA_LDAP_ENGINEER_GROUP`, `MAMBA_LDAP_VIEWER_GROUP` | existing AD groups per level, `;`-separated, each a CN or a full DN. Nested groups count, the highest level wins. Viewer is empty (off) by default |
@@ -198,5 +199,11 @@ The first start of a release with the Sites page copies the APIC and Avi sites f
 change sites on the page; editing `MAMBA_APIC_SITES` in `.env` no longer changes anything. Any local edit to
 `docker-compose.yml` (such as the TLS workaround lines) is replaced by the release's file, which now passes
 these settings itself.
+
+Chat says the AI API returned 403 `not_whitelisted`? The gateway allow-lists the calling application.
+Ask its admins to allow Mamba, or set `MAMBA_LLM_USER_AGENT` (and `MAMBA_LLM_EXTRA_HEADERS`) to what it expects.
+
+Sign-in says "Demo mode" or accepts password `mamba`? `.env` still has `MAMBA_DEMO_MODE=true`: set it to
+`false` and run `docker compose up -d` (a restart doesn't reload `.env`). The preflight fails on it too.
 
 If something is wrong: `docker compose logs backend worker`, `docker compose logs proxy` (TLS, 502s).
