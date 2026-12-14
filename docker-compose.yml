@@ -45,6 +45,8 @@ x-backend-env: &backend-env
   MAMBA_LLM_TOKEN_COMMAND: ${MAMBA_LLM_TOKEN_COMMAND:-}   # LiteLLM key from a site login script (./llm-auth)
   MAMBA_LLM_TOKEN_TTL_S: ${MAMBA_LLM_TOKEN_TTL_S:-3000}
   MAMBA_LLM_VERIFY_TLS: ${MAMBA_LLM_VERIFY_TLS:-true}
+  MAMBA_LLM_USER_AGENT: ${MAMBA_LLM_USER_AGENT:-}
+  MAMBA_LLM_EXTRA_HEADERS: ${MAMBA_LLM_EXTRA_HEADERS:-}
   MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_DENYLIST_FILE: /run/mamba-denylist   # real names that must never leave (app.leakcheck); empty = none

@@ -184,6 +184,9 @@ Next release: `offline/backup.sh`, then the same steps 1 to 3 with the new bundl
 `./install.sh --dir /opt/mamba-brain` once. `.env`, `tls/`, `imports/`, the data and OpenBao are kept, and
 `MAMBA_VERSION` is updated for you. To roll back: `offline/restore.sh backups/<dir>`.
 
+Chat says the AI API returned 403 `not_whitelisted`? The gateway allow-lists the calling application.
+Ask its admins to allow Mamba, or set `MAMBA_LLM_USER_AGENT` (and `MAMBA_LLM_EXTRA_HEADERS`) to what it expects.
+
 Sign-in says "Demo mode" or accepts password `mamba`? `.env` still has `MAMBA_DEMO_MODE=true`: set it to
 `false` and run `docker compose up -d` (a restart doesn't reload `.env`). The preflight fails on it too.
 
