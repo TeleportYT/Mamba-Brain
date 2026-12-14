@@ -138,6 +138,25 @@ def _escape(value: str) -> str:
     return escape_filter_chars(value)
 
 
+def _tls_hint(exc: Exception) -> str:
+    """Why an LDAPS/StartTLS connection failed, in words an admin can act on (no hostnames)."""
+    text = f"{type(exc).__name__} {exc}".lower()
+    if "hostname" in text or "doesn't match" in text or "ip address mismatch" in text:
+        return "the DC certificate does not carry the name in MAMBA_LDAP_URL: use the DC's own FQDN"
+    if "certificate verify failed" in text or "unable to get local issuer" in text or "self signed" in text \
+            or "self-signed" in text:
+        return "the DC certificate is not trusted: add the domain's root CA to tls/ca.pem"
+    if "expired" in text:
+        return "the DC certificate has expired"
+    if "timed out" in text or "timeout" in text:
+        return "no answer from the DC on that port: check MAMBA_LDAP_URL and the firewall"
+    if "refused" in text:
+        return "connection refused: the DC does not listen on that port (try ldaps://...:636 or ldap://...:389)"
+    if "name or service not known" in text or "nodename nor servname" in text or "getaddrinfo" in text:
+        return "the DC name in MAMBA_LDAP_URL does not resolve"
+    return "see the backend log"
+
+
 def bind_name(username: str) -> str:
     """The name for an LDAP simple bind. AD accepts a UPN (user@corp.local) or DOMAIN\\user."""
     s = get_settings()
@@ -175,8 +194,8 @@ def _ldap_authenticate_sync(username: str, password: str,
     except AuthError:
         raise
     except Exception as exc:
-        log.warning("LDAP connection failed: %s", type(exc).__name__)
-        raise AuthError("cannot reach the directory over TLS") from exc
+        log.warning("LDAP connection failed: %s: %s", type(exc).__name__, str(exc)[:300])
+        raise AuthError(f"cannot reach the directory over TLS ({_tls_hint(exc)})") from exc
     if not conn.bind():
         raise AuthError("invalid credentials")
     try:
