@@ -22,3 +22,13 @@ def _schema():
     import asyncio
 
     asyncio.run(init_db())
+
+
+@pytest.fixture(autouse=True)
+def _sites_from_env():
+    """Each test starts from the .env sites (an app lifespan in an earlier test loads the table)."""
+    from app import sites
+
+    sites.set_snapshot(None)
+    yield
+    sites.set_snapshot(None)

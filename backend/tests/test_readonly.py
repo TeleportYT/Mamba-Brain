@@ -68,7 +68,21 @@ async def test_get_passes():
 
 
 def test_openbao_policy_is_read_only():
+    """Read-only everywhere, except the Sites page's own login path (create/update, never delete or list)."""
     hcl = (Path(__file__).resolve().parents[2] / "openbao" / "init-policies.hcl").read_text()
+    writable = []
     for line in hcl.splitlines():
         if line.strip().startswith('path "secret/'):
+            if line.strip().startswith('path "secret/data/mamba/sites/*"'):
+                writable.append(line)
+                assert '["create", "update", "read"]' in line, line
+                continue
             assert '["read"]' in line or '["deny"]' in line, line
+    assert len(writable) == 1
+
+
+def test_secret_store_writes_only_sites():
+    from app.config import SecretStore
+
+    with pytest.raises(PermissionError):
+        SecretStore(approle_dir="/nonexistent").write("apic", {"username": "x"})

@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     llm_provider: str = "stub"  # openai_compat | stub
     llm_base_url: str = "https://ai.dc.local/v1"
     llm_model: str = "z-ai/glm-5.3-flash"
+    # false = don't verify the AI API's TLS certificate (only if its CA can't be added to tls/ca.pem)
+    llm_verify_tls: bool = True
     # Optional second model for short background jobs (premise extraction, summaries). On a LiteLLM
     # proxy both are just its model aliases, e.g. MAMBA_LLM_MODEL=glm, MAMBA_LLM_FAST_MODEL=qwen.
     llm_fast_model: str = ""
@@ -116,6 +118,10 @@ class Settings(BaseSettings):
     avi_api_version: str = "22.1.6"
     avi_tenant: str = "*"
     avi_verify_tls: bool = True
+    # Several Avi controllers: NAME=url,... (like MAMBA_APIC_SITES). Like the APIC settings these only seed the
+    # Sites page on first start; after that admins manage sites there.
+    avi_sites: str = ""
+    avi_site_name: str = "main"
     # Nexus Dashboard Orchestrator (read-only, ND API key in OpenBao secret/mamba/ndo). Empty = not used.
     ndo_url: str = ""
     ndo_verify_tls: bool = True
@@ -248,8 +254,9 @@ def get_settings() -> Settings:
 class SecretStore:
     """Reads KV-v2 secrets under secret/mamba/<name> via AppRole.
 
-    The AppRole policy (openbao/init-policies.hcl) only grants `read`, so even a
-    bug here cannot write to OpenBao.
+    The AppRole policy (openbao/init-policies.hcl) grants `read` on the credential paths and write only on
+    secret/mamba/sites/* (logins an admin sets on the Sites page), so a bug here cannot change any other
+    secret, and the API never returns what is stored.
     """
 
     MOUNT = "secret"
@@ -292,6 +299,17 @@ class SecretStore:
         data = resp["data"]["data"]
         self._cache[name] = (now, data)
         return data
+
+    def write(self, name: str, data: dict[str, Any]) -> None:
+        """Only secret/mamba/sites/* is writable by the backend's policy (Sites page logins)."""
+        if not name.startswith("sites/"):
+            raise PermissionError("the backend only writes secret/mamba/sites/*")
+        if not self.available:
+            raise RuntimeError("OpenBao is not available (no AppRole credentials)")
+        client = self._client if self._client and self._client.is_authenticated() else self._login()
+        client.secrets.kv.v2.create_or_update_secret(path=f"{self.PREFIX}/{name}", secret=data,
+                                                     mount_point=self.MOUNT)
+        self._cache.pop(name, None)
 
     def get(self, name: str, key: str, default: Any = None) -> Any:
         try:
@@ -700,7 +718,7 @@ def get_llm(role: str = "main") -> LLMClient:
         api_key=(s.llm_api_key or get_secrets().get("llm", "api_key", ""))
         if s.llm_provider != "stub" and not s.llm_token_command else "",
         token_source=_token_source() if s.llm_provider != "stub" and s.llm_token_command else None,
-        verify=s.tls_verify(),
+        verify=s.tls_verify(s.llm_verify_tls),
         tools_supported=s.llm_tools.lower() != "off",
         retries=s.llm_retries,
     )

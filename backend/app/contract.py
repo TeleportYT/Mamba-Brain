@@ -155,21 +155,29 @@ async def _dict_items(coro) -> list:
 
 
 async def avi_rows() -> list[Row]:
+    """One block per Avi site (controller); system "avi" when there is only one."""
+    from app import sites
     from app.connectors.avi_lb import AviClient
 
-    try:
-        a = AviClient.from_settings()
-    except Exception as exc:
-        return [Row("avi", "credentials", FAIL, note=_safe_error(exc))]
-    try:
-        return [
-            await _run("avi", "virtual services", a.virtual_services,
-                       ["uuid", "name", "vip", "oper_state", "health", "pool_ref"], True),
-            await _run("avi", "pools", a.pools, ["uuid", "name", "members", "oper_state"], True),
-            await _run("avi", "certificates", a.certificates, ["uuid", "name", "common_name", "not_after"]),
-        ]
-    finally:
-        await a.aclose()
+    cfgs = sites.current("avi")
+    rows: list[Row] = []
+    for cfg in cfgs:
+        sysname = f"avi:{cfg.name}" if len(cfgs) > 1 else "avi"
+        try:
+            a = AviClient.for_site(cfg)
+        except Exception as exc:
+            rows.append(Row(sysname, "credentials", FAIL, note=_safe_error(exc)))
+            continue
+        try:
+            rows += [
+                await _run(sysname, "virtual services", a.virtual_services,
+                           ["uuid", "name", "vip", "oper_state", "health", "pool_ref"], True),
+                await _run(sysname, "pools", a.pools, ["uuid", "name", "members", "oper_state"], True),
+                await _run(sysname, "certificates", a.certificates, ["uuid", "name", "common_name", "not_after"]),
+            ]
+        finally:
+            await a.aclose()
+    return rows
 
 
 async def grafana_rows() -> list[Row]:
@@ -345,6 +353,12 @@ async def tool_calling_row(llm) -> Row:
 
 
 async def run() -> list[Row]:
+    try:  # the Sites page's sites, not .env (the page is the source of truth after the first start)
+        from app import sites
+
+        await sites.refresh()
+    except Exception as exc:
+        print(f"sites table not readable ({exc}); using the sites in .env", file=sys.stderr)
     if get_settings().demo_mode:
         print("demo mode: nothing real to test (set MAMBA_DEMO_MODE=false)", file=sys.stderr)
     rows = []

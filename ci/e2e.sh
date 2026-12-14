@@ -118,6 +118,34 @@ for x in x_netbox x_f5 x_panos x_fortigate x_infoblox x_ise x_prometheus x_servi
 done
 ! grep -Eq "EPG_|uni/|tn-|10\.0\." "$OUT/contract.txt"
 
+echo "==> Sites page: seeded from .env, each site tested, a login written to OpenBao from the page"
+SIM_CREDS=$("${DC[@]}" exec -T sim cat /sim-data/creds.json)
+python3 - "$HTTPS_PORT" "$TOKEN" "$SIM_CREDS" <<'PY' | tee "$OUT/sites.txt"
+import json, ssl, sys, urllib.request
+port, token, creds = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+ctx = ssl.create_default_context(cafile="tls/ca.pem")
+def call(method, path, body=None):
+    req = urllib.request.Request(f"https://localhost:{port}{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"authorization": f"Bearer {token}", "content-type": "application/json"})
+    with urllib.request.urlopen(req, context=ctx) as r:
+        return json.loads(r.read() or b"null")
+sites = call("GET", "/api/sites")["sites"]
+names = sorted((s["kind"], s["name"]) for s in sites)
+assert names == [("apic", "DC1"), ("apic", "DC2"), ("avi", "main")], names
+for s in sites:
+    t = call("POST", f"/api/sites/{s['id']}/test")
+    print(s["kind"], s["name"], t["status"], [st["step"] for st in t["steps"]])
+    assert t["status"] == "pass", t
+avi = next(s for s in sites if s["kind"] == "avi")
+st = call("PUT", f"/api/sites/{avi['id']}/credentials", creds["avi"])  # real OpenBao: policy allows sites/* only
+assert st["from"] == "page" and st["path"] == f"secret/mamba/sites/{avi['id']}", st
+assert call("POST", f"/api/sites/{avi['id']}/test")["status"] == "pass"
+assert creds["avi"]["password"] not in json.dumps(call("GET", "/api/sites"))
+print("sites OK")
+PY
+grep -q "sites OK" "$OUT/sites.txt"
+
 echo "==> preflight network probes (DNS, TCP, TLS verified against tls/ca.pem) against the simulator"
 PF_ENV="$(mktemp)"
 printf '%s\n' "MAMBA_APIC_SITES=DC1=https://localhost:8443,DC2=https://localhost:8446" \

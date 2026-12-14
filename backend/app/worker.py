@@ -152,6 +152,13 @@ async def _warm_kb_and_audit() -> None:
 
 async def main() -> None:
     await init_db()
+    from app import sites
+
+    try:
+        await sites.refresh()  # the backend seeds the table; the worker only reads it
+    except Exception as exc:
+        log.warning("sites not loaded yet (%s); using .env until the next refresh", exc)
+    spawn(sites._refresher(sites.REFRESH_S))
     from app.jobs import mark_interrupted
 
     if n := await mark_interrupted():
