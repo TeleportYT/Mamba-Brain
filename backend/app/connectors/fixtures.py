@@ -544,6 +544,45 @@ def grafana_handler(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404, json={"message": "not found"})
 
 
+def _ver(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+
+def avi_handler_for(version: str = "22.1.6", tag: str = ""):
+    """An Avi controller on `version` that checks X-Avi-Version like a real one: /api/initial-data answers
+    without it, everything else needs it, and a version newer than the controller is refused (400).
+    `tag` makes a second controller's objects distinct (names and uuids prefixed)."""
+    def rename(v):
+        if isinstance(v, list):
+            return [rename(x) for x in v]
+        if not isinstance(v, dict):
+            return v
+        out = {k: rename(x) for k, x in v.items()}
+        for k in ("uuid", "name"):
+            if isinstance(out.get(k), str) and not out[k].startswith(("user-", "role-", "mamba")):
+                out[k] = f"{tag}-{out[k]}"
+        if isinstance(out.get("pool_ref"), str):
+            out["pool_ref"] = out["pool_ref"].replace("/api/pool/", f"/api/pool/{tag}-")
+        return out
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = request.url.path
+        if p == "/api/initial-data":
+            return httpx.Response(200, json={"version": {"Version": version, "build": 9191}})
+        asked = request.headers.get("x-avi-version")
+        if not asked:
+            return httpx.Response(400, json={"error": "X-Avi-Version header is required"})
+        if _ver(asked) > _ver(version):
+            return httpx.Response(400, json={"error": f"Invalid version {asked}: controller runs {version}"})
+        if tag and p.startswith(f"/api/pool/{tag}-"):
+            request = httpx.Request("GET", request.url.copy_with(path=p.replace(f"/api/pool/{tag}-", "/api/pool/")))
+        resp = avi_handler(request)
+        if not tag or resp.status_code != 200:
+            return resp
+        return httpx.Response(200, json=rename(resp.json()))
+    return handler
+
+
 def mock(handler) -> httpx.AsyncBaseTransport:
     return httpx.MockTransport(handler)
 

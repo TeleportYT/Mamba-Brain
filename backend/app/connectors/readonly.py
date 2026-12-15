@@ -75,6 +75,10 @@ class ReadOnlyClient:
             follow_redirects=False,
         )
 
+    def set_header(self, name: str, value: str) -> None:
+        """Set a request header for later GETs (Avi: the API version detected on the controller)."""
+        self._http.headers[name] = value
+
     async def get_json(self, path: str | httpx.URL, params: dict[str, Any] | None = None) -> Any:
         r = await self._http.get(path, params=params)
         r.raise_for_status()

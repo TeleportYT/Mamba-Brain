@@ -105,19 +105,21 @@ def _apic_err(code: int, text: str) -> JSONResponse:
 
 
 # ------------------------------------------------------------------- Avi --- #
-def make_avi(username: str, password: str) -> Starlette:
+def make_avi(username: str, password: str, *, system: str = "avi", version: str = "22.1.6",
+             tag: str = "") -> Starlette:
+    """An Avi controller on `version`. Like a real one, it refuses X-Avi-Version newer than itself and needs
+    the header everywhere except /api/initial-data (fixtures.avi_handler_for)."""
     expected = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
+    controller = fixtures.avi_handler_for(version, tag)
 
     async def handle(request: Request) -> Response:
         body = await request.body()
-        if (r := await _tripwire("avi", request)) is not None:
+        if (r := await _tripwire(system, request)) is not None:
             return r
         if request.headers.get("authorization") != expected:
-            STATS["avi.auth_fail"] += 1
+            STATS[f"{system}.auth_fail"] += 1
             return JSONResponse({"error": "Authentication credentials were not provided."}, 401)
-        if not request.headers.get("x-avi-version"):
-            return JSONResponse({"error": "X-Avi-Version header is required"}, 400)
-        resp = fixtures.avi_handler(_to_httpx(request, body))
+        resp = controller(_to_httpx(request, body))
         data = resp.json()
         if resp.status_code == 200 and isinstance(data, dict) and "results" in data:
             page = int(request.query_params.get("page", "1"))
@@ -223,6 +225,12 @@ def apps_from_creds(creds: dict[str, Any]) -> tuple[Starlette, Starlette, Starle
                       fixtures.apic_large_handler_for("DC1") if big else fixtures.apic_handler),
             make_avi(creds["avi"]["username"], creds["avi"]["password"]),
             make_grafana(creds["grafana"]["token"]))
+
+
+def second_avi_from_creds(creds: dict[str, Any]) -> Starlette:
+    """A second Avi controller on a newer release (31.1.1, objects prefixed dc2-), same read-only login."""
+    return make_avi(creds["avi"]["username"], creds["avi"]["password"], system="avi-dc2", version="31.1.1",
+                    tag="dc2")
 
 
 def second_apic_from_creds(creds: dict[str, Any]) -> Starlette:

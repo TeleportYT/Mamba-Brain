@@ -435,9 +435,12 @@ async def test_site(site: SiteCfg, timeout: float = 8.0) -> dict[str, Any]:
         c = AviClient.for_site(site)
         try:
             v = await c.version()
+            await c.certificates()  # a read that needs X-Avi-Version: proves the version we send is accepted
         finally:
             await c.aclose()
-        return f"signed in; read-only GET ok (controller version {v or 'unknown'})"
+        how = "detected" if c._auto else "set on this page"
+        return (f"signed in; read-only GET ok (controller version {v or 'unknown'}, "
+                f"API version {c.api_version or '?'} {how})")
 
     await step("login + read", read())
     return _result(site, steps, cert, datetime)
