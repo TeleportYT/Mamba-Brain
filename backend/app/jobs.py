@@ -135,8 +135,16 @@ async def avi_critical() -> str:
 
 
 async def grafana_critical() -> str:
+    from app.connectors.grafana import CredentialsPending
+
     r = rec()
-    g = GrafanaClient.from_settings()
+    try:
+        g = GrafanaClient.from_settings()
+    except CredentialsPending as exc:
+        # Not an error worth a traceback every 2 minutes: the site has not stored a Grafana login yet.
+        log.info("grafana_critical skipped: %s", exc)
+        r.step("Grafana login not stored yet, skipped", str(exc), ok=True)
+        return f"Skipped: {exc}."
     try:
         with r.timed("Read firing alerts from Grafana", "critical and major only") as st:
             obs = await triage.collect_grafana(g)
@@ -158,6 +166,9 @@ async def smb_index() -> str:
         r.step("Indexed new or changed files", count=stats.indexed)
         r.step("Unchanged (same hash, skipped)", count=stats.unchanged)
         r.step("Removed (gone from the share)", count=stats.removed)
+        if stats.protected:
+            r.step("Kept, not removed: a folder on the way could not be listed this time",
+                   count=stats.protected, ok=False)
         r.step("Failed to parse", count=stats.failed, ok=not stats.failed)
         r.stats = dict(stats.__dict__)
         docs = (await s.exec(select(Document).where(Document.indexed_at >= t0))).all() if stats.indexed else []
@@ -171,7 +182,8 @@ async def smb_index() -> str:
                       change="indexed", evidence={"type": d.doc_type, "language": d.language,
                                                   "chunks": d.chunk_count})
     return (f"Scanned {plural(stats.scanned, 'file')}: {stats.indexed} new or changed indexed, "
-            f"{stats.unchanged} unchanged, {stats.removed} removed, {stats.failed} failed.")
+            f"{stats.unchanged} unchanged, {stats.removed} removed, {stats.failed} failed"
+            + (f", {stats.protected} kept because a folder could not be listed" if stats.protected else "") + ".")
 
 
 async def nightly_audit() -> str:

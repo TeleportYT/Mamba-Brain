@@ -25,6 +25,7 @@ import os
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 from cryptography.exceptions import InvalidSignature
@@ -85,7 +86,9 @@ def make_apic(users: dict[str, bytes], system: str = "apic", handler=None) -> St
             return _apic_err(403, "Token was invalid (Error: Token timeout)")
         raw_path = request.scope.get("raw_path") or request.url.path.encode()
         qs = request.scope.get("query_string", b"")
-        payload = request.method.encode() + raw_path + (b"?" + qs if qs else b"") + body
+        # Like a real APIC: the signature covers the URL-decoded path and query.
+        target = unquote((raw_path + (b"?" + qs if qs else b"")).decode("latin-1")).encode()
+        payload = request.method.encode() + target + body
         try:
             keys[dn].verify(base64.b64decode(sig), payload, padding.PKCS1v15(), hashes.SHA256())  # type: ignore[union-attr]
         except (InvalidSignature, ValueError):

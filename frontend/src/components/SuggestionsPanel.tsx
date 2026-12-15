@@ -3,11 +3,11 @@ import { useState } from "react";
 import { useCanEdit, VIEWER_NOTE } from "@/lib/role";
 import { ChevronDown, Eye, CalendarClock, Clock3, FileWarning, Gauge, GitCompare, Lock, Repeat, Search, Server, ShieldOff, TrendingDown, TrendingUp, UserPlus, X } from "lucide-react";
 import { InsightEvidence } from "@/components/InsightEvidence";
-import type { Suggestion } from "@/lib/api";
+import type { Suggestion, Totals } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo } from "@/lib/utils";
-import { SEV_ORDER, SevCounts, SevPill, sevKey, sevSurface, type Sev } from "@/components/ui/severity";
+import { SEV_ORDER, SevCounts, SevPill, sevKey, sevSurface, sevTotals, type Sev } from "@/components/ui/severity";
 
 const CAT: Record<string, { icon: typeof Lock; label: string }> = {
   cert_expiry: { icon: Lock, label: "Cert expiry" },
@@ -23,14 +23,15 @@ const CAT: Record<string, { icon: typeof Lock; label: string }> = {
 };
 const isInsight = (s: Suggestion) => s.category.startsWith("insight_");
 
-export function SuggestionsPanel({ items, lastRun, onAction }: {
+export function SuggestionsPanel({ items, lastRun, onAction, totals }: {
   items: Suggestion[];
   lastRun: { finished_at: string | null; status: string } | null;
   onAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) => void;
+  totals?: Totals;
 }) {
   const [filter, setFilter] = useState<Sev | null>(null);
-  const bySev: Partial<Record<Sev, number>> = {};
-  for (const s of items) bySev[sevKey(s.severity)] = (bySev[sevKey(s.severity)] ?? 0) + 1;
+  const bySev = sevTotals(items.map((s) => s.severity), totals?.bySev);
+  const more = (totals?.total ?? 0) > items.length;
   const rank = (s: Suggestion) => SEV_ORDER.indexOf(sevKey(s.severity));
   // insights first (things The Watcher noticed on its own), then by severity
   const shown = items.filter((s) => !filter || sevKey(s.severity) === filter)
@@ -41,6 +42,7 @@ export function SuggestionsPanel({ items, lastRun, onAction }: {
         <div className="flex w-full items-baseline gap-2">
           <CardTitle>Suggestions to improve</CardTitle>
           <span className="ms-auto flex items-center gap-1 text-[12px] text-muted" title="Nightly audit runs at 02:00">
+            {more && <span title="Insights and the most severe findings are listed; the counts below cover all of them">showing {items.length} of {totals?.total} · </span>}
             <CalendarClock size={12} />Audit {lastRun?.finished_at ? timeAgo(lastRun.finished_at) : "not run yet"}
           </span>
         </div>

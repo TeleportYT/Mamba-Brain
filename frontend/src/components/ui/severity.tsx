@@ -56,3 +56,11 @@ export function sevSurface(severity: string): React.CSSProperties {
     borderColor: `color-mix(in srgb, ${c} 22%, var(--color-edge))`,
   };
 }
+
+/** Per-severity counts: the server's totals when it sends them (the list may be one page), else the loaded rows. */
+export function sevTotals(severities: string[], server?: Record<string, number>): Partial<Record<Sev, number>> {
+  const out: Partial<Record<Sev, number>> = {};
+  if (server) for (const [k, v] of Object.entries(server)) out[sevKey(k)] = (out[sevKey(k)] ?? 0) + v;
+  else for (const s of severities) out[sevKey(s)] = (out[sevKey(s)] ?? 0) + 1;
+  return out;
+}

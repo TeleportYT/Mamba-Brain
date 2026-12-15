@@ -25,6 +25,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -67,7 +68,10 @@ class ApicSignatureAuth(httpx.Auth):
         self._key = serialization.load_pem_private_key(private_key_pem.encode(), password=None)
 
     def auth_flow(self, request: httpx.Request):
-        payload = request.method.encode() + request.url.raw_path + (request.content or b"")
+        # APIC verifies the signature over the URL-*decoded* path and query, so a
+        # filter such as eq(x,"y") (%22 on the wire) must be signed as '"', not '%22'.
+        decoded = unquote(request.url.raw_path.decode("ascii")).encode()
+        payload = request.method.encode() + decoded + (request.content or b"")
         sig = self._key.sign(payload, padding.PKCS1v15(), hashes.SHA256())  # type: ignore[union-attr]
         request.headers["Cookie"] = (
             f"APIC-Request-Signature={base64.b64encode(sig).decode()}; "

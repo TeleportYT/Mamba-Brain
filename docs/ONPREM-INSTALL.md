@@ -131,7 +131,7 @@ offline/bao-put.sh apic    username=mamba-ro cert_name=mamba private_key_pem=@/r
 #   or one per site if the APICs have different keys:  offline/bao-put.sh apic/DC2 username=... private_key_pem=@...
 #   (or set each site's login later on the Sites page, step 9)
 offline/bao-put.sh avi     username=mamba-ro password=-
-offline/bao-put.sh grafana token=-
+offline/bao-put.sh grafana token=-                     # or, when Grafana can't mint a token: username=mamba-ro password=-
 offline/bao-put.sh smb     username='CORP\svc-mamba-ro' password=-
 offline/bao-put.sh llm     api_key=-              # LiteLLM key; with a login script instead: llm username=... password=-
 offline/bao-put.sh ndo     username=mamba-ro api_key=-   # only with NDO
@@ -156,7 +156,7 @@ docker compose exec backend python -m app.retrieval --set pack        # knowledg
 
 | Check | Pass when |
 |---|---|
-| self-check | every row OK: OpenBao write is denied, APIC roles are all `readPriv`, Avi has no `WRITE_ACCESS`, Grafana token has no write, `llm` answers JSON and Hebrew, `embedder` is bge-m3, AD login maps you to `admin` |
+| self-check | every row OK: OpenBao write is denied, APIC roles are all `readPriv`, Avi has no `WRITE_ACCESS`, the Grafana login has no write, `llm` answers JSON and Hebrew, `embedder` is bge-m3, AD login maps you to `admin` |
 | contract | every row PASS; empty-field warnings tell what a real system returns differently from the simulator |
 | retrieval | pass count close to the CI result (pack: 51 of 55) |
 
@@ -207,3 +207,21 @@ Sign-in says "Demo mode" or accepts password `mamba`? `.env` still has `MAMBA_DE
 `false` and run `docker compose up -d` (a restart doesn't reload `.env`). The preflight fails on it too.
 
 If something is wrong: `docker compose logs backend worker`, `docker compose logs proxy` (TLS, 502s).
+
+### After a host restart
+
+Run `docker compose up -d` from `/opt/mamba-brain`. It runs `openbao-init`, which unseals the vault. Never
+start the vault alone (`docker compose up -d --no-deps openbao`): it comes up sealed and every secret read fails.
+
+### Known on-prem situations (from the first install)
+
+| What you see | Why, and what to do |
+|---|---|
+| Every AD sign-in fails; preflight says `LAB CA ONLY` | `install.sh` made throwaway lab certs because `tls/` was empty. Put the internal CA chain in `tls/ca.pem` (and a real `server.crt`/`key`), then `docker compose up -d`. Sign-in never sends a password over TLS it can't verify. |
+| Teammates can't open `https://<MAMBA_HOSTNAME>/` | The name needs a DNS record (or a hosts entry on each PC) pointing at the Mamba host. Ask for it before the install day. |
+| Teammate wants Mamba in Claude Code / Desktop (MCP) | After signing in, `POST /api/auth/mcp-token` (the PC token button) gives a 90-day bearer token. The MCP endpoint is `https://<MAMBA_HOSTNAME>/mcp/` with `Authorization: Bearer <token>`; `client-hooks/README.md` has the offline `mcp-remote` config. Admins revoke tokens on the Access page. |
+| APIC self-check row stays WARN "own user object not visible" | The APIC user is restricted to a security domain, so APIC hides its own roles from it. Have an APIC admin confirm all its roles are read-only; then the WARN is expected. |
+| Grafana row fails "store a token, or username and password" | Nothing stored in `secret/mamba/grafana`. Store a token, or `username=... password=-` if this Grafana can't mint one. Until then the Grafana poller skips quietly. |
+| SMB share behind DFS: "No username or password was specified" | Fixed in the release after 0.3.1 (referral targets now get the same login). |
+| A bare server name (no dots) resolves only sometimes inside containers (Docker Desktop) | Docker Desktop's resolver uses `ndots:0`. Use the full DNS name in `.env`, or mount a `resolv.conf` with your DNS domain in `search` and `options ndots:2` into `backend` and `worker`. If a host on your network has the same name as a stack service (`redis`, `postgres`, `openbao`, `frontend`) plus your DNS suffix, also add the alias `<service>.<your-domain>` to that service in `docker-compose.override.yml`. |
+| AI API: `/models` works but chat gets 403 `not_whitelisted` | The gateway allow-lists callers per route. Its admins must issue a key for Mamba or allow it on the completions route; see above. |

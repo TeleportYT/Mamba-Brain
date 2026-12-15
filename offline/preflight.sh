@@ -97,7 +97,13 @@ fi
 echo
 echo "Certificates"
 if [[ -n "$CA" && -f "$CA" ]]; then
-  n=$(grep -c "BEGIN CERTIFICATE" "$CA"); row PASS ca-bundle "$n CA certificate(s)"
+  n=$(grep -c "BEGIN CERTIFICATE" "$CA")
+  subj=$(openssl crl2pkcs7 -nocrl -certfile "$CA" 2>/dev/null | openssl pkcs7 -print_certs -noout 2>/dev/null | grep '^subject')
+  if [[ -n "$subj" ]] && ! grep -qv "Mamba Lab CA" <<<"$subj"; then
+    # install.sh made throwaway lab certs: nothing on-prem is signed by them, and AD sign-in refuses to send
+    # passwords over TLS it can't verify, so every login fails until the internal CA chain is in place.
+    row WARN ca-bundle "LAB CA ONLY: tls/ca.pem is the throwaway 'Mamba Lab CA'; put your internal CA chain there (tls/README.md), or every AD sign-in fails"
+  else row PASS ca-bundle "$n CA certificate(s)"; fi
 else row FAIL ca-bundle "tls/ca.pem not found (internal CA chain, see tls/README.md)"; CA=""; fi
 
 echo
@@ -106,7 +112,8 @@ echo "Network (from ${ENV_FILE:-NO .env found: pass --env})"
 getv() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/^"//' -e 's/"$//'; }
 
 probe() {  # label url-or-host default_port tls(yes/no) [mode ca|pin|off] [pinned sha256 | .env setting name]
-  local label="$1" target="$2" port="$3" tls="$4" mode="${5:-ca}" extra="${6:-}" hostport host
+  local label="$1" target="$2" port="$3" tls="$4" mode="${5:-ca}" extra="${6:-}" hostport host st=()
+  if [[ "$tls" == starttls ]]; then st=(-starttls ldap); tls=yes; fi   # ldap:// + StartTLS, like sign-in does
   hostport="${target#*://}"; hostport="${hostport%%/*}"; host="${hostport%%:*}"
   [[ "$hostport" == *:* ]] && port="${hostport##*:}"
   if [[ -z "$host" ]]; then row WARN "$label" "not configured"; return; fi
@@ -130,7 +137,7 @@ probe() {  # label url-or-host default_port tls(yes/no) [mode ca|pin|off] [pinne
   if [[ "$tls" == yes ]]; then
     if [[ -z "$CA" ]]; then row WARN "$label" "TCP $port ok, TLS not checked (no CA bundle)"; return; fi
     local out code
-    out=$(timeout 10 openssl s_client -connect "$host:$port" -servername "$host" -CAfile "$CA" \
+    out=$(timeout 10 openssl s_client "${st[@]}" -connect "$host:$port" -servername "$host" -CAfile "$CA" \
           -verify_hostname "$host" -showcerts </dev/null 2>/dev/null)
     code=$(sed -n 's/.*Verify return code: \([0-9]*\).*/\1/p' <<<"$out" | tail -1)
     grep -q "BEGIN CERTIFICATE" <<<"$out" || code=""   # openssl prints code 0 even when no handshake happened
@@ -181,9 +188,13 @@ probe grafana "$(getv MAMBA_GRAFANA_URL)" 443 yes "$(vmode MAMBA_GRAFANA_VERIFY_
 NDO=$(getv MAMBA_NDO_URL)
 [[ -n "$NDO" ]] && probe ndo "$NDO" 443 yes "$(vmode MAMBA_NDO_VERIFY_TLS)" MAMBA_NDO_VERIFY_TLS
 LLM=$(getv MAMBA_LLM_BASE_URL)
+llm_path="${LLM#*://}"; llm_path="${llm_path#*/}"; [[ "${LLM#*://}" == */* ]] || llm_path=""
+if [[ -n "$LLM" && -z "${llm_path%/}" ]]; then
+  row WARN ai-api-url "MAMBA_LLM_BASE_URL has no path: Mamba adds /v1 (OpenAI-compatible); set the full path if your gateway differs"
+fi
 [[ "$LLM" == http://* ]] && probe ai-api "$LLM" 80 no || probe ai-api "$LLM" 443 yes "$(vmode MAMBA_LLM_VERIFY_TLS)" MAMBA_LLM_VERIFY_TLS
 LDAP=$(getv MAMBA_LDAP_URL)
-[[ "$LDAP" == ldaps://* ]] && probe ldap "$LDAP" 636 yes || probe ldap "$LDAP" 389 no
+[[ "$LDAP" == ldaps://* ]] && probe ldap "$LDAP" 636 yes || probe ldap "$LDAP" 389 starttls
 probe smb "$(getv MAMBA_SMB_SERVER)" 445 no
 SMTP=$(getv MAMBA_SMTP_HOST)
 SMTP_PORT=$(getv MAMBA_SMTP_PORT)

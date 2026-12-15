@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger("mamba.config")
+_INLINE_COMMENT = re.compile(r"\s+#.*$", re.S)
 
 
 class Settings(BaseSettings):
@@ -183,6 +185,12 @@ class Settings(BaseSettings):
     # APIC changes up to this many minutes before an incident on its objects are possible triggers.
     correlation_window_h: float = 6.0
     correlation_change_lead_min: int = 120
+    # The dashboard's incidents view: reuse one correlation pass for this long (all users, all tabs), wait at
+    # most this long for a fresh one (then show the last result), and look up at most this many pool-member
+    # IPs in the fabric per pass. Keeps a busy controller from stalling the web process (handoff F14).
+    correlation_cache_s: int = 90
+    correlation_timeout_s: float = 15.0
+    correlation_max_endpoint_lookups: int = 200
 
     # Environment digest email via the on-prem Exchange SMTP relay. Off until digest_times is set.
     digest_times: str = ""  # local times to send it, e.g. "08:00" or "08:00,17:00"
@@ -221,6 +229,25 @@ class Settings(BaseSettings):
     schedule_keep_runs: int = 30
     job_keep_runs: int = 50              # run history (steps + findings) kept per job in the Jobs panel
     seed_demo_history: bool = False  # simulator rehearsal: synthetic past incidents (always on in demo mode)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_inline_comments(cls, data: Any) -> Any:
+        """`VAR=value   # note` must mean `value`, whichever tool passed the .env on (handoff F4): Docker
+        Compose versions differ on inline comments, and .env.example is written with them."""
+        if isinstance(data, dict):
+            return {k: _INLINE_COMMENT.sub("", v) if isinstance(v, str) and not v.startswith(("'", '"')) else v
+                    for k, v in data.items()}
+        return data
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def _llm_v1(cls, v: str) -> str:
+        """An OpenAI-compatible base URL given as just the host (https://ai.dc.local) gets /v1 (handoff F9)."""
+        v = v.strip()
+        if v and httpx.URL(v).path in ("", "/"):
+            return v.rstrip("/") + "/v1"
+        return v
 
     @property
     def sqlalchemy_url(self) -> str:

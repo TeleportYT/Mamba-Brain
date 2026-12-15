@@ -203,6 +203,13 @@ async def check_apic(apic=None, username: str | None = None, site: str | None = 
         walk(item)
     writable = [f"{r['name']}={r['privType']}" for r in roles if r.get("privType") != "readPriv"]
     d = {"fabric_health": health, "roles": roles}
+    if not roles and not data.get("imdata"):
+        # A user restricted to a security domain (not "all") gets totalCount 0 for its own user object.
+        d["hint"] = ("Normal for a user restricted to a security domain: APIC hides uni/userext from it. "
+                     "Have an APIC admin confirm the user's roles are all read-only (Admin > AAA > Users), "
+                     "then treat this row as OK.")
+        return WARN, ("signed GET works; own user object not visible (security-domain restricted user), "
+                      "so read-only can't be self-proven. An APIC admin can confirm the roles"), d
     if not roles:
         return WARN, "signed GET works, but could not read own aaaUserRole to prove read-only", d
     if writable:
@@ -277,8 +284,8 @@ async def check_grafana(g=None):
     risky = sorted(a for a in perms if any(w in a for w in WRITE_WORDS))
     d = {"active_alerts": len(alerts), "permissions": sorted(perms)}
     if risky:
-        return FAIL, f"Grafana token has write-capable permissions: {risky[:5]}", d
-    return PASS, f"{len(alerts)} active alert(s) read; token has {len(perms)} read-only permission(s)", d
+        return FAIL, f"Grafana login has write-capable permissions: {risky[:5]}", d
+    return PASS, f"{len(alerts)} active alert(s) read; login has {len(perms)} read-only permission(s)", d
 
 
 async def check_ndo():

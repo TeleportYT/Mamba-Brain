@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { BadgeCheck, ChevronDown, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
-import { SevCounts, SevPill, sevKey, sevSurface, sevVar, type Sev } from "@/components/ui/severity";
-import type { Alert, Incident, IncidentTrigger } from "@/lib/api";
+import { SevCounts, SevPill, sevKey, sevSurface, sevTotals, sevVar, type Sev } from "@/components/ui/severity";
+import type { Alert, Incident, IncidentTrigger, Totals } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn, timeAgo } from "@/lib/utils";
 
@@ -34,12 +34,12 @@ function buildRows(alerts: Alert[], incidents: Incident[]): Row[] {
   return rows.sort((x, y) => x.rank - y.rank || (x.kind === "incident" ? 0 : 1) - (y.kind === "incident" ? 0 : 1) || y.at.localeCompare(x.at));
 }
 
-export function CriticalEnvPanel({ alerts, counts, incidents = [] }: { alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[] }) {
+export function CriticalEnvPanel({ alerts, counts, incidents = [], totals }: { alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[]; totals?: Totals }) {
   const [filter, setFilter] = useState<Sev | null>(null);
   const all = buildRows(alerts, incidents);
   const rows = filter ? all.filter((r) => (r.kind === "alert" ? [r.alert] : r.members).some((a) => sevKey(a.severity) === filter)) : all;
-  const bySev: Partial<Record<Sev, number>> = {};
-  for (const a of alerts) bySev[sevKey(a.severity)] = (bySev[sevKey(a.severity)] ?? 0) + 1;
+  const bySev = sevTotals(alerts.map((a) => a.severity), totals?.bySev);
+  const more = (totals?.total ?? 0) > alerts.length;
   const groups = all.filter((r) => r.kind === "incident").length;
   return (
     <Card className="flex h-full min-h-0 flex-col">
@@ -48,6 +48,7 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [] }: { alerts: A
           <CardTitle>Critical environment</CardTitle>
           <span className="ms-auto text-[12px] text-muted">
             {groups > 0 && <span title="Alerts grouped because they share an object or a recent change">{groups} linked · </span>}
+            {more && <span title="The most severe and most recent are listed; the counts below cover all of them">showing {alerts.length} of {totals?.total} · </span>}
             <span title="Flapping alerts suppressed before they reach this list">{counts.suppressed ?? 0} flaps suppressed</span>
           </span>
         </div>

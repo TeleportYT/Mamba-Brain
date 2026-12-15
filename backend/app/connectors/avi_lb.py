@@ -109,12 +109,21 @@ class AviClient:
         return out
 
     async def pools(self) -> list[Pool]:
+        """Pool members come from /api/pool (config); state from /api/pool-inventory (runtime), joined by uuid.
+
+        On Avi 22.1.x the inventory has no `config.servers`, so reading members from it made every pool look
+        empty (handoff F6). The inventory's own server list is still used if a pool is missing from /api/pool.
+        """
+        servers_by_uuid: dict[str, list] = {}
+        async for p in self._c.get_paged("/api/pool", {"fields": "uuid,name,servers", "page_size": 200}):
+            servers_by_uuid[p.get("uuid", "")] = p.get("servers") or []
         out = []
         async for p in self._c.get_paged("/api/pool-inventory", {"include_name": "true", "page_size": 200}):
             cfg, rt = p.get("config", {}), p.get("runtime", {})
-            servers = cfg.get("servers", [])
+            uuid = p.get("uuid", "")
+            servers = servers_by_uuid.get(uuid) or cfg.get("servers") or []
             out.append(Pool(
-                uuid=p.get("uuid", ""), name=cfg.get("name", ""),
+                uuid=uuid, name=cfg.get("name", ""),
                 members=[s.get("ip", {}).get("addr", "") for s in servers],
                 members_enabled=sum(1 for s in servers if s.get("enabled", True)),
                 servers_up=int(rt.get("num_servers_up", 0)),
