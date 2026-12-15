@@ -11,7 +11,6 @@ import { ConnectPcDialog, KnowledgeBaseDrawer, WatcherScheduleDrawer } from "@/c
 import { TasksDrawer } from "@/components/TasksDrawer";
 import { ChangeReviewDrawer } from "@/components/ChangeReviewDrawer";
 import { AppHeader, type DrawerKey } from "@/components/AppHeader";
-import { timeAgo } from "@/lib/utils";
 import { FEED_LOADING, type Feed } from "@/components/ui/feed";
 
 type Drawer = null | DrawerKey;
@@ -121,7 +120,6 @@ export default function MissionControl() {
   }
 
   const isAdmin = user?.role === "admin";
-  const sync = brain?.jobs.find((j) => j.id === "smb_index");
 
   return (
     <main className="grid-bg flex h-dvh flex-col overflow-hidden max-lg:h-auto max-lg:min-h-dvh max-lg:overflow-visible">
@@ -138,13 +136,6 @@ export default function MissionControl() {
           </div>
           {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
           <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} onOpenChange={setChatOpen} alerts={alerts} suggestions={sugs} />
-          <p className="shrink-0 wrap-break-word text-center text-[12px] text-muted">
-            Connected PC agents: {brain?.mcp_clients.length ?? 0}
-            <span className="mx-2 text-muted/50">•</span>
-            Docs sync: <span className={sync?.last_status?.startsWith("error") ? "text-crit" : ""}>{sync ? (sync.last_status?.startsWith("error") ? "failing" : sync.last_run ? `healthy, ${timeAgo(sync.last_run)}` : "not run yet") : "…"}</span>
-            <span className="mx-2 text-muted/50">•</span>
-            Read-only mode
-          </p>
         </div>
         <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} totals={sugTotals} feed={sugFeed} />
       </section>
