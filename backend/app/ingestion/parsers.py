@@ -20,7 +20,10 @@ from typing import Any
 
 from lxml import etree
 
-SUPPORTED = {".docx", ".pptx", ".vsdx", ".pdf", ".txt", ".md", ".markdown"}
+# Office, PDF, text and Markdown, plus Confluence saves (space export .zip, exported pages .html/.htm, "Export to
+# Word" .doc and web archives .mht/.mhtml: see app/ingestion/confluence.py)
+SUPPORTED = {".docx", ".pptx", ".vsdx", ".pdf", ".txt", ".md", ".markdown",
+             ".zip", ".html", ".htm", ".doc", ".mht", ".mhtml"}
 HEBREW = re.compile(r"[֐-׿]")
 log = logging.getLogger("mamba.parsers")
 
@@ -63,6 +66,12 @@ def parse(filename: str, data: bytes) -> ParsedDoc:
         return parse_glossary(filename, data)
     if ext in data_parsers.DATA:
         doc = data_parsers.parse_data(ext, data, filename)
+        doc.language = detect_language(doc.full_text[:20000])
+        return doc
+    from app.ingestion import confluence
+
+    if ext in confluence.FORMATS:
+        doc = confluence.parse(ext, data, filename)
         doc.language = detect_language(doc.full_text[:20000])
         return doc
     fn = {".docx": parse_docx, ".pptx": parse_pptx, ".vsdx": parse_vsdx, ".pdf": parse_pdf,

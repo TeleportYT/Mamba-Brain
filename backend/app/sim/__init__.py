@@ -12,7 +12,7 @@ in-process mocks cannot exercise:
     must always show writes == 0.
 
 Run:  python -m app.sim serve      (ports 8443 apic DC1, 8444 avi, 8445 grafana, 8446 apic DC2,
-                                    8447 integration templates)
+                                    8447 integration templates, 8448 confluence)
       python -m app.sim seed       (generate creds, load them into OpenBao)
 """
 
@@ -160,6 +160,20 @@ def make_integrations() -> Starlette:
         if (r := await _tripwire("integrations", request)) is not None:
             return r
         return _to_starlette(sim_x.handler(_to_httpx(request, body)))
+
+    return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
+
+
+def make_confluence() -> Starlette:
+    """Confluence Server REST (spaces, pages, bodies) on :8448, token sim-confluence-pat."""
+    from app.sim.confluence import SimConfluence
+
+    sim = SimConfluence()
+
+    async def handle(request: Request) -> Response:
+        body = await request.body()
+        resp = sim.handle(_to_httpx(request, body))
+        return _to_starlette(resp)
 
     return Starlette(routes=[Route("/sim/stats", stats), Route("/{p:path}", handle, methods=_ALL)])
 

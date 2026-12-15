@@ -160,6 +160,14 @@ class Settings(BaseSettings):
     # anywhere in it says what the site's names mean. See app/ingestion/onprem.py and docs/ONPREM-DATA.md.
     import_dir: str = "/imports"
     glossary_file: str = ""  # an extra glossary outside the import folder (optional)
+    # Knowledge sources (Sources page). The .env share and import folder above are copied in once; after that
+    # the page is the source of truth. New material from a source with approval on waits in the review queue.
+    sources_review_default: bool = True  # approval on for the sources copied from .env on first start
+    # Extra folders mounted into backend+worker that the page may offer, "name=/path,...". The import folder
+    # is always offered as "imports".
+    source_roots: str = ""
+    confluence_export_max_mb: int = 400  # biggest Confluence space export (.zip) read
+    confluence_max_pages: int = 20000  # per Confluence source and sync
     # Learned knowledge not re-confirmed for this many days is flagged "to re-check" (0 = never).
     knowledge_stale_days: int = 180
     # How long the live product versions (APIC, Avi, vCenter) used to prefer matching docs are cached.

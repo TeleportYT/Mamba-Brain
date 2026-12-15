@@ -173,7 +173,7 @@ async def smb_index() -> str:
     r = rec()
     t0 = datetime.now(UTC)
     async with session_scope() as s:
-        with r.timed("Walk the share and hash every file (SHA-256)") as st:
+        with r.timed("Walk the sources and hash every new or changed file (SHA-256)") as st:
             stats = await index_once(s)
             st["count"] = stats.scanned
         r.step("Indexed new or changed files", count=stats.indexed)
@@ -183,6 +183,10 @@ async def smb_index() -> str:
             r.step("Kept, not removed: a folder on the way could not be listed this time",
                    count=stats.protected, ok=False)
         r.step("Failed to parse", count=stats.failed, ok=not stats.failed)
+        if stats.awaiting or stats.queued:
+            r.step("Waiting for approval on the Sources page (not learned yet)", count=stats.awaiting)
+        if stats.rejected:
+            r.step("Turned down earlier and unchanged (not learned)", count=stats.rejected)
         r.stats = dict(stats.__dict__)
         docs = (await s.exec(select(Document).where(Document.indexed_at >= t0))).all() if stats.indexed else []
         failed = (await s.exec(select(Document).where(Document.error != ""))).all() if stats.failed else []
@@ -196,7 +200,9 @@ async def smb_index() -> str:
                                                   "chunks": d.chunk_count})
     return (f"Scanned {plural(stats.scanned, 'file')}: {stats.indexed} new or changed indexed, "
             f"{stats.unchanged} unchanged, {stats.removed} removed, {stats.failed} failed"
-            + (f", {stats.protected} kept because a folder could not be listed" if stats.protected else "") + ".")
+            + (f", {stats.protected} kept because a folder could not be listed" if stats.protected else "")
+            + (f", {stats.awaiting} waiting for approval" + (f" ({stats.queued} new)" if stats.queued else "")
+               if stats.awaiting else "") + ".")
 
 
 async def nightly_audit() -> str:
@@ -252,7 +258,7 @@ JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
     "aci_critical": (aci_critical, "ACI critical/major faults poller"),
     "avi_critical": (avi_critical, "Avi VS down/degraded poller"),
     "grafana_critical": (grafana_critical, "Grafana active alerts reconcile"),
-    "smb_index": (smb_index, "SMB share incremental indexer (SHA-256)"),
+    "smb_index": (smb_index, "Document sync: shares, folders and Confluence on the Sources page (SHA-256)"),
     "nightly_audit": (nightly_audit, "Nightly infrastructure & drift audit"),
     "proactive_insights": (proactive_insights, "Proactive insights: recurring, trends, capacity, unplanned changes"),
     "environment_digest": (environment_digest, "Hebrew environment digest email (Exchange relay)"),

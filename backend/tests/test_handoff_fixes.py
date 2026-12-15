@@ -97,16 +97,20 @@ class _FakeSmb:
     def __init__(self, tree: dict[str, list[str]], broken: set[str]):
         self.tree, self.broken = tree, broken
 
-    def scandir(self, d):
+    def scandir(self, d, **_kw):
         if d in self.broken or d not in self.tree:
             raise OSError(f"STATUS_ACCESS_DENIED {d}")
         return [_Entry(f"{d}\\{n.rstrip('/')}", n.rstrip("/"), n.endswith("/")) for n in self.tree[d]]
 
 
-def _source(tree, broken=(), roots=()):
+def _source(tree, broken=(), roots=(), exclude=()):
+    from app.ingestion.parsers import SUPPORTED
+    from app.ingestion.smb_watcher import Selection
+
     src = object.__new__(SmbSource)
     src._smb = _FakeSmb(tree, set(broken))
     src.base, src.roots = r"\\fs\docs", list(roots)
+    src.selection, src.formats, src._kw = Selection(roots, exclude), SUPPORTED, {}
     src.enumerated, src.failed, src.failed_scans = set(), set(), 0
     return src
 
@@ -152,11 +156,21 @@ def test_smb_failed_share_root_protects_everything():
     assert not src.covers(B + r"\a\one.md")
 
 
-def test_smb_configured_roots_keep_docs_outside_them():
-    src = _source(TREE, roots=["a"])
-    list(src.walk())
+def test_smb_chosen_folders_drop_docs_outside_them():
+    """Folders chosen on the Sources page: a file outside them is no longer wanted (the 'wrong folder' fix),
+    while a failed listing inside them still protects."""
+    src = _source(TREE, roots=["a"], broken={B + r"\a\deep"})
+    assert {f.path for f in src.walk()} == {B + r"\a\one.md"}
     assert src.covers(B + r"\a\gone.md")
-    assert not src.covers(B + r"\top.md")          # share root itself was not listed
+    assert src.covers(B + r"\top.md")              # outside the chosen folder: may go
+    assert src.covers(B + r"\b\three.md")
+    assert not src.covers(B + r"\a\deep\two.md")   # inside, but its folder failed to list
+
+
+def test_smb_excluded_folder_is_skipped_and_dropped():
+    src = _source(TREE, exclude=["A/deep"])  # case-insensitive, '/' or '\\'
+    assert {f.path for f in src.walk()} == {B + r"\top.md", B + r"\a\one.md", B + r"\b\three.md"}
+    assert src.covers(B + r"\a\deep\two.md")
 
 
 def test_removal_protected_multisource(tmp_path):

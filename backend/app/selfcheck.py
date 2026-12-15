@@ -342,20 +342,52 @@ async def check_integrations():
 
 
 async def check_smb():
+    """The document sources on the Sources page (or the .env share before the page has its rows): each one can be
+    listed and a file read with a read-only open. Counts only."""
     from app.ingestion.smb_watcher import default_source
 
     if get_settings().demo_mode:
         return SKIP, "demo mode (bundled sample docs)", {}
-    src = await asyncio.to_thread(default_source)
-    files = []
-    for fi in src.walk():
-        files.append(fi)
-        if len(files) >= 200:
-            break
-    if not files:
-        return WARN, "share reachable but no .docx/.pptx/.vsdx/.txt found under configured paths", {}
-    sample = await asyncio.to_thread(src.read, files[0].path)
-    return PASS, f"listed {len(files)}{'+' if len(files) == 200 else ''} files; read {len(sample)} bytes (rb)", {}
+    try:
+        from app import knowledge_sources as ks
+        from app.db import session_scope
+
+        async with session_scope() as s:
+            rows = await ks.load_rows(s)
+    except Exception:
+        rows = None
+    if rows is None:
+        srcs = [("share", await asyncio.to_thread(default_source))]
+    else:
+        srcs = []
+        for r in rows:
+            if not r.enabled:
+                continue
+            try:
+                srcs.append((r.name, await asyncio.to_thread(ks.make_source, r)))
+            except Exception as exc:
+                return FAIL, f"{r.name}: {ks._explain(exc)}"[:400], {}
+    notes, worst = [], PASS
+    for name, src in srcs:
+        if hasattr(src, "aprepare"):
+            await src.aprepare()
+        files = []
+        for fi in src.walk():
+            files.append(fi)
+            if len(files) >= 200:
+                break
+        if not files:
+            worst = WARN
+            notes.append(f"{name}: reachable, nothing to read in the chosen folders")
+        else:
+            reader = src.aread if hasattr(src, "aread") else (lambda p, src=src: asyncio.to_thread(src.read, p))
+            sample = await reader(files[0].path)
+            notes.append(f"{name}: listed {len(files)}{'+' if len(files) == 200 else ''}, read {len(sample)} bytes")
+        if hasattr(src, "close"):
+            src.close()
+        if hasattr(src, "aclose"):
+            await src.aclose()
+    return worst, "; ".join(notes)[:400] or "no sources enabled", {}
 
 
 async def check_ldap(user: str | None):

@@ -36,6 +36,12 @@ jobs:
           if [[ -n "$DENYLIST" ]]; then printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/denylist.txt"; export MAMBA_DENYLIST_FILE="$RUNNER_TEMP/denylist.txt"; fi
           python -m app.leakcheck
       - run: pytest -q
+      - name: share source against a real Samba file server (login, SMB3 encryption, browse, chosen folders)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq samba >/dev/null
+          ../ci/samba-share.sh
+          pytest -q tests/test_knowledge_sources.py -k samba
+        env: { MAMBA_TEST_SMB: '["127.0.0.1","NetEng","mambaro","Ro-Passw0rd!"]' }
 
   # Docling with its real models (CPU), as the INSTALL_ML=true image runs it on-prem.
   docling:

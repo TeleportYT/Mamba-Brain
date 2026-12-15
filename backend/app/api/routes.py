@@ -291,14 +291,18 @@ async def brain_status(_: Principal = Depends(current_user), session: AsyncSessi
     jobs = (await session.exec(select(WatcherJob))).all()
     pending = (await session.exec(select(func.count()).select_from(MemoryProposal)
                                   .where(MemoryProposal.status == ProposalStatus.pending))).one()
+    from app.models import DocReview
+
+    review = (await session.exec(select(func.count()).select_from(DocReview)
+                                 .where(DocReview.status == "pending"))).one()
     s = get_settings()
     from app.api.feedback import summary
 
     fb = await summary(session, 7)
     return {"feedback_7d": {k: fb[k] for k in ("rated", "up", "down", "satisfaction")},
             "running_jobs": sorted(running), "jobs": jobs, "mcp_clients": clients, "indexed_docs": docs,
-            "docs_by_type": by_type, "pending_memory": pending, "llm": f"{s.llm_provider}:{s.llm_model}",
-            "embedder": s.embedder, "demo_mode": s.demo_mode}
+            "docs_by_type": by_type, "pending_memory": pending, "pending_review": review,
+            "llm": f"{s.llm_provider}:{s.llm_model}", "embedder": s.embedder, "demo_mode": s.demo_mode}
 
 
 class ChatIn(BaseModel):
