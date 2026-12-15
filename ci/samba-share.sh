@@ -6,7 +6,10 @@
 #   MAMBA_TEST_SMB='["127.0.0.1","NetEng","mambaro","Ro-Passw0rd!"]' pytest tests/test_knowledge_sources.py -k samba
 set -euo pipefail
 D=/tmp/mamba-smb
-sudo pkill -f "smbd.*$D" 2>/dev/null || true
+# installing samba starts the distro's own smbd on :445 (guest mapping on): stop it so only ours answers
+sudo systemctl stop smbd nmbd samba-ad-dc 2>/dev/null || true
+sudo pkill -x smbd 2>/dev/null || true
+sleep 1
 sudo rm -rf "$D"
 mkdir -p "$D"/{share/Runbooks/Old,share/HLD/Confluence,share/Personal,state,private,lock,cache,pid,log,ncalrpc}
 echo "# RB 1"$'\n'"restart the pool member" > "$D/share/Runbooks/rb-1.md"
