@@ -47,7 +47,8 @@ def _upload():
     return [
         {"path": "claude/skills/bgp-flap-triage/SKILL.md", "content": SKILL},
         {"path": "claude/skills/bgp-flap-triage/reference.md", "content": "Peer AS 65020 on fw-edge-a/b."},
-        {"path": "claude/skills/bgp-flap-triage/collect.sh", "content": "#!/bin/sh\nexport TOKEN='abcdefghijkl'\n"},
+        {"path": "claude/skills/bgp-flap-triage/collect.sh",
+         "content": "#!/bin/sh\nexport TOKEN='abcdefghijkl'\n"},  # leakcheck: allow
         {"path": "claude/skills/broken/SKILL.md", "content": "---\nname: broken\n---\nno description"},
         {"path": "claude/skills/bgp-flap-triage/diagram.png", "content": "\x89PNG"},
         {"path": "claude/memory/MEMORY.md", "content": MEMORY},
