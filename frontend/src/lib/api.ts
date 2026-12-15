@@ -52,6 +52,22 @@ export interface BrowseResult {
   path: string; folders: { name: string; path: string }[]; files: number; other_files: number;
   spaces?: { key: string; name: string; type: string }[];
 }
+export interface ImportFile { path: string; content: string }
+export interface ImportSkillPreview {
+  name: string; description: string; folder: string; files: string[]; warnings: string[]; secrets_blanked: number;
+  error: string; exists: "" | "folder" | "imported"; chars: number; preview: string;
+}
+export interface ImportFactPreview {
+  idx: number; text: string; file: string; heading: string; kind: LearnedKind; secrets_blanked: number; leak: string[]; duplicate: boolean;
+}
+export interface ImportPreview { skills: ImportSkillPreview[]; facts: ImportFactPreview[]; skipped: string[]; files: number }
+export interface ImportedSkillRow {
+  id: number; name: string; description: string; files: string[]; warnings: string[];
+  status: "pending" | "approved" | "rejected" | "replaced"; uploaded_by: string; created_at: string | null;
+  decided_by: string; decided_at: string | null; note: string; chars: number; body: string; file_texts?: Record<string, string>;
+}
+export interface ImportedFactRow { id: number; content: string; tags: string[]; submitted_by: string; created_at: string | null; reviewed_by: string | null }
+
 export interface ReviewItem {
   id: number; path: string; rel: string; source_id: number | null; source: string; source_kind: SourceKind | "";
   status: "pending" | "approved" | "rejected"; change: "new" | "changed"; title: string; doc_type: string;
@@ -249,6 +265,17 @@ export const api = {
   reviewItem: (id: number) => req<ReviewItem>(`/api/review/${id}`),
   decide: (body: { ids?: number[]; source_id?: number; folder?: string; decision: "approve" | "reject"; note?: string }) =>
     req<{ decided: number; learning: string }>("/api/review/decide", { method: "POST", body: JSON.stringify(body) }),
+  importPreview: (files: ImportFile[]) =>
+    req<ImportPreview>("/api/claude-import/preview", { method: "POST", body: JSON.stringify({ files }) }),
+  importStage: (body: { files: ImportFile[]; skills: string[]; facts: number[]; confidence: Confidence; applies_to: string[] }) =>
+    req<{ batch: string; skills: string[]; facts: number; skipped: string[] }>("/api/claude-import/stage", { method: "POST", body: JSON.stringify(body) }),
+  importedSkills: (status = "pending") => req<{ skills: ImportedSkillRow[] }>(`/api/claude-import/skills?status=${status}`),
+  importedSkill: (id: number) => req<ImportedSkillRow>(`/api/claude-import/skills/${id}`),
+  decideImportedSkills: (ids: number[], decision: "approve" | "reject", note = "") =>
+    req<{ decided: number }>("/api/claude-import/skills/decide", { method: "POST", body: JSON.stringify({ ids, decision, note }) }),
+  importedFacts: (status = "pending") => req<{ facts: ImportedFactRow[] }>(`/api/claude-import/facts?status=${status}`),
+  decideImportedFacts: (ids: number[], decision: "approve" | "reject", note = "") =>
+    req<{ decided: number }>("/api/claude-import/facts/decide", { method: "POST", body: JSON.stringify({ ids, decision, note }) }),
   learned: (kind = "") => req<Learned>(`/api/knowledge/learned${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
   teach: (content: string, kind: LearnedKind, tags: string[] = [], confidence: Confidence = "observed", applies_to: string[] = []) =>
     req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags, confidence, applies_to }) }),

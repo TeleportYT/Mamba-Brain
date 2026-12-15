@@ -180,6 +180,12 @@ async def _refresher(interval: float) -> None:
             await refresh()
         except Exception as exc:  # the database being down must not stop anything else
             log.info("sites refresh failed: %s", exc)
+        try:  # approved skills imported from Claude Code (Sources page), in this process too
+            from app import claude_import
+
+            await claude_import.refresh_skills()
+        except Exception as exc:
+            log.info("imported skills refresh failed: %s", exc)
         await asyncio.sleep(interval)
 
 
