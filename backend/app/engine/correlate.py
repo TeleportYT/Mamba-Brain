@@ -16,8 +16,10 @@ Nothing here is decided by the model; The Watcher reads the result through a too
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -96,6 +98,7 @@ async def anchors_for(alerts: list[Alert], apic: ApicFabric, avi: AviClient) -> 
         except Exception as exc:
             log.info("correlation without Avi pools: %s", exc)
     ep_cache: dict[str, list[dict]] = {}
+    lookups_left = get_settings().correlation_max_endpoint_lookups
 
     out = []
     for a in alerts:
@@ -132,6 +135,9 @@ async def anchors_for(alerts: list[Alert], apic: ApicFabric, avi: AviClient) -> 
                 anc.add(f"pool:{pool.name}")
                 for ip in pool.members[:10]:
                     if ip not in ep_cache:
+                        if lookups_left <= 0:
+                            continue
+                        lookups_left -= 1
                         try:
                             ep_cache[ip] = await apic.find_endpoint(ip)
                         except Exception:
@@ -142,6 +148,27 @@ async def anchors_for(alerts: list[Alert], apic: ApicFabric, avi: AviClient) -> 
                                 anc.add(f"{ep.get('site', '')}:epg-{name}")
         out.append(anc)
     return out
+
+
+def group(anchors: list[set[str]], starts: list[datetime], window: timedelta) -> dict[int, list[int]]:
+    """Alerts that share an anchor and started within `window` of each other, transitively, as one group.
+
+    Same result as comparing every pair, in n log n: per anchor, alerts sorted by start join their neighbour
+    when it is within the window (a pair within the window is always linked through the ones between)."""
+    u = _Union(len(anchors))
+    by_anchor: dict[str, list[int]] = {}
+    for i, anc in enumerate(anchors):
+        for x in anc:
+            by_anchor.setdefault(x, []).append(i)
+    for idx in by_anchor.values():
+        idx.sort(key=lambda k: starts[k])
+        for a, b in zip(idx, idx[1:], strict=False):
+            if starts[b] - starts[a] <= window:
+                u.join(a, b)
+    groups: dict[int, list[int]] = {}
+    for i in range(len(anchors)):
+        groups.setdefault(u.find(i), []).append(i)
+    return groups
 
 
 def _change_anchors(change: dict) -> set[str]:
@@ -171,14 +198,7 @@ async def correlate(session: AsyncSession, apic: ApicFabric | None = None,
         starts = [_aware(_ts((a.raw or {}).get("created", "") or "") or (_ts((a.raw or {}).get("starts_at", ""))
                                                                           or a.first_seen)) for a in alerts]
         window = timedelta(hours=s.correlation_window_h)
-        u = _Union(len(alerts))
-        for i in range(len(alerts)):
-            for j in range(i + 1, len(alerts)):
-                if anchors[i] & anchors[j] and abs(starts[i] - starts[j]) <= window:
-                    u.join(i, j)
-        groups: dict[int, list[int]] = {}
-        for i in range(len(alerts)):
-            groups.setdefault(u.find(i), []).append(i)
+        groups = group(anchors, starts, window)
 
         earliest = min(starts) - timedelta(minutes=s.correlation_change_lead_min)
         try:
@@ -215,3 +235,49 @@ async def correlate(session: AsyncSession, apic: ApicFabric | None = None,
             await apic.aclose()
         if own_avi:
             await avi.aclose()
+
+
+# ---------------------------------------------------------------- shared, cached pass for the dashboard --- #
+_cache: dict[str, Any] = {"at": 0.0, "key": None, "result": None}
+_running: asyncio.Task | None = None
+
+
+async def _verified_key(session: AsyncSession) -> tuple:
+    rows = (await session.exec(select(Alert.id).where(Alert.state == AlertState.verified))).all()
+    return tuple(sorted(rows))
+
+
+async def cached(session: AsyncSession) -> tuple[list[Incident], bool]:
+    """Incidents for the dashboard and MCP: one live pass shared by every caller for `correlation_cache_s`,
+    recomputed early when the set of verified alerts changes. A pass that takes longer than
+    `correlation_timeout_s` keeps running in the background; meanwhile callers get the last result.
+    Returns (incidents, stale)."""
+    global _running
+    s = get_settings()
+    key = await _verified_key(session)
+    fresh = time.monotonic() - _cache["at"] < s.correlation_cache_s
+    if _cache["result"] is not None and fresh and _cache["key"] == key:
+        return _cache["result"], False
+    # one pass at a time, however many tabs poll (no await between the check and the start: no lock needed)
+    loop = asyncio.get_running_loop()
+    if _running is None or _running.done() or _running.get_loop() is not loop:
+        _running = loop.create_task(_compute(key))
+    task = _running
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), s.correlation_timeout_s), False
+    except TimeoutError:
+        log.info("correlation still running after %.0fs: serving the last result", s.correlation_timeout_s)
+        return list(_cache["result"] or []), True
+
+
+async def _compute(key: tuple) -> list[Incident]:
+    from app.db import session_scope
+
+    async with session_scope() as session:
+        result = await correlate(session)
+    _cache.update(at=time.monotonic(), key=key, result=result)
+    return result
+
+
+def reset_cache() -> None:
+    _cache.update(at=0.0, key=None, result=None)

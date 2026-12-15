@@ -229,3 +229,79 @@ def test_bao_put_refuses_empty_file(tmp_path):
     assert r.returncode == 2 and "empty" in r.stderr
     r = subprocess.run(["bash", str(script), "avi", "password="], capture_output=True, text=True)
     assert r.returncode == 2 and "empty value" in r.stderr
+
+
+# F14: grouping by anchor gives the same incidents as comparing every pair
+def test_anchor_bucketing_matches_pairwise():
+    import random
+    from datetime import timedelta
+
+    from app.engine.correlate import _Union, group
+
+    rnd = random.Random(7)
+    for _ in range(50):
+        n = rnd.randint(1, 40)
+        anchors = [{f"a{rnd.randint(0, 8)}" for _ in range(rnd.randint(0, 3))} for _ in range(n)]
+        t0 = datetime(2026, 1, 1, tzinfo=UTC)
+        starts = [t0 + timedelta(hours=rnd.uniform(0, 30)) for _ in range(n)]
+        window = timedelta(hours=6)
+        ref = _Union(n)
+        for i in range(n):
+            for j in range(i + 1, n):
+                if anchors[i] & anchors[j] and abs(starts[i] - starts[j]) <= window:
+                    ref.join(i, j)
+        want = sorted(sorted(i for i in range(n) if ref.find(i) == r) for r in {ref.find(i) for i in range(n)})
+        assert sorted(sorted(g) for g in group(anchors, starts, window).values()) == want
+
+
+async def test_incidents_cached_single_pass_and_stale_on_timeout(monkeypatch):
+    import asyncio
+
+    from app.engine import correlate as corr
+    from app.engine.correlate import Incident
+
+    calls = {"n": 0}
+    gate = asyncio.Event()
+
+    async def slow(session, *a, **k):
+        calls["n"] += 1
+        await gate.wait()
+        return [Incident(alerts=[], anchors=["x"], started="t")]
+
+    corr.reset_cache()
+    monkeypatch.setattr(corr, "correlate", slow)
+    monkeypatch.setattr(corr.get_settings(), "correlation_timeout_s", 0.05)
+    from app.db import session_scope
+
+    async with session_scope() as s:
+        r1, r2 = await asyncio.gather(corr.cached(s), corr.cached(s))  # both time out on one shared pass
+        assert r1 == ([], True) and r2 == ([], True) and calls["n"] == 1
+        gate.set()
+        await asyncio.sleep(0.01)
+        res, stale = await corr.cached(s)  # finished pass is reused, no second crawl
+        assert not stale and res[0].anchors == ["x"] and calls["n"] == 1
+    corr.reset_cache()
+
+
+# F12 / F13: list endpoints page and degrade gracefully
+def test_alerts_survive_seen_before_failure_and_lists_carry_totals(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.engine import history
+    from app.main import app
+
+    async def boom(*a, **k):
+        raise RuntimeError("embedding store down")
+
+    monkeypatch.setattr(history, "for_alert", boom)
+    with TestClient(app) as c:
+        tok = c.post("/api/auth/login", json={"username": "engineer", "password": "mamba"}).json()["token"]
+        h = {"Authorization": f"Bearer {tok}"}
+        r = c.get("/api/alerts?limit=1", headers=h)
+        assert r.status_code == 200
+        body = r.json()
+        assert len(body["alerts"]) <= 1 and "total" in body and "by_severity" in body
+        assert all(a["seen_before"] == [] for a in body["alerts"])
+        s = c.get("/api/suggestions?limit=2", headers=h).json()
+        assert len(s["suggestions"]) <= 2 and s["total"] >= len(s["suggestions"])
+        assert sum(s["by_severity"].values()) == s["total"]

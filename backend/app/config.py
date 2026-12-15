@@ -185,6 +185,12 @@ class Settings(BaseSettings):
     # APIC changes up to this many minutes before an incident on its objects are possible triggers.
     correlation_window_h: float = 6.0
     correlation_change_lead_min: int = 120
+    # The dashboard's incidents view: reuse one correlation pass for this long (all users, all tabs), wait at
+    # most this long for a fresh one (then show the last result), and look up at most this many pool-member
+    # IPs in the fabric per pass. Keeps a busy controller from stalling the web process (handoff F14).
+    correlation_cache_s: int = 90
+    correlation_timeout_s: float = 15.0
+    correlation_max_endpoint_lookups: int = 200
 
     # Environment digest email via the on-prem Exchange SMTP relay. Off until digest_times is set.
     digest_times: str = ""  # local times to send it, e.g. "08:00" or "08:00,17:00"

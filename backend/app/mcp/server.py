@@ -131,10 +131,10 @@ async def get_critical_alerts() -> list[dict]:
 async def get_correlated_incidents() -> list[dict]:
     """Open alerts grouped into incidents (shared node, interface, BD/EPG, VS or pool, close in time), with
     the APIC configuration changes made shortly before each one on the same objects as possible triggers."""
-    from app.engine.correlate import correlate
+    from app.engine.correlate import cached
 
     async with session_scope() as s:
-        incidents = await correlate(s)
+        incidents, _stale = await cached(s)
     return [{**i.__dict__, "correlated": i.correlated} for i in incidents]
 
 

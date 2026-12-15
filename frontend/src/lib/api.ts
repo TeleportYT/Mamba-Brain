@@ -148,6 +148,9 @@ export const getToken = () => (typeof window === "undefined" ? null : window.loc
 export const setToken = (t: string | null) =>
   t ? window.localStorage.setItem(TOKEN_KEY, t) : window.localStorage.removeItem(TOKEN_KEY);
 
+/** Size of a list on the server (the panel may hold only the first page) and its count per severity. */
+export type Totals = { total: number; bySev?: Record<string, number> };
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -196,12 +199,12 @@ export const api = {
     req<unknown>(`/api/knowledge/${id}/verify`, { method: "POST", body: JSON.stringify({ confidence, note }) }),
   retireKnowledge: (id: number, note = "") => req<unknown>(`/api/knowledge/${id}/retire`, { method: "POST", body: JSON.stringify({ note }) }),
   mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
-  alerts: () => req<{ alerts: Alert[]; counts: Record<string, number> }>("/api/alerts"),
+  alerts: () => req<{ alerts: Alert[]; counts: Record<string, number>; total?: number; by_severity?: Record<string, number> }>("/api/alerts"),
   incidents: () => req<Incident[]>("/api/incidents"),
   brainMap: () => req<BrainMap>("/api/brain/map"),
   integrations: () => req<IntegrationsStatus>("/api/integrations"),
   usage: (days = 30) => req<UsageMetrics>(`/api/metrics/usage?days=${days}`),
-  suggestions: () => req<{ suggestions: Suggestion[]; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
+  suggestions: () => req<{ suggestions: Suggestion[]; total?: number; by_severity?: Record<string, number>; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
   suggestionAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) =>
     req<{ suggestion: Suggestion; prompt?: string }>(`/api/suggestions/${id}/${action}`, {
       method: "POST", body: JSON.stringify({ assignee }),

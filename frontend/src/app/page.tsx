@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, getToken, subscribeLive, type Alert, type BrainStatus, type Incident, type Suggestion, type TraceEvent, type User } from "@/lib/api";
+import { api, ApiError, getToken, subscribeLive, type Totals, type Alert, type BrainStatus, type Incident, type Suggestion, type TraceEvent, type User } from "@/lib/api";
 import { CriticalEnvPanel } from "@/components/CriticalEnvPanel";
 import { MambaCoreOrb } from "@/components/MambaCoreOrb";
 import { SuggestionsPanel } from "@/components/SuggestionsPanel";
@@ -22,6 +22,8 @@ export default function MissionControl() {
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [sugs, setSugs] = useState<Suggestion[]>([]);
+  const [alertTotals, setAlertTotals] = useState<Totals>({ total: 0 });
+  const [sugTotals, setSugTotals] = useState<Totals>({ total: 0 });
   const [lastRun, setLastRun] = useState<{ finished_at: string | null; status: string } | null>(null);
   const [brain, setBrain] = useState<BrainStatus | null>(null);
   const [trace, setTrace] = useState<TraceEvent[]>([]);
@@ -34,13 +36,32 @@ export default function MissionControl() {
   const [noticed, setNoticed] = useState<{ count: number; at: number } | null>(null);
   const dock = useRef<ChatDockHandle>(null);
 
+  // One refresh in flight at a time: a burst of live events or a slow backend queues one more pass instead of
+  // piling up requests. A panel whose read fails keeps its last data rather than going blank.
+  const inFlight = useRef(false);
+  const again = useRef(false);
   const refresh = useCallback(async () => {
-    const [a, s, b, i] = await Promise.allSettled([api.alerts(), api.suggestions(), api.brain(), api.incidents()]);
-    if (a.status === "fulfilled") { setAlerts(a.value.alerts); setCounts(a.value.counts); }
-    if (s.status === "fulfilled") { setSugs(s.value.suggestions); setLastRun(s.value.last_run); }
-    if (b.status === "fulfilled") setBrain(b.value);
-    // older backends have no /api/incidents: the panel then shows a plain list
-    setIncidents(i.status === "fulfilled" && Array.isArray(i.value) ? i.value : []);
+    if (inFlight.current) { again.current = true; return; }
+    inFlight.current = true;
+    try {
+      do {
+        again.current = false;
+        const [a, s, b, i] = await Promise.allSettled([api.alerts(), api.suggestions(), api.brain(), api.incidents()]);
+        if (a.status === "fulfilled") {
+          setAlerts(a.value.alerts); setCounts(a.value.counts);
+          setAlertTotals({ total: a.value.total ?? a.value.alerts.length, bySev: a.value.by_severity });
+        }
+        if (s.status === "fulfilled") {
+          setSugs(s.value.suggestions); setLastRun(s.value.last_run);
+          setSugTotals({ total: s.value.total ?? s.value.suggestions.length, bySev: s.value.by_severity });
+        }
+        if (b.status === "fulfilled") setBrain(b.value);
+        if (i.status === "fulfilled") setIncidents(Array.isArray(i.value) ? i.value : []);
+        else if (i.reason instanceof ApiError && i.reason.status === 404) setIncidents([]);  // older backend
+      } while (again.current);
+    } finally {
+      inFlight.current = false;
+    }
   }, []);
 
   // a finding in a job run links to its alert or suggestion: close the drawer and show it on the dashboard
@@ -97,7 +118,7 @@ export default function MissionControl() {
       <AppHeader page="control" user={user} status={brain} onOpen={(d) => setDrawer(d)} />
 
       <section className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[minmax(300px,1fr)_minmax(420px,1.45fr)_minmax(300px,1fr)] max-lg:[&>*]:min-h-[70vh]">
-        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} />
+        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} totals={alertTotals} />
         {/* the chat bar is pinned at the bottom; only the area above it scrolls on small screens */}
         <div className="flex min-h-0 min-w-0 flex-col gap-4">
           <div className={chatOpen ? "flex shrink-0 flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
@@ -114,7 +135,7 @@ export default function MissionControl() {
             Read-only mode
           </p>
         </div>
-        <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} />
+        <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} totals={sugTotals} />
       </section>
 
       <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} isAdmin={isAdmin} />

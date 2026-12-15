@@ -122,15 +122,26 @@ async def alerts(state: AlertState = AlertState.verified, limit: int = 100,
                  _: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
     from app.engine import history
 
+    limit = max(1, min(limit, 500))
     rows = (await session.exec(select(Alert).where(Alert.state == state)
                                .order_by(Alert.severity, Alert.last_seen.desc()).limit(limit))).all()  # type: ignore
     counts = dict((await session.exec(select(Alert.state, func.count()).group_by(Alert.state))).all())
-    out = []
+    by_sev = dict((await session.exec(select(Alert.severity, func.count()).where(Alert.state == state)
+                                      .group_by(Alert.severity))).all())
+    out, enrich, t0 = [], True, time.monotonic()
     for a in rows:  # "seen this before": the closest past incidents and their fixes, on every open alert
         d = a.model_dump()
-        d["seen_before"] = [history.as_dict(m) for m in await history.for_alert(session, a)]
+        d["seen_before"] = []
+        # Extra context only: if it fails or gets slow, the alerts still go out (handoff F12).
+        if enrich and time.monotonic() - t0 < 5.0:
+            try:
+                d["seen_before"] = [history.as_dict(m) for m in await history.for_alert(session, a)]
+            except Exception:
+                log.exception("seen-before lookup failed; listing alerts without it")
+                enrich = False
         out.append(d)
-    return {"alerts": out, "counts": counts}
+    return {"alerts": out, "counts": counts, "total": counts.get(state, 0),
+            "by_severity": {str(k): v for k, v in by_sev.items()}}
 
 
 @router.get("/history")
@@ -218,15 +229,21 @@ async def grafana_webhook(request: Request):
 
 # ---------------------------------------------------------- suggestions --- #
 @router.get("/suggestions")
-async def suggestions(status: SuggestionStatus | None = None, _: Principal = Depends(current_user),
-                      session: AsyncSession = Depends(get_session)):
-    q = select(Suggestion)
-    q = q.where(Suggestion.status == status) if status else q.where(
-        Suggestion.status.in_([SuggestionStatus.open, SuggestionStatus.investigating,  # type: ignore[attr-defined]
-                               SuggestionStatus.assigned]))
-    rows = (await session.exec(q.order_by(Suggestion.severity, Suggestion.updated_at.desc()))).all()  # type: ignore
+async def suggestions(status: SuggestionStatus | None = None, limit: int = 200,
+                      _: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    from sqlalchemy import case
+
+    cond = (Suggestion.status == status) if status else Suggestion.status.in_(  # type: ignore[attr-defined]
+        [SuggestionStatus.open, SuggestionStatus.investigating, SuggestionStatus.assigned])
+    limit = max(1, min(limit, 1000))
+    insight_first = case((Suggestion.category.like("insight_%"), 0), else_=1)  # type: ignore[attr-defined]
+    rows = (await session.exec(select(Suggestion).where(cond).order_by(  # type: ignore
+        insight_first, Suggestion.severity, Suggestion.updated_at.desc()).limit(limit))).all()  # type: ignore
+    by_sev = dict((await session.exec(select(Suggestion.severity, func.count()).where(cond)
+                                      .group_by(Suggestion.severity))).all())
     last = (await session.exec(select(AuditRun).order_by(AuditRun.id.desc()))).first()  # type: ignore
-    return {"suggestions": rows, "last_run": last.model_dump(exclude={"snapshot"}) if last else None}
+    return {"suggestions": rows, "total": sum(by_sev.values()), "by_severity": {str(k): v for k, v in by_sev.items()},
+            "last_run": last.model_dump(exclude={"snapshot"}) if last else None}
 
 
 class SuggestionAction(BaseModel):
@@ -432,9 +449,11 @@ async def integrations_reload(admin: Principal = Depends(require_admin), session
 @router.get("/incidents")
 async def incidents(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
     """Open alerts grouped into incidents, with APIC changes that may have triggered them."""
-    from app.engine.correlate import correlate
+    from app.engine.correlate import cached
 
-    return [{**i.__dict__, "correlated": i.correlated} for i in await correlate(session)]
+    # One shared, cached live pass (handoff F14): polling tabs no longer each re-crawl APIC and Avi.
+    incidents, _stale = await cached(session)
+    return [{**i.__dict__, "correlated": i.correlated} for i in incidents]
 
 
 # ------------------------------------------------------------   digest --- #
