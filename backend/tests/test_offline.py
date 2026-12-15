@@ -69,3 +69,24 @@ def test_every_env_example_setting_reaches_the_containers():
     host_only = {"MAMBA_HTTPS_PORT", "MAMBA_HTTP_PORT", "MAMBA_VERSION", "MAMBA_HOSTNAME"}
     missing = sorted(n for n in names - host_only if n not in compose)
     assert not missing, f"in .env.example but not passed by docker-compose.yml: {missing}"
+
+
+def test_every_setting_reaches_the_containers():
+    """Every MAMBA_* setting is passed by docker-compose.yml, or listed here with the reason it isn't.
+
+    v0.3.1 shipped with MAMBA_CRITICAL_POLL_SECONDS, MAMBA_SMB_INDEX_MINUTES and others documented as .env
+    settings that compose never passed on, so changing them on-prem did nothing."""
+    from pathlib import Path
+
+    from app.config import Settings
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text()
+    not_passed = {
+        "postgres_port", "database_url",  # internal wiring
+        "embedding_dim",  # fixed by the model and the DB column; changing it needs a re-index
+        "integrations_dir", "mcp_servers_dir", "skills_dirs", "knowledge_pack_dir", "import_dir",
+        "glossary_file",  # container paths (the host side is a compose volume)
+        "integrations_sim", "seed_demo_history",  # dev and CI only
+    }
+    missing = sorted(f"MAMBA_{n.upper()}" for n in Settings.model_fields
+                     if n not in not_passed and f"MAMBA_{n.upper()}:" not in compose)
+    assert not missing, f"not passed by docker-compose.yml (add them, or to not_passed with a reason): {missing}"

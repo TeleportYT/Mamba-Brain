@@ -11,6 +11,7 @@ against live read-only state.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -108,13 +109,17 @@ async def collect_grafana(g: GrafanaClient) -> list[Observation]:
 
 # --------------------------------------------------------------- engine --- #
 async def ingest(session: AsyncSession, source: AlertSource, observations: list[Observation],
-                 *, full_snapshot: bool = True) -> dict[str, int]:
+                 *, full_snapshot: bool = True, unread: Callable[[str], bool] | None = None) -> dict[str, int]:
     """Apply one poll's observations. `full_snapshot=False` (webhooks) never
-    resolves alerts that are merely absent from the payload."""
+    resolves alerts that are merely absent from the payload.
+
+    `unread(fingerprint)` is True for alerts of a site this poll could not read: their absence proves nothing,
+    so they are kept as they are (counted in `unconfirmed`) instead of being resolved and remembered as a
+    cleared incident. An unreachable APIC must never turn the Critical panel green."""
     s = get_settings()
     now = _now()
     window = timedelta(minutes=s.flap_window_minutes)
-    stats = {"new": 0, "verified": 0, "suppressed": 0, "resolved": 0}
+    stats = {"new": 0, "verified": 0, "suppressed": 0, "resolved": 0, "unconfirmed": 0}
     existing = {a.fingerprint: a for a in (await session.exec(select(Alert).where(Alert.source == source))).all()}
     seen = set()
     for ob in observations:
@@ -161,6 +166,9 @@ async def ingest(session: AsyncSession, source: AlertSource, observations: list[
     if full_snapshot:
         for fp, a in existing.items():
             if fp not in seen and a.state != AlertState.resolved:
+                if unread is not None and unread(fp):
+                    stats["unconfirmed"] += 1
+                    continue
                 if a.state == AlertState.verified:  # a real problem that cleared: remember it ("seen this before")
                     from app.engine.history import record
 
@@ -173,6 +181,20 @@ async def ingest(session: AsyncSession, source: AlertSource, observations: list[
                 await _emit("alert.resolved", a)
     await session.commit()
     return stats
+
+
+def unread_sites(prefix: str, errors: dict[str, str], multi: bool,
+                 sites: list[str] | None = None) -> Callable[[str], bool] | None:
+    """The `unread` test for `ingest` after a poll in which the sites in `errors` failed.
+
+    With several sites, fingerprints carry the site (`aci:<site>:<dn>`, `avi:<site>:vs:<uuid>`); with one site
+    they don't, and a failed read means nothing at all was read."""
+    if not errors:
+        return None
+    if not multi or (sites and set(sites) <= set(errors)):  # nothing at all was read
+        return lambda fp: True
+    heads = tuple(f"{prefix}{site}:" for site in errors)
+    return lambda fp: fp.startswith(heads)
 
 
 async def resolve_fingerprints(session: AsyncSession, fingerprints: list[str]) -> int:

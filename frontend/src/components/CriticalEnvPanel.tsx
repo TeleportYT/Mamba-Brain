@@ -5,6 +5,7 @@ import { SevCounts, SevPill, sevKey, sevSurface, sevTotals, sevVar, type Sev } f
 import type { Alert, Incident, IncidentTrigger, Totals } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn, timeAgo } from "@/lib/utils";
+import { FEED_LOADING, FeedNotice, type Feed } from "@/components/ui/feed";
 
 const SRC = {
   aci: { icon: Network, label: "ACI" },
@@ -34,7 +35,7 @@ function buildRows(alerts: Alert[], incidents: Incident[]): Row[] {
   return rows.sort((x, y) => x.rank - y.rank || (x.kind === "incident" ? 0 : 1) - (y.kind === "incident" ? 0 : 1) || y.at.localeCompare(x.at));
 }
 
-export function CriticalEnvPanel({ alerts, counts, incidents = [], totals }: { alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[]; totals?: Totals }) {
+export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed = FEED_LOADING }: { alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[]; totals?: Totals; feed?: Feed }) {
   const [filter, setFilter] = useState<Sev | null>(null);
   const all = buildRows(alerts, incidents);
   const rows = filter ? all.filter((r) => (r.kind === "alert" ? [r.alert] : r.members).some((a) => sevKey(a.severity) === filter)) : all;
@@ -55,7 +56,8 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [], totals }: { a
         <SevCounts counts={bySev} active={filter} onToggle={setFilter} />
       </CardHeader>
       <CardContent className="flex-1 space-y-2 overflow-y-auto">
-        {all.length === 0 && (
+        <FeedNotice feed={feed} what="alerts" hasRows={all.length > 0} />
+        {all.length === 0 && feed.state === "ok" && (
           <div className="flex flex-col items-center gap-2 py-16 text-center text-muted">
             <ShieldCheck className="text-ok" />
             <p className="text-xs">No verified critical alerts.</p>

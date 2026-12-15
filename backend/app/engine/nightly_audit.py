@@ -64,7 +64,26 @@ async def take_snapshot(apic: ApicClient | ApicFabric, avi: AviClient) -> dict[s
         "vs": {v.uuid: {"name": v.name, "vip": v.vip, "pool_ref": v.pool_ref} for v in await avi.virtual_services()},
         "certs": {c.uuid: {"name": c.name, "cn": c.common_name, "days_left": c.days_left}
                   for c in await avi.certificates()},
+        "avi_errors": dict(getattr(avi, "errors", {}) or {}),  # read last: filled by the three reads above
     }
+
+
+def _unread_keys(prev: dict, snap: dict, section: str):
+    """Keys of `section` whose site was unreachable in either snapshot: their absence proves nothing."""
+    if section == "pools":
+        failed = bool(prev.get("avi_errors") or snap.get("avi_errors"))
+        return (lambda key: True) if failed else (lambda key: False)
+    errors = set(prev.get("apic_errors") or {}) | set(snap.get("apic_errors") or {})
+    if not errors:
+        return lambda key: False
+    if len(set(prev.get("apic_sites") or []) | set(snap.get("apic_sites") or [])) <= 1:
+        return lambda key: True  # one site: keys carry no site, and that site was not read
+    heads = tuple(f"{site}:" for site in errors)
+    return lambda key: key.startswith(heads)
+
+
+def snapshot_incomplete(snap: dict) -> bool:
+    return bool(snap.get("apic_errors") or snap.get("avi_errors"))
 
 
 # --------------------------------------------------------------- checks --- #
@@ -193,8 +212,9 @@ def check_drift(prev: dict | None, snap: dict) -> list[Finding]:
     out = []
     for section in ("bds", "contracts", "pools"):
         before, after = prev.get(section, {}), snap.get(section, {})
+        unread = _unread_keys(prev, snap, section)
         for key in sorted(set(before) | set(after)):
-            if before.get(key) == after.get(key):
+            if before.get(key) == after.get(key) or unread(key):
                 continue
             name = (after.get(key) or before.get(key) or {}).get("name", key)
             change = "added" if key not in before else "removed" if key not in after else "modified"
@@ -285,7 +305,12 @@ async def run_audit(session: AsyncSession, apic: ApicClient | ApicFabric | None 
             st["count"] = len(got)
         findings += got
         before = await suggestion_states(session, lambda c: not c.startswith("insight_"))
-        await _upsert(session, findings, run.id)
+        incomplete = snapshot_incomplete(snap)
+        await _upsert(session, findings, run.id, resolve_missing=not incomplete)
+        if incomplete:
+            r.step("Earlier findings kept open: a site could not be read",
+                   "; ".join(f"{k}: {v}" for k, v in {**snap.get("apic_errors", {}),
+                                                     **snap.get("avi_errors", {})}.items()), ok=False)
         await record_suggestion_findings(session, findings, before)
         run.snapshot, run.findings, run.status = snap, len(findings), "ok"
     except Exception as exc:
@@ -298,7 +323,11 @@ async def run_audit(session: AsyncSession, apic: ApicClient | ApicFabric | None 
     return run
 
 
-async def _upsert(session: AsyncSession, findings: list[Finding], run_id: int | None) -> None:
+async def _upsert(session: AsyncSession, findings: list[Finding], run_id: int | None,
+                  *, resolve_missing: bool = True) -> None:
+    """Store the findings. With `resolve_missing`, a finding not found again is marked resolved; that is
+    skipped when a site could not be read (its findings would vanish only because nothing was read, and an
+    assigned or investigating finding would lose its state)."""
     now = datetime.now(UTC)
     # insight_* suggestions belong to the hourly proactive insights (app/engine/insights.py)
     existing = {x.key: x for x in (await session.exec(select(Suggestion))).all()
@@ -316,7 +345,7 @@ async def _upsert(session: AsyncSession, findings: list[Finding], run_id: int | 
         row.audit_run_id, row.updated_at = run_id, now
         session.add(row)
     for key, row in existing.items():
-        if key not in keys and row.status in (SuggestionStatus.open, SuggestionStatus.investigating,
+        if resolve_missing and key not in keys and row.status in (SuggestionStatus.open, SuggestionStatus.investigating,
                                               SuggestionStatus.assigned):
             row.status, row.updated_at = SuggestionStatus.resolved, now
             session.add(row)

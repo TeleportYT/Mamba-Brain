@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -22,6 +23,19 @@ from app.db import migrate
 from app.mcp.server import McpAuth, mcp
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+
+
+class _NoTokenInAccessLog(logging.Filter):
+    """The live feed (EventSource) carries the session token as ?token=: keep it out of the access log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_TOKEN_RE.sub(r"\1<redacted>", a) if isinstance(a, str) else a for a in record.args)
+        return True
+
+
+_TOKEN_RE = re.compile(r"([?&]token=)[^&\s\"]+")
+logging.getLogger("uvicorn.access").addFilter(_NoTokenInAccessLog())
 
 mcp_app = mcp.http_app(path="/")
 

@@ -12,6 +12,7 @@ import { TasksDrawer } from "@/components/TasksDrawer";
 import { ChangeReviewDrawer } from "@/components/ChangeReviewDrawer";
 import { AppHeader, type DrawerKey } from "@/components/AppHeader";
 import { timeAgo } from "@/lib/utils";
+import { FEED_LOADING, type Feed } from "@/components/ui/feed";
 
 type Drawer = null | DrawerKey;
 
@@ -26,6 +27,8 @@ export default function MissionControl() {
   const [sugTotals, setSugTotals] = useState<Totals>({ total: 0 });
   const [lastRun, setLastRun] = useState<{ finished_at: string | null; status: string } | null>(null);
   const [brain, setBrain] = useState<BrainStatus | null>(null);
+  const [alertFeed, setAlertFeed] = useState<Feed>(FEED_LOADING);
+  const [sugFeed, setSugFeed] = useState<Feed>(FEED_LOADING);
   const [trace, setTrace] = useState<TraceEvent[]>([]);
   const [thinking, setThinking] = useState(false);
   const [drawer, setDrawer] = useState<Drawer>(null);
@@ -50,11 +53,13 @@ export default function MissionControl() {
         if (a.status === "fulfilled") {
           setAlerts(a.value.alerts); setCounts(a.value.counts);
           setAlertTotals({ total: a.value.total ?? a.value.alerts.length, bySev: a.value.by_severity });
-        }
+          setAlertFeed({ state: "ok", okAt: Date.now() });
+        } else setAlertFeed((f) => ({ ...f, state: "error" }));
         if (s.status === "fulfilled") {
           setSugs(s.value.suggestions); setLastRun(s.value.last_run);
           setSugTotals({ total: s.value.total ?? s.value.suggestions.length, bySev: s.value.by_severity });
-        }
+          setSugFeed({ state: "ok", okAt: Date.now() });
+        } else setSugFeed((f) => ({ ...f, state: "error" }));
         if (b.status === "fulfilled") setBrain(b.value);
         if (i.status === "fulfilled") setIncidents(Array.isArray(i.value) ? i.value : []);
         else if (i.reason instanceof ApiError && i.reason.status === 404) setIncidents([]);  // older backend
@@ -92,7 +97,12 @@ export default function MissionControl() {
         setFlare((f) => f + 1);
         setNoticed({ count: Number((ev.data as { count?: number }).count) || 1, at: Date.now() });
       }
-      if (ev.kind === "brain.trace") setTrace((t) => [...t.slice(-30), ev.data as unknown as TraceEvent]);
+      if (ev.kind === "brain.trace") {
+        // a step of someone's answer: it changes no panel, so it must not reload the whole dashboard
+        // (an answer sends dozens of these; each one used to re-read alerts, incidents and suggestions)
+        setTrace((t) => [...t.slice(-30), ev.data as unknown as TraceEvent]);
+        return;
+      }
       if (!pending) pending = setTimeout(() => { pending = null; void refresh(); }, 800);  // coalesce bursts
     });
     // another page (the Brain) can link here with ?open=<drawer>
@@ -118,12 +128,13 @@ export default function MissionControl() {
       <AppHeader page="control" user={user} status={brain} onOpen={(d) => setDrawer(d)} />
 
       <section className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[minmax(300px,1fr)_minmax(420px,1.45fr)_minmax(300px,1fr)] max-lg:[&>*]:min-h-[70vh]">
-        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} totals={alertTotals} />
+        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} totals={alertTotals} feed={alertFeed} />
         {/* the chat bar is pinned at the bottom; only the area above it scrolls on small screens */}
         <div className="flex min-h-0 min-w-0 flex-col gap-4">
           <div className={chatOpen ? "flex shrink-0 flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
             <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent} compact={chatOpen}
-                          critical={alerts.filter((a) => a.severity === "critical").length} flare={flare} noticed={noticed} />
+                          critical={alertFeed.state === "ok" ? alerts.filter((a) => a.severity === "critical").length
+                                    : alertFeed.state === "loading" ? "loading" : "unknown"} flare={flare} noticed={noticed} />
           </div>
           {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
           <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} onOpenChange={setChatOpen} alerts={alerts} suggestions={sugs} />
@@ -135,7 +146,7 @@ export default function MissionControl() {
             Read-only mode
           </p>
         </div>
-        <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} totals={sugTotals} />
+        <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} totals={sugTotals} feed={sugFeed} />
       </section>
 
       <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} isAdmin={isAdmin} />
