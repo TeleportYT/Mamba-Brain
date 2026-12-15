@@ -14,6 +14,7 @@ from app.api.brain_map import router as brain_map_router
 from app.api.change_review import router as change_review_router
 from app.api.feedback import router as feedback_router
 from app.api.job_runs import router as job_runs_router
+from app.api.knowledge_sources import router as sources_router
 from app.api.routes import router
 from app.api.schedules import router as schedules_router
 from app.api.sites import router as sites_router
@@ -33,6 +34,9 @@ async def lifespan(app: FastAPI):
     from app.integrations import mcp_servers
 
     await sites.seed_from_env()  # first start of a release with the Sites page: copy the .env sites once
+    from app import knowledge_sources
+
+    await knowledge_sources.seed_from_env()  # same for the Sources page (.env share + import folder)
     await sites.refresh()
     refresher = sites.start_refresher()
 
@@ -59,4 +63,5 @@ app.include_router(change_review_router)
 app.include_router(job_runs_router)
 app.include_router(access_router)
 app.include_router(sites_router)
+app.include_router(sources_router)
 app.mount("/mcp", McpAuth(mcp_app))

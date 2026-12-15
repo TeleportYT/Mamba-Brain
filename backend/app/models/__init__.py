@@ -438,3 +438,57 @@ class Site(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     updated_by: str = ""
     updated_at: datetime = Field(default_factory=utcnow)
+
+
+class KnowledgeSource(SQLModel, table=True):
+    """A place The Watcher learns from, managed by admins on the Sources page: an SMB share, a folder mounted on
+    the server, or a Confluence server (read-only REST).
+
+    Seeded once from .env (MAMBA_SMB_SERVER/SHARE/PATHS and the import folder). `include` and `exclude` are
+    folder paths relative to the share/folder root ('/'-separated; empty include = everything). With `review`
+    on, a new or changed file waits in the approval queue (DocReview) before it is learned. Logins live in
+    OpenBao (secret/mamba/sites/knowledge-<id>), never here."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True, unique=True)
+    kind: str = Field(index=True)  # smb | folder | confluence
+    enabled: bool = True
+    review: bool = True  # new and changed material waits for approval
+    server: str = ""  # smb: file server (or DFS namespace host); confluence: base URL
+    share: str = ""  # smb: share name; folder: the mounted root's name (see knowledge_sources.local_roots)
+    include: list[str] = Field(default_factory=list, sa_column=Column(JSON))  # folders / space keys
+    exclude: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    options: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # port, tls_mode, ...
+    tls_cert_pem: str = Field(default="", sa_column=Column(Text))  # confluence pin mode
+    note: str = ""
+    last_check: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # counts only
+    source: str = "page"  # env | page
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_by: str = ""
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class DocReview(SQLModel, table=True):
+    """A new or changed file waiting for approval before The Watcher learns it (or a decision about one).
+
+    Keyed by path; `sha256` is the exact content that was approved or rejected, so a later edit to the file
+    comes back to the queue. While a changed file waits, its previously approved version stays searchable."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    path: str = Field(index=True, unique=True)
+    source_id: int | None = Field(default=None, index=True)
+    status: str = Field(default="pending", index=True)  # pending | approved | rejected
+    change: str = "new"  # new | changed
+    sha256: str = ""
+    size_bytes: int = 0
+    mtime: datetime | None = None
+    title: str = ""
+    doc_type: str = ""
+    sections: int = 0
+    pages: int = 0  # Confluence exports: pages inside
+    preview: str = Field(default="", sa_column=Column(Text))  # the first part of the text, secrets blanked
+    first_seen: datetime = Field(default_factory=utcnow, index=True)
+    decided_by: str = ""
+    decided_at: datetime | None = None
+    note: str = ""
