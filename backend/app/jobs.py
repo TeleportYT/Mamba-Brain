@@ -188,7 +188,8 @@ async def smb_index() -> str:
     return (f"Scanned {plural(stats.scanned, 'file')}: {stats.indexed} new or changed indexed, "
             f"{stats.unchanged} unchanged, {stats.removed} removed, {stats.failed} failed"
             + (f", {stats.protected} kept because a folder could not be listed" if stats.protected else "")
-            + (f", {stats.awaiting} waiting for approval ({stats.queued} new)" if stats.awaiting else "") + ".")
+            + (f", {stats.awaiting} waiting for approval" + (f" ({stats.queued} new)" if stats.queued else "")
+               if stats.awaiting else "") + ".")
 
 
 async def nightly_audit() -> str:

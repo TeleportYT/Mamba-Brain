@@ -21,8 +21,8 @@ import httpx
 from app.sim import STATS
 
 PAGE_CAP = 2
-TOKEN = "sim-confluence-pat"
-USER, PASSWORD = "mamba-ro", "sim-confluence-password"
+TOKEN = "sim-confluence-pat"  # leakcheck: allow
+USER, PASSWORD = "mamba-ro", "sim-confluence-password"  # leakcheck: allow
 
 SPACES = [
     {"key": "NET", "name": "Network Engineering", "type": "global"},

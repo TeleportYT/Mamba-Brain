@@ -73,6 +73,12 @@ class BrowseIn(BaseModel):
     path: str = ""
 
 
+class ForgetIn(BaseModel):
+    # files or folders, relative to the source root as the page shows them ('/'-separated); Confluence: page ids
+    items: list[str] = Field(default_factory=list)
+    note: str = ""
+
+
 class DecideIn(BaseModel):
     ids: list[int] = Field(default_factory=list)
     decision: str  # approve | reject
@@ -135,7 +141,10 @@ def _validate(kind: str, name: str, server: str, share: str, include: list[str],
             bad = [x for x in include if not SPACE_RE.match(x.strip())]
             if bad:
                 raise HTTPException(422, f"not a space key: {bad[0]}")
-            inc, exc = sorted({x.strip() for x in include if x.strip()}), []
+            if any(not x.strip().isdigit() for x in exclude if x.strip()):
+                raise HTTPException(422, "skipped Confluence pages are page ids")
+            inc = sorted({x.strip() for x in include if x.strip()})
+            exc = sorted({x.strip() for x in exclude if x.strip()})
         else:
             inc = sorted({ks.clean_rel(x) for x in include} - {""})
             exc = sorted({ks.clean_rel(x) for x in exclude} - {""})
@@ -396,23 +405,79 @@ async def sync_now(bg: BackgroundTasks, admin: Principal = Depends(require_admin
     return {"queued": "smb_index", "runs_in": runs_in}
 
 
+def _rel_of(r: KnowledgeSource, path: str) -> str:
+    p, _ = ks.prefix(r)
+    if r.kind == "confluence":
+        return path.rsplit("pageId=", 1)[-1]
+    return path[len(p):].replace("\\", "/") if len(path) >= len(p) else path
+
+
+@router.post("/sources/{sid}/forget")
+async def forget(sid: int, body: ForgetIn, admin: Principal = Depends(require_admin),
+                 session: AsyncSession = Depends(get_session)):
+    """Forget files or whole folders already learned from this source, and keep them out from now on: they are
+    added to the source's skipped list (Confluence: skipped pages), their passages are deleted at once, and any
+    queue entries for them are dropped. Undo by removing the entry from the skipped list (Edit)."""
+    from sqlalchemy import delete
+
+    from app.models import DocChunk
+
+    r = await _get(session, sid)
+    try:
+        items = sorted({x.strip() if r.kind == "confluence" else ks.clean_rel(x) for x in body.items} - {""})
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    if not items:
+        raise HTTPException(422, "nothing to forget")
+    if r.kind == "confluence" and any(not x.isdigit() for x in items):
+        raise HTTPException(422, "Confluence pages are forgotten by page id")
+    fold = r.kind == "smb"
+
+    def hit(rel: str) -> bool:
+        a = rel.casefold() if fold else rel
+        return any(a == (i.casefold() if fold else i) or a.startswith((i.casefold() if fold else i) + "/")
+                   for i in items)
+
+    docs = [d for d in (await session.exec(select(Document))).all() if ks.owns(r, d.path) and hit(_rel_of(r, d.path))]
+    for d in docs:
+        await session.exec(delete(DocChunk).where(DocChunk.document_id == d.id))  # type: ignore[arg-type]
+        await session.delete(d)
+    queued = [q for q in (await session.exec(select(DocReview).where(DocReview.source_id == sid))).all()
+              if hit(_rel_of(r, q.path))]
+    for q in queued:
+        await session.delete(q)
+    exclude = sorted(set(r.exclude or []) | set(items))
+    if len(exclude) + len(r.include or []) > MAX_FOLDERS:
+        raise HTTPException(422, f"at most {MAX_FOLDERS} skipped entries: skip a parent folder instead")
+    r.exclude = exclude
+    r.updated_by, r.updated_at = admin.username, datetime.now(UTC)
+    session.add(r)
+    await session.commit()
+    await audit(session, admin.username, "source.forgot", r.name, items=items[:50], documents=len(docs),
+                note=body.note.strip()[:300])
+    await get_bus().publish("doc.forgotten", {"source": r.name, "count": len(docs)})
+    return {"forgotten": len(docs), "dropped_from_queue": len(queued), "skipped": items}
+
+
 @router.get("/sources/{sid}/documents")
-async def source_documents(sid: int, limit: int = 300, _: Principal = Depends(current_user),
+async def source_documents(sid: int, limit: int = 300, q: str = "", _: Principal = Depends(current_user),
                            session: AsyncSession = Depends(get_session)):
-    """What has been learned from this source: folders with counts, and the most recent documents."""
+    """What has been learned from this source: folders with counts, and the most recent (or matching) documents."""
     r = await _get(session, sid)
     p, fold = ks.prefix(r)
     docs = [d for d in (await session.exec(select(Document).order_by(Document.indexed_at.desc()))).all()  # type: ignore
             if ks.owns(r, d.path)]
     folders: dict[str, int] = {}
     out = []
+    needle = q.strip().casefold()
     for d in docs:
-        rel = d.path[len(p):] if len(d.path) >= len(p) else d.path
-        rel = rel.replace("\\", "/")
+        rel = _rel_of(r, d.path)
         folder = "/".join(rel.split("/")[:-1][:2]) or "/"
         folders[folder] = folders.get(folder, 0) + 1
+        if needle and needle not in rel.casefold() and needle not in (d.title or "").casefold():
+            continue
         if len(out) < max(1, min(limit, 1000)):
-            out.append({"id": d.id, "rel": rel if r.kind != "confluence" else d.title, "title": d.title,
+            out.append({"id": d.id, "rel": rel, "title": d.title,
                         "doc_type": d.doc_type, "chunks": d.chunk_count, "indexed_at": _iso(d.indexed_at),
                         "error": d.error})
     return {"total": len(docs), "folders": sorted(({"folder": k, "documents": v} for k, v in folders.items()),
@@ -503,10 +568,21 @@ async def review_decide(body: DecideIn, bg: BackgroundTasks, admin: Principal = 
         raise HTTPException(422, "give ids, or a source_id (and optional folder)")
     status = "approved" if body.decision == "approve" else "rejected"
     now = datetime.now(UTC)
-    n = 0
+    n = forgotten = 0
     for r in rows:
         if r.status == status:
             continue
+        if status == "rejected" and r.status == "approved":
+            # "stop using" something already learned: forget exactly that version now
+            doc = (await session.exec(select(Document).where(Document.path == r.path))).first()
+            if doc is not None and doc.sha256 == r.sha256:
+                from sqlalchemy import delete
+
+                from app.models import DocChunk
+
+                await session.exec(delete(DocChunk).where(DocChunk.document_id == doc.id))  # type: ignore[arg-type]
+                await session.delete(doc)
+                forgotten += 1
         r.status, r.decided_by, r.decided_at, r.note = status, admin.username, now, body.note.strip()[:300]
         session.add(r)
         n += 1
@@ -515,4 +591,4 @@ async def review_decide(body: DecideIn, bg: BackgroundTasks, admin: Principal = 
                 paths=[r.path for r in rows][:50], note=body.note.strip()[:300])
     runs_in = await queue_sync(bg, admin.username) if n and status == "approved" else ""
     await get_bus().publish("review.decided", {"count": n, "status": status})
-    return {"decided": n, "status": status, "learning": runs_in}
+    return {"decided": n, "status": status, "learning": runs_in, "forgotten": forgotten}

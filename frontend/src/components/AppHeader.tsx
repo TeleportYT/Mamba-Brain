@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Network, Radio, ShieldCheck, User as UserIcon,
+  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, FolderTree, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Network, Radio, ShieldCheck, User as UserIcon,
 } from "lucide-react";
 import { api, setToken, type BrainStatus, type User } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -26,7 +26,7 @@ const NAV: { key: DrawerKey; icon: typeof BookOpen; label: string }[] = [
  * On a page without the drawers, a drawer button goes to Mission Control and opens it there.
  */
 export function AppHeader({ page, user, status, onOpen }: {
-  page: "control" | "brain" | "access" | "sites";
+  page: "control" | "brain" | "access" | "sites" | "sources";
   user: User | null;
   status: BrainStatus | null;
   onOpen?: (d: DrawerKey) => void;
@@ -35,7 +35,7 @@ export function AppHeader({ page, user, status, onOpen }: {
   const [clock, setClock] = useState("");
   useEffect(() => { if (user) setRole(user.role); }, [user]);
   // warm both pages so switching between them doesn't stall on a cold compile/fetch
-  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); }, [router]);
+  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); router.prefetch("/sources"); }, [router]);
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
     tick();
@@ -68,6 +68,8 @@ export function AppHeader({ page, user, status, onOpen }: {
                    count={n.key === "memory" ? status?.pending_memory : undefined} />
         ))}
         {/* setup pages: icon only until there is room, so the header stays one row at 1366 */}
+        <NavItem icon={FolderTree} label="Sources" wide active={page === "sources"} count={status?.pending_review || undefined}
+                 onClick={() => router.push("/sources")} />
         <NavItem icon={Network} label="Sites" wide active={page === "sites"} onClick={() => router.push("/sites")} />
         <NavItem icon={ShieldCheck} label="Access" wide active={page === "access"} onClick={() => router.push("/access")} />
       </nav>
@@ -90,7 +92,7 @@ export function AppHeader({ page, user, status, onOpen }: {
         <Sep />
         <button className="flex items-center gap-1.5 text-text/85 transition-colors hover:text-text" title="Sign out"
                 onClick={async () => { await api.logout().catch(() => {}); setToken(null); router.replace("/login"); }}>
-          <LogOut size={14} className="text-muted" /><span className="hidden lg:inline">Sign Out</span>
+          <LogOut size={14} className="text-muted" /><span className="hidden min-[1500px]:inline">Sign Out</span>
         </button>
       </div>
     </header>

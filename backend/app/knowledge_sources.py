@@ -123,9 +123,10 @@ class ConfluenceSource:
     edited page (new version) is read again and an unchanged one is not."""
 
     def __init__(self, base_url: str, spaces: list[str], sec: dict[str, Any], verify: Any = True,
-                 transport=None, max_pages: int | None = None):
+                 transport=None, max_pages: int | None = None, skip_pages: list[str] | tuple = ()):
         self.base = base_url.rstrip("/")
         self.spaces = [s.strip() for s in spaces if s.strip()]
+        self.skip_pages = {str(x).strip() for x in skip_pages if str(x).strip()}  # pages forgotten on the page
         self._sec, self._verify, self._transport = sec, verify, transport
         self.max_pages = max_pages or get_settings().confluence_max_pages
         self._client = None
@@ -155,6 +156,8 @@ class ConfluenceSource:
         for key in spaces:
             try:
                 async for p in self._client.pages(key, self.max_pages):
+                    if p.id in self.skip_pages:
+                        continue
                     self._pages[self.page_path(p.id)] = p
                     if len(self._pages) >= self.max_pages:
                         break
@@ -209,6 +212,8 @@ class ConfluenceSource:
         return path.startswith(self.base + "/pages/viewpage.action?pageId=")
 
     def covers(self, path: str) -> bool:
+        if path.rsplit("pageId=", 1)[-1] in self.skip_pages:
+            return True
         return not self.failed  # a space that failed to list proves nothing about its pages
 
     async def aclose(self) -> None:
@@ -327,7 +332,7 @@ def make_source(row, transport=None):
     elif row.kind == "confluence":
         sec, _ = credentials(row)
         src = ConfluenceSource(row.server, list(row.include or []), sec, verify=_verify(row),
-                               transport=transport or _test_transport())
+                               transport=transport or _test_transport(), skip_pages=list(row.exclude or []))
     else:
         raise ValueError(f"unknown source kind {row.kind}")
     src.source_id, src.review, src.label = row.id, bool(row.review), row.name
@@ -391,7 +396,7 @@ def env_rows() -> list[dict[str, Any]]:
     review = bool(s.sources_review_default)
     rows: list[dict[str, Any]] = []
     if os.environ.get("MAMBA_LOCAL_DOCS_DIR"):
-        rows.append({"name": "Local documents", "kind": "folder", "share": "local", "review": review})
+        rows.append({"name": "Local documents", "kind": "folder", "share": "local", "review": False})  # dev, simulator
     elif s.demo_mode:
         rows.append({"name": "Sample documents", "kind": "folder", "share": "samples", "review": False})
     else:

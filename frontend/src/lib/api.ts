@@ -27,6 +27,46 @@ export interface SiteRow {
   options: Record<string, string>; note: string; source: "env" | "page"; created_by: string; created_at: string | null;
   updated_by: string; updated_at: string | null; last_test: SiteTest | null; cert: CertInfo | null; credentials: SiteLogin | null;
 }
+export type SourceKind = "smb" | "folder" | "confluence";
+export interface SourceCheck {
+  ok: boolean; status: "ok" | "warn" | "fail"; files: number; truncated?: boolean; error?: string; at: string;
+  by_folder: { folder: string; files: number }[]; by_type: Record<string, number>; sample?: string[]; unreadable_folders?: number;
+}
+export interface SourceLogin { needed: boolean; set?: boolean; kind?: "token" | "password" | ""; username?: string; from?: string }
+export interface SourceRow {
+  id: number; name: string; kind: SourceKind; enabled: boolean; review: boolean; server: string; share: string;
+  include: string[]; exclude: string[]; options: Record<string, string>; note: string; source: "env" | "page"; where: string;
+  last_check: SourceCheck | null; counts: { documents?: number; chunks?: number; failed?: number; waiting?: number; rejected?: number };
+  credentials: SourceLogin | null; cert: CertInfo | null; updated_by: string; updated_at: string | null;
+}
+export interface SourcesOverview {
+  sources: SourceRow[]; can_edit: boolean; can_review: boolean; waiting: number; kinds: SourceKind[];
+  roots: { name: string; path: string; mounted: boolean }[]; pack: { present: boolean; path: string };
+  sync: { last_run: string | null; last_status: string; enabled: boolean } | null; demo: boolean;
+}
+export interface SourceIn {
+  name?: string; kind?: SourceKind; enabled?: boolean; review?: boolean; server?: string; share?: string;
+  include?: string[]; exclude?: string[]; options?: Record<string, string>; tls_cert_pem?: string; note?: string;
+}
+export interface BrowseResult {
+  path: string; folders: { name: string; path: string }[]; files: number; other_files: number;
+  spaces?: { key: string; name: string; type: string }[];
+}
+export interface ReviewItem {
+  id: number; path: string; rel: string; source_id: number | null; source: string; source_kind: SourceKind | "";
+  status: "pending" | "approved" | "rejected"; change: "new" | "changed"; title: string; doc_type: string;
+  size_bytes: number | null; sections: number; pages: number; mtime: string | null; first_seen: string | null;
+  decided_by: string; decided_at: string | null; note: string; preview: string;
+  learned_version?: { title: string; indexed_at: string; chunks: number } | null;
+}
+export interface ReviewList {
+  items: ReviewItem[]; total: number; totals: { pending: number; approved: number; rejected: number };
+  by_source: { source_id: number | null; source: string; pending: number }[];
+}
+export interface SourceDocs {
+  total: number; folders: { folder: string; documents: number }[];
+  documents: { id: number; rel: string; title: string; doc_type: string; chunks: number; indexed_at: string; error: string }[];
+}
 export interface SitesOverview { sites: SiteRow[]; can_edit: boolean; kinds: SiteKind[]; tls_modes: TlsMode[]; env_seeded: boolean; demo: boolean }
 export interface SiteIn { kind?: SiteKind; name?: string; url?: string; enabled?: boolean; tls_mode?: TlsMode; tls_cert_pem?: string; options?: Record<string, string>; note?: string }
 export interface SiteLoginIn { username: string; password?: string; cert_name?: string; private_key_pem?: string }
@@ -70,7 +110,7 @@ export interface JobRunDetail extends Omit<JobRunRow, "steps" | "by_severity"> {
 }
 export interface BrainStatus {
   running_jobs: string[]; jobs: WatcherJob[]; mcp_clients: { user: string; client: string }[];
-  indexed_docs: number; docs_by_type: Record<string, number>; pending_memory: number;
+  indexed_docs: number; docs_by_type: Record<string, number>; pending_memory: number; pending_review?: number;
   llm: string; embedder: string; demo_mode: boolean;
   feedback_7d?: { rated: number; up: number; down: number; satisfaction: number | null };
 }
@@ -192,6 +232,23 @@ export const api = {
   setSiteLogin: (id: number, body: SiteLoginIn) => req<SiteLogin>(`/api/sites/${id}/credentials`, { method: "PUT", body: JSON.stringify(body) }),
   testSite: (id: number) => req<SiteTest>(`/api/sites/${id}/test`, { method: "POST" }),
   fetchCertificate: (url: string) => req<{ pem: string; info: CertInfo }>("/api/sites/certificate", { method: "POST", body: JSON.stringify({ url }) }),
+  sources: () => req<SourcesOverview>("/api/sources"),
+  addSource: (body: SourceIn) => req<SourceRow>("/api/sources", { method: "POST", body: JSON.stringify(body) }),
+  updateSource: (id: number, body: SourceIn) => req<SourceRow>(`/api/sources/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeSource: (id: number) => req<unknown>(`/api/sources/${id}`, { method: "DELETE" }),
+  setSourceLogin: (id: number, body: { username?: string; password?: string; token?: string }) =>
+    req<SourceLogin>(`/api/sources/${id}/credentials`, { method: "PUT", body: JSON.stringify(body) }),
+  browseSource: (id: number, path = "") => req<BrowseResult>(`/api/sources/${id}/browse`, { method: "POST", body: JSON.stringify({ path }) }),
+  checkSource: (id: number) => req<SourceCheck>(`/api/sources/${id}/check`, { method: "POST" }),
+  syncSources: () => req<{ runs_in: string }>("/api/sources/sync", { method: "POST" }),
+  sourceDocs: (id: number, q = "") => req<SourceDocs>(`/api/sources/${id}/documents${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  forget: (id: number, items: string[], note = "") =>
+    req<{ forgotten: number; dropped_from_queue: number }>(`/api/sources/${id}/forget`, { method: "POST", body: JSON.stringify({ items, note }) }),
+  reviewList: (status = "pending", sourceId?: number | null, q = "") =>
+    req<ReviewList>(`/api/review?status=${status}${sourceId != null ? `&source_id=${sourceId}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}&limit=500`),
+  reviewItem: (id: number) => req<ReviewItem>(`/api/review/${id}`),
+  decide: (body: { ids?: number[]; source_id?: number; folder?: string; decision: "approve" | "reject"; note?: string }) =>
+    req<{ decided: number; learning: string }>("/api/review/decide", { method: "POST", body: JSON.stringify(body) }),
   learned: (kind = "") => req<Learned>(`/api/knowledge/learned${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
   teach: (content: string, kind: LearnedKind, tags: string[] = [], confidence: Confidence = "observed", applies_to: string[] = []) =>
     req<MemoryProposal>("/api/knowledge/teach", { method: "POST", body: JSON.stringify({ content, kind, tags, confidence, applies_to }) }),

@@ -284,6 +284,14 @@ async def test_confluence_source_against_simulator():
             st = await index_once(s, MultiSource([LocalSource(SAMPLE_DOCS), src]))
         assert st.indexed == 1 and st.removed == 1
 
+        src.skip_pages = {"1002"}  # a page forgotten on the Sources page
+        async with session_scope() as s:
+            st = await index_once(s, MultiSource([LocalSource(SAMPLE_DOCS), src]))
+        assert st.removed == 1
+        src.skip_pages = set()
+        async with session_scope() as s:
+            await index_once(s, MultiSource([LocalSource(SAMPLE_DOCS), src]))
+
         sim.fail_spaces.add("NET")  # a space that fails to list protects what was learned
         async with session_scope() as s:
             st = await index_once(s, MultiSource([LocalSource(SAMPLE_DOCS), src]))
@@ -375,11 +383,34 @@ def test_sources_api_end_to_end(tree, monkeypatch):
         asyncio.run(sync())
         learned = c.get(f"/api/sources/{sid}/documents", headers=viewer).json()
         assert [d["rel"] for d in learned["documents"]] == ["HLD/hld.md"]
+        hld = next(i for i in c.get("/api/review?status=approved", headers=admin).json()["items"] if i["source_id"] == sid)
+        r = c.post("/api/review/decide", json={"ids": [hld["id"]], "decision": "reject"}, headers=admin).json()
+        assert r["forgotten"] == 1  # "stop using" forgets the learned copy at once, and the sync keeps it out
+        asyncio.run(sync())
+        assert c.get(f"/api/sources/{sid}/documents", headers=viewer).json()["total"] == 0
+        c.post("/api/review/decide", json={"ids": [hld["id"]], "decision": "approve"}, headers=admin)
+        asyncio.run(sync())
         row = next(s for s in c.get("/api/sources", headers=admin).json()["sources"] if s["id"] == sid)
         assert row["counts"]["documents"] == 1 and row["counts"]["rejected"] == 1 and row["counts"]["waiting"] == 0
 
+        # forget: a learned folder goes now and stays out of later syncs
+        c.patch(f"/api/sources/{sid}", json={"review": False, "include": [], "exclude": []}, headers=admin)
+        asyncio.run(sync())
+        assert c.get(f"/api/sources/{sid}/documents", headers=admin).json()["total"] == 4
+        found = c.get(f"/api/sources/{sid}/documents?q=cv", headers=admin).json()["documents"]
+        assert [d["rel"] for d in found] == ["Personal/cv.md"]
+        assert c.post(f"/api/sources/{sid}/forget", json={"items": ["Personal"]}, headers=viewer).status_code == 403
+        assert c.post(f"/api/sources/{sid}/forget", json={"items": ["../x"]}, headers=admin).status_code == 422
+        r = c.post(f"/api/sources/{sid}/forget", json={"items": ["Personal", "Runbooks/Old/rb-0.md"]}, headers=admin)
+        assert r.json()["forgotten"] == 2
+        st = asyncio.run(sync())
+        assert st.indexed == 0
+        left = {d["rel"] for d in c.get(f"/api/sources/{sid}/documents", headers=admin).json()["documents"]}
+        assert left == {"Runbooks/rb-1.md", "HLD/hld.md"}
+        assert set(c.get("/api/sources", headers=admin).json()["sources"][-1]["exclude"]) >= {"Personal", "Runbooks/Old/rb-0.md"}
+
         log = c.get("/api/audit-log", headers=admin).json()
-        assert {"source.added", "source.changed", "review.approved", "review.rejected"} <= {x["action"] for x in log}
+        assert {"source.added", "source.changed", "review.approved", "review.rejected", "source.forgot"} <= {x["action"] for x in log}
         assert c.delete(f"/api/sources/{sid}", headers=admin).json()["ok"]
         assert sid not in {s["id"] for s in c.get("/api/sources", headers=admin).json()["sources"]}
     asyncio.run(_cleanup(prefix))

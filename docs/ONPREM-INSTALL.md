@@ -98,7 +98,7 @@ certificates, and stops.
    | `MAMBA_LDAP_URL`, `MAMBA_LDAP_BASE_DN`, `MAMBA_LDAP_USER_DOMAIN` | your AD (LDAPS) |
    | `MAMBA_LDAP_ADMIN_GROUP`, `MAMBA_LDAP_ENGINEER_GROUP`, `MAMBA_LDAP_VIEWER_GROUP` | existing AD groups per level, `;`-separated, each a CN or a full DN. Nested groups count, the highest level wins. Viewer is empty (off) by default |
    | `MAMBA_LLM_TOKEN_COMMAND` | only if LiteLLM keys come from a login script: `sh /app/llm-auth/get-token.sh` (script in `/opt/mamba-brain/llm-auth/`) |
-   | `MAMBA_SMB_SERVER`, `MAMBA_SMB_SHARE`, `MAMBA_SMB_PATHS` | the team's document share |
+   | `MAMBA_SMB_SERVER`, `MAMBA_SMB_SHARE`, `MAMBA_SMB_PATHS` | the team's document share. Copied once into the **Sources** page on first start; after that pick shares, folders and Confluence there (docs/SOURCES.md) |
    | `MAMBA_SMTP_HOST`, `MAMBA_DIGEST_TIMES`, `MAMBA_DIGEST_TO`, `MAMBA_DIGEST_FROM` | Exchange relay and the digest email (optional) |
    | `MAMBA_CHANGE_WINDOWS`, `MAMBA_CAPACITY_LIMITS` | optional, for proactive insights |
 
