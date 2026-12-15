@@ -1,15 +1,17 @@
 """Grafana Alerting client (READ-ONLY) + inbound webhook verifier.
 
-Auth: a Grafana service account with the Viewer role and a token stored in
-OpenBao `secret/mamba/grafana` (key: token). Webhook HMAC secret lives in
-`secret/mamba/platform` (key: grafana_webhook_secret); configure the same
+Auth: OpenBao `secret/mamba/grafana` holds either `token` (a Viewer service-account token, sent as
+Bearer) or `username` + `password` (HTTP Basic, for Grafana servers where no token can be minted).
+Webhook HMAC secret lives in `secret/mamba/platform` (key: grafana_webhook_secret); configure the same
 value in the Grafana webhook contact point's "HMAC signature" setting.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -21,6 +23,24 @@ from app.connectors.readonly import ReadOnlyClient
 SIG_HEADER = "X-Grafana-Alerting-Signature"
 TS_HEADER = "X-Grafana-Alerting-Signature-Timestamp"
 MAX_SKEW_S = 300
+
+log = logging.getLogger("mamba.connectors.grafana")
+
+
+class CredentialsPending(RuntimeError):
+    """No Grafana login stored yet. Scheduled jobs skip quietly instead of failing every tick."""
+
+
+def auth_header(sec: dict[str, Any]) -> str:
+    """Authorization header from the vault entry: `token` (Bearer) or `username` + `password` (Basic)."""
+    tok = str(sec.get("token") or "").strip()
+    if tok:
+        return f"Bearer {tok}"
+    user, pw = str(sec.get("username") or "").strip(), str(sec.get("password") or "")
+    if user and pw:
+        return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+    raise CredentialsPending("no Grafana login in OpenBao secret/mamba/grafana: "
+                             "store a token, or username and password")
 
 
 @dataclass
@@ -44,8 +64,12 @@ class GrafanaClient:
         if s.demo_mode:
             return cls(ReadOnlyClient("grafana", "https://grafana.demo",
                                       transport=fixtures.mock(fixtures.grafana_handler)))
-        tok = get_secrets().read("grafana")["token"]
-        return cls(ReadOnlyClient("grafana", s.grafana_url, headers={"Authorization": f"Bearer {tok}"},
+        try:
+            sec = get_secrets().read("grafana") or {}
+        except Exception as exc:  # missing path in OpenBao = nothing stored yet
+            log.debug("grafana secret not readable: %s", exc)
+            sec = {}
+        return cls(ReadOnlyClient("grafana", s.grafana_url, headers={"Authorization": auth_header(sec)},
                                   verify=s.tls_verify(s.grafana_verify_tls)))
 
     async def active_alerts(self) -> list[GrafanaAlert]:

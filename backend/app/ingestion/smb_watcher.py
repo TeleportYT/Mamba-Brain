@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import ntpath
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -53,8 +54,15 @@ class SmbSource:
         self.base = rf"\\{server}\{share}"
         self.roots = roots
         smbclient.register_session(server, username=username, password=password, encrypt=True)
+        # A share behind a DFS namespace is served by a referral target the library opens its own session to;
+        # that session only authenticates with the client-wide defaults (handoff F2).
+        smbclient.ClientConfig().set(username=username, password=password)
+        self.enumerated: set[str] = set()  # directories listed in full during the last walk (casefolded)
+        self.failed: set[str] = set()      # directories whose listing failed during the last walk
+        self.failed_scans = 0
 
     def walk(self) -> Iterator[FileInfo]:
+        self.enumerated, self.failed, self.failed_scans = set(), set(), 0
         stack = [rf"{self.base}\{r}" for r in self.roots] or [self.base]
         while stack:
             d = stack.pop()
@@ -62,7 +70,10 @@ class SmbSource:
                 entries = list(self._smb.scandir(d))
             except OSError as exc:
                 log.warning("scandir %s failed: %s", d, exc)
+                self.failed.add(_key(d))
+                self.failed_scans += 1
                 continue
+            self.enumerated.add(_key(d))
             for e in entries:
                 if e.name.startswith(("~$", ".")):
                     continue
@@ -72,9 +83,33 @@ class SmbSource:
                     st = e.stat()
                     yield FileInfo(e.path, st.st_size, datetime.fromtimestamp(st.st_mtime, UTC))
 
+    def owns(self, path: str) -> bool:
+        return _key(path).startswith(_key(self.base) + "\\")
+
+    def covers(self, path: str) -> bool:
+        """True when the last walk proves `path` is gone: the nearest ancestor the walk reached was listed in
+        full. Every listed sub-folder is walked too, so a missing file (or a missing folder on its way) under a
+        listed folder is really gone. A failed listing, or a path the walk never reached, proves nothing."""
+        d = ntpath.dirname(path)
+        while d:
+            k = _key(d)
+            if k in self.failed:
+                return False
+            if k in self.enumerated:
+                return True
+            up = ntpath.dirname(d)
+            if k == _key(self.base) or _key(up) == k:
+                return False
+            d = up
+        return False
+
     def read(self, path: str) -> bytes:
         with self._smb.open_file(path, mode="rb", share_access="rwd") as f:  # read-only open
             return f.read()
+
+
+def _key(p: str) -> str:
+    return p.rstrip("\\").casefold()
 
 
 class LocalSource:
@@ -135,6 +170,15 @@ class MultiSource:
         return bool(getattr(src, "is_data", lambda _p: False)(path))
 
 
+def _removal_protected(source, path: str) -> bool:
+    """True when the walk did not prove `path` is gone, so its indexed copy must be kept (handoff F11).
+    Only share sources can fail part-way; local, pack and import folders are listed directly."""
+    for src in getattr(source, "sources", None) or [source]:
+        if hasattr(src, "covers") and src.owns(path):
+            return not src.covers(path)
+    return False
+
+
 def _scope(src, path: str) -> dict[str, str]:
     return src.scope(path) if hasattr(src, "scope") else {}
 
@@ -189,6 +233,7 @@ class IndexStats:
     unchanged: int = 0
     removed: int = 0
     failed: int = 0
+    protected: int = 0  # missing from this walk but kept: a folder on the way could not be listed
 
 
 async def index_once(session: AsyncSession, source: Source | None = None) -> IndexStats:
@@ -247,8 +292,14 @@ async def index_once(session: AsyncSession, source: Source | None = None) -> Ind
 
             from app.models import DocChunk
 
+            if _removal_protected(source, path):
+                stats.protected += 1
+                continue
             await session.exec(delete(DocChunk).where(DocChunk.document_id == d.id))  # type: ignore[arg-type]
             await session.delete(d)
             stats.removed += 1
+    if stats.protected:
+        log.warning("kept %d indexed document(s) the walk could not see: a folder listing failed "
+                    "(will be checked again on the next clean walk)", stats.protected)
     await session.commit()
     return stats

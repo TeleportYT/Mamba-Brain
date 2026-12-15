@@ -452,6 +452,18 @@ def _apic_ok(items: list) -> httpx.Response:
 
 
 # ------------------------------------------------------------------- Avi --- #
+_AVI_POOLS = [
+    ("pool-1", "pool-shop-web",
+     [{"ip": {"addr": "10.10.10.11"}, "enabled": True}, {"ip": {"addr": "10.10.10.12"}, "enabled": True}],
+     {"oper_status": {"state": "OPER_UP"}, "num_servers_up": 2, "num_servers": 2}),
+    ("pool-2", "pool-payments", [{"ip": {"addr": "10.10.30.5"}, "enabled": True}],
+     {"oper_status": {"state": "OPER_DOWN"}, "num_servers_up": 0, "num_servers": 1}),
+    ("pool-3", "pool-intranet",
+     [{"ip": {"addr": "10.10.40.7"}, "enabled": True}, {"ip": {"addr": "10.10.40.8"}, "enabled": False}],
+     {"oper_status": {"state": "OPER_UP"}, "num_servers_up": 1, "num_servers": 2}),
+]
+
+
 def avi_handler(request: httpx.Request) -> httpx.Response:
     p = request.url.path
     now = _now()
@@ -469,17 +481,12 @@ def avi_handler(request: httpx.Request) -> httpx.Response:
              "runtime": {"oper_status": {"state": "OPER_UP"}}, "health_score": {"health_score": 58}},
         ]})
     if p == "/api/pool-inventory":
+        # Like Avi 22.1.x: the inventory carries name + runtime only, no server list (see /api/pool).
         return httpx.Response(200, json={"count": 3, "results": [
-            {"uuid": "pool-1", "config": {"name": "pool-shop-web", "servers": [
-                {"ip": {"addr": "10.10.10.11"}, "enabled": True}, {"ip": {"addr": "10.10.10.12"}, "enabled": True}]},
-             "runtime": {"oper_status": {"state": "OPER_UP"}, "num_servers_up": 2, "num_servers": 2}},
-            {"uuid": "pool-2", "config": {"name": "pool-payments", "servers": [
-                {"ip": {"addr": "10.10.30.5"}, "enabled": True}]},
-             "runtime": {"oper_status": {"state": "OPER_DOWN"}, "num_servers_up": 0, "num_servers": 1}},
-            {"uuid": "pool-3", "config": {"name": "pool-intranet", "servers": [
-                {"ip": {"addr": "10.10.40.7"}, "enabled": True}, {"ip": {"addr": "10.10.40.8"}, "enabled": False}]},
-             "runtime": {"oper_status": {"state": "OPER_UP"}, "num_servers_up": 1, "num_servers": 2}},
-        ]})
+            {"uuid": u, "config": {"name": n}, "runtime": rt} for u, n, _, rt in _AVI_POOLS]})
+    if p == "/api/pool":
+        return httpx.Response(200, json={"count": 3, "results": [
+            {"uuid": u, "name": n, "servers": srv} for u, n, srv, _ in _AVI_POOLS]})
     if p == "/api/sslkeyandcertificate":
         fmt = "%Y-%m-%d %H:%M:%S"
         return httpx.Response(200, json={"count": 3, "results": [
