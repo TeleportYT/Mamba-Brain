@@ -7,6 +7,7 @@ import type { Suggestion, Totals } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn, timeAgo } from "@/lib/utils";
+import { FEED_LOADING, FeedNotice, type Feed } from "@/components/ui/feed";
 import { SEV_ORDER, SevCounts, SevPill, sevKey, sevSurface, sevTotals, type Sev } from "@/components/ui/severity";
 
 const CAT: Record<string, { icon: typeof Lock; label: string }> = {
@@ -23,11 +24,12 @@ const CAT: Record<string, { icon: typeof Lock; label: string }> = {
 };
 const isInsight = (s: Suggestion) => s.category.startsWith("insight_");
 
-export function SuggestionsPanel({ items, lastRun, onAction, totals }: {
+export function SuggestionsPanel({ items, lastRun, onAction, totals, feed = FEED_LOADING }: {
   items: Suggestion[];
   lastRun: { finished_at: string | null; status: string } | null;
   onAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) => void;
   totals?: Totals;
+  feed?: Feed;
 }) {
   const [filter, setFilter] = useState<Sev | null>(null);
   const bySev = sevTotals(items.map((s) => s.severity), totals?.bySev);
@@ -49,7 +51,8 @@ export function SuggestionsPanel({ items, lastRun, onAction, totals }: {
         <SevCounts counts={bySev} active={filter} onToggle={setFilter} />
       </CardHeader>
       <CardContent className="flex-1 space-y-2 overflow-y-auto">
-        {items.length === 0 && <p className="py-16 text-center text-xs text-muted">No open findings.</p>}
+        <FeedNotice feed={feed} what="findings" hasRows={items.length > 0} />
+        {items.length === 0 && feed.state === "ok" && <p className="py-16 text-center text-xs text-muted">No open findings.</p>}
         {shown.map((s) => <Finding key={s.id} s={s} onAction={onAction} />)}
       </CardContent>
     </Card>

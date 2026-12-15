@@ -271,10 +271,12 @@ def _complete(kind: str, data: dict | None) -> bool:
     return bool(data) and all(data.get(k) for k in CRED_KEYS[kind])  # type: ignore[union-attr]
 
 
-def _read(path: str) -> dict:
+def _read(path: str, errors: list[str] | None = None) -> dict:
     try:
         return get_secrets().read(path) or {}
-    except Exception:
+    except Exception as exc:
+        if errors is not None and type(exc).__name__ != "InvalidPath":  # InvalidPath = nothing stored there
+            errors.append(f"{type(exc).__name__}: {exc}"[:160])
         return {}
 
 
@@ -287,10 +289,16 @@ def credential_paths(site: SiteCfg) -> list[str]:
 
 
 def credentials(site: SiteCfg) -> dict:
+    errors: list[str] = []
     for p in credential_paths(site):
-        data = _read(p)
+        data = _read(p, errors)
         if _complete(site.kind, data):
             return data
+    if errors and len(errors) == len(credential_paths(site)):
+        # every read failed: the login may well be stored, the vault just can't be read (sealed after a host
+        # restart, OpenBao down, AppRole expired). Saying "no credentials" here sent people to re-enter logins.
+        raise KeyError(f"could not read OpenBao for site {site.name}: {errors[0]}. If the host restarted, run "
+                       "`docker compose up -d` in the install folder (it unseals the vault).")
     raise KeyError(f"no {site.kind} credentials in OpenBao for site {site.name} "
                    f"(tried {', '.join('secret/mamba/' + p for p in credential_paths(site))})")
 

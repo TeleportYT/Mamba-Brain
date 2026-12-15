@@ -281,3 +281,29 @@ def test_several_avi_sites_are_read_and_tagged():
         await one.aclose()
 
     asyncio.run(go())
+
+
+def test_vault_unreadable_is_not_reported_as_missing_login(monkeypatch):
+    """A sealed vault after a host restart must not read as "no credentials" (people re-entered logins)."""
+    import pytest
+
+    from app import sites
+
+    class Sealed:
+        def read(self, path):
+            raise RuntimeError("Vault is sealed")
+
+    class InvalidPath(Exception):
+        pass
+
+    class Empty:
+        def read(self, path):
+            raise InvalidPath(path)
+
+    site = sites.SiteCfg(id=7, kind="apic", name="DC9", url="https://apic9")
+    monkeypatch.setattr(sites, "get_secrets", lambda: Sealed())
+    with pytest.raises(KeyError, match="could not read OpenBao.*sealed.*docker compose up -d"):
+        sites.credentials(site)
+    monkeypatch.setattr(sites, "get_secrets", lambda: Empty())
+    with pytest.raises(KeyError, match="no apic credentials"):
+        sites.credentials(site)

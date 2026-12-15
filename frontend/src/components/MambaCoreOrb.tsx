@@ -9,7 +9,8 @@ import { MambaGlobe } from "@/components/MambaGlobe";
  * a heart-monitor line, four vital tiles and the live observation log.
  */
 export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critical, flare = 0, noticed = null, compact = false }: {
-  status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean; beat: number; lastEvent: number | null; critical: number;
+  status: BrainStatus | null; trace: TraceEvent[]; thinking: boolean; beat: number; lastEvent: number | null;
+  critical: number | "loading" | "unknown";   // "unknown": the last alerts read failed, so never "all quiet"
   flare?: number; noticed?: { count: number; at: number } | null;
   compact?: boolean;   // a conversation is open: give it the room
 }) {
@@ -27,13 +28,15 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
           <span className="text-muted/50">·</span>
           {thinking ? "reasoning over live data"
             : running.length ? running.join(", ")
+            : critical === "loading" ? "reading alerts"
+            : critical === "unknown" ? <span className="text-warn">alert status unknown</span>
             : critical ? <span className="text-crit">{critical} critical alert{critical > 1 ? "s" : ""}</span> : "all quiet"}
         </p>
       </div>
 
       {/* the globe takes whatever height is left, and shrinks first when the chat opens */}
       <div className={cn("relative flex min-h-[180px] w-full flex-1 basis-0 flex-col items-center justify-center", compact && "h-[150px] flex-none [@media(max-height:820px)]:hidden")}>
-        <MambaGlobe busy={busy} beat={beat} alert={critical > 0} flare={flare} calm
+        <MambaGlobe busy={busy} beat={beat} alert={typeof critical === "number" && critical > 0} flare={flare} calm
                     className="aspect-square h-full max-h-[420px] min-h-0 max-w-full" />
         {noticed && Date.now() - noticed.at < 10 * 60_000 && (
           <p className="absolute top-2 flex items-center gap-1 rounded-md border border-edge-2 bg-panel px-2.5 py-0.5 text-[12px] text-text/85">

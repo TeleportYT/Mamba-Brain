@@ -22,7 +22,7 @@ from app.ingestion.smb_watcher import index_once
 from app.models import AlertSource, JobRun, WatcherJob
 
 
-async def _poll(source: AlertSource, what: str, obs: list[triage.Observation]) -> str:
+async def _poll(source: AlertSource, what: str, obs: list[triage.Observation], unread=None) -> str:
     """Apply one poll and describe it in plain words: what is active, what changed, and why something
     is held back (pending confirmation or suppressed as flapping)."""
     from app.config import get_settings
@@ -35,7 +35,7 @@ async def _poll(source: AlertSource, what: str, obs: list[triage.Observation]) -
         with r.timed("Verify against earlier polls (noise filter)",
                      f"verified after {cfg.flap_confirm_polls} polls in a row; suppressed when it flaps more than "
                      f"{cfg.flap_max_transitions} times in {cfg.flap_window_minutes} min") as st:
-            stats = await triage.ingest(s, source, obs)
+            stats = await triage.ingest(s, source, obs, unread=unread)
             st["count"] = len(obs)
         r.stats = dict(stats)
         rows = (await s.exec(select(Alert).where(Alert.source == source))).all()
@@ -89,6 +89,10 @@ async def _poll(source: AlertSource, what: str, obs: list[triage.Observation]) -
     why = (f" Suppressed means it went up and down more than {cfg.flap_max_transitions} times in "
            f"{cfg.flap_window_minutes} min; it stays out of the Critical panel until it settles."
            if active["suppressed"] or counts["now suppressed"] else "")
+    kept = stats.get("unconfirmed", 0)
+    if kept:
+        why += (f" {plural(kept, 'alert')} of an unreachable site kept as they were (not marked cleared: "
+                "the site could not be read).")
     return f"{head} {tail}{why}"
 
 
@@ -107,7 +111,8 @@ async def aci_critical() -> str:
             st["count"] = len(obs)
             st["detail"] = ", ".join(f"{site}: {per_site.get(site if site else 'main', 0)}"
                                      for site in (apic.sites or [""]) if site not in apic.errors) or "no site answered"
-        res = await _poll(AlertSource.aci, "ACI fault", obs)
+        res = await _poll(AlertSource.aci, "ACI fault", obs,
+                          unread=triage.unread_sites("aci:", apic.errors, apic.multi, apic.sites))
         async with session_scope() as s:
             with r.timed("Look up APIC changes just before each cleared incident (often the fix)") as st:
                 st["count"] = await history.enrich(s, apic)
@@ -131,7 +136,15 @@ async def avi_critical() -> str:
             st["count"] = len(obs)
     finally:
         await avi.aclose()
-    return await _poll(AlertSource.avi, "Avi virtual-service problem", obs)
+    res = await _poll(AlertSource.avi, "Avi virtual-service problem", obs,
+                      unread=triage.unread_sites("avi:", avi.errors, avi.multi, avi.sites))
+    for site, err in avi.errors.items():
+        r.step(f"Avi site {site} unreachable", err, ok=False)
+        r.finding(severity="major", title=f"Avi site {site} could not be read", site=site, category="avi",
+                  change="unreachable", detail=err, evidence={"error": err})
+    if avi.errors:
+        res += " Unreachable: " + "; ".join(f"{k} ({v})" for k, v in avi.errors.items()) + "."
+    return res
 
 
 async def grafana_critical() -> str:
