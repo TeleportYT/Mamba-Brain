@@ -21,9 +21,11 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger("mamba.config")
+_INLINE_COMMENT = re.compile(r"\s+#.*$", re.S)
 
 
 class Settings(BaseSettings):
@@ -221,6 +223,25 @@ class Settings(BaseSettings):
     schedule_keep_runs: int = 30
     job_keep_runs: int = 50              # run history (steps + findings) kept per job in the Jobs panel
     seed_demo_history: bool = False  # simulator rehearsal: synthetic past incidents (always on in demo mode)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_inline_comments(cls, data: Any) -> Any:
+        """`VAR=value   # note` must mean `value`, whichever tool passed the .env on (handoff F4): Docker
+        Compose versions differ on inline comments, and .env.example is written with them."""
+        if isinstance(data, dict):
+            return {k: _INLINE_COMMENT.sub("", v) if isinstance(v, str) and not v.startswith(("'", '"')) else v
+                    for k, v in data.items()}
+        return data
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def _llm_v1(cls, v: str) -> str:
+        """An OpenAI-compatible base URL given as just the host (https://ai.dc.local) gets /v1 (handoff F9)."""
+        v = v.strip()
+        if v and httpx.URL(v).path in ("", "/"):
+            return v.rstrip("/") + "/v1"
+        return v
 
     @property
     def sqlalchemy_url(self) -> str:

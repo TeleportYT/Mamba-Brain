@@ -7,7 +7,7 @@
 #   offline/bao-put.sh apic      username=mamba-ro cert_name=mamba private_key_pem=@/root/mamba-ro.key
 #   offline/bao-put.sh apic/DC2  username=mamba-ro cert_name=mamba private_key_pem=@/root/mamba-ro-dc2.key
 #   offline/bao-put.sh avi       username=mamba-ro password=-
-#   offline/bao-put.sh grafana   token=-
+#   offline/bao-put.sh grafana   token=-                       (or: username=mamba-ro password=-)
 #   offline/bao-put.sh llm       api_key=-
 #
 # key=-      asks for the value (not echoed, not in shell history). Use it for every password and token.
@@ -33,9 +33,12 @@ for kv in "$@"; do
   if [[ "$v" == "-" ]]; then
     read -rsp "  $NAME $k: " v; echo
     [[ -n "$v" ]] || { echo "empty value for $k" >&2; exit 2; }
+  elif [[ -z "$v" ]]; then
+    echo "empty value for $k (use $k=- to type it)" >&2; exit 2
   elif [[ "$v" == @* ]]; then
     f="${v#@}"; [[ -r "$f" ]] || { echo "cannot read $f" >&2; exit 2; }
     v="$(cat "$f"; printf x)"; v="${v%x}"   # keep the trailing newline PEM files end with
+    [[ -n "${v//[[:space:]]/}" ]] || { echo "$f is empty: refusing to store an empty $k" >&2; exit 2; }
   fi
   JSON+="$SEP$(json_str "$k"):$(json_str "$v")"; SEP=","; KEYS+=("$k")
 done

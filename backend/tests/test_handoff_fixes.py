@@ -200,3 +200,32 @@ async def test_index_once_keeps_docs_under_failed_folder(monkeypatch):
 
 def test_fileinfo_shape():  # guards the fake against drift in FileInfo
     assert FileInfo("x", 1, datetime.now(UTC)).size == 1
+
+
+# F4 / F9: settings
+def test_settings_strip_inline_comments_and_add_v1(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("MAMBA_LLM_MODEL", "glm      # LiteLLM alias")
+    monkeypatch.setenv("MAMBA_LLM_FAST_MODEL", "     # optional")
+    monkeypatch.setenv("MAMBA_SMB_SHARE", '"docs # not a comment"')
+    monkeypatch.setenv("MAMBA_LLM_BASE_URL", "https://ai.dc.local/   # gateway")
+    s = Settings(_env_file=None)
+    assert (s.llm_model, s.llm_fast_model, s.llm_base_url) == ("glm", "", "https://ai.dc.local/v1")
+    assert "#" in s.smb_share  # quoted values are left alone
+    monkeypatch.setenv("MAMBA_LLM_BASE_URL", "https://gw.dc.local/openai/v1")
+    assert Settings(_env_file=None).llm_base_url == "https://gw.dc.local/openai/v1"
+
+
+# F8: bao-put refuses an empty @file
+def test_bao_put_refuses_empty_file(tmp_path):
+    import subprocess
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[2] / "offline" / "bao-put.sh"
+    empty = tmp_path / "empty.key"
+    empty.write_text("\n")
+    r = subprocess.run(["bash", str(script), "apic", f"private_key_pem=@{empty}"], capture_output=True, text=True)
+    assert r.returncode == 2 and "empty" in r.stderr
+    r = subprocess.run(["bash", str(script), "avi", "password="], capture_output=True, text=True)
+    assert r.returncode == 2 and "empty value" in r.stderr
