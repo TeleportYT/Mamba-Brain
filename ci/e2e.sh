@@ -132,11 +132,17 @@ def call(method, path, body=None):
         return json.loads(r.read() or b"null")
 sites = call("GET", "/api/sites")["sites"]
 names = sorted((s["kind"], s["name"]) for s in sites)
-assert names == [("apic", "DC1"), ("apic", "DC2"), ("avi", "main")], names
+assert names == [("apic", "DC1"), ("apic", "DC2"), ("avi", "AVI-DC1"), ("avi", "AVI-DC2")], names
 for s in sites:
     t = call("POST", f"/api/sites/{s['id']}/test")
     print(s["kind"], s["name"], t["status"], [st["step"] for st in t["steps"]])
     assert t["status"] == "pass", t
+# each controller is read with its own release as X-Avi-Version (22.1.6 refuses 31.1.1 and the other way round)
+for s in sites:
+    if s["kind"] == "avi":
+        t = call("POST", f"/api/sites/{s['id']}/test")
+        want = "31.1.1" if s["name"] == "AVI-DC2" else "22.1.6"
+        assert any(want in st["detail"] for st in t["steps"]), t
 avi = next(s for s in sites if s["kind"] == "avi")
 st = call("PUT", f"/api/sites/{avi['id']}/credentials", creds["avi"])  # real OpenBao: policy allows sites/* only
 assert st["from"] == "page" and st["path"] == f"secret/mamba/sites/{avi['id']}", st
@@ -160,5 +166,5 @@ done
 echo "==> read-only proof: the simulator must have seen zero write attempts"
 STATS=$(curl -sS -k --noproxy '*' https://127.0.0.1:8443/sim/stats)
 echo "$STATS" | tee "$OUT/sim-stats.json"
-python3 -c 'import json,sys; s=json.loads(sys.argv[1]); w={k:v for k,v in s.items() if k.endswith(".writes")}; assert not w, f"WRITES: {w}"; assert s.get("apic-dc2.requests"), "DC2 never queried"; assert s.get("integrations.requests"), "integration templates never queried"' "$STATS"
+python3 -c 'import json,sys; s=json.loads(sys.argv[1]); w={k:v for k,v in s.items() if k.endswith(".writes")}; assert not w, f"WRITES: {w}"; assert s.get("apic-dc2.requests"), "DC2 never queried"; assert s.get("avi-dc2.requests"), "second Avi never queried"; assert s.get("integrations.requests"), "integration templates never queried"' "$STATS"
 echo "E2E PASSED"

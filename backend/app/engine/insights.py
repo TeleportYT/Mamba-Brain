@@ -81,11 +81,18 @@ async def sample(apic: ApicFabric, avi: AviClient | None) -> list[MetricSample]:
         log.info("insights: fabric nodes not sampled: %s", exc)
     if avi is not None:
         try:
+            # one sample per Avi controller (site "" when there is only one), like the APIC counts per site
             vss = await avi.virtual_services()
-            add("avi.vs_down", {"": sum(1 for v in vss if v.oper_state.upper().endswith("DOWN"))})
+            # a controller that could not be read gets no sample (a 0 would look like a recovery)
+            sites = {v.site for v in vss} | (set(getattr(avi, "sites", None) or [])
+                                              - set(getattr(avi, "errors", None) or {}))
+            if not getattr(avi, "multi", False):
+                sites = {""}
+            add("avi.vs_down", {site: sum(1 for v in vss if v.site == site and v.oper_state.upper().endswith("DOWN"))
+                                for site in sites})
             pools = await avi.pools()
-            add("avi.pools_degraded", {"": sum(1 for p in pools if p.members_enabled and
-                                               p.servers_up < p.members_enabled)})
+            add("avi.pools_degraded", {site: sum(1 for p in pools if p.site == site and p.members_enabled and
+                                                 p.servers_up < p.members_enabled) for site in sites})
         except Exception as exc:
             log.info("insights: Avi not sampled: %s", exc)
     return out

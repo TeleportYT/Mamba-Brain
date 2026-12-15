@@ -59,10 +59,12 @@ async def take_snapshot(apic: ApicClient | ApicFabric, avi: AviClient) -> dict[s
                                                "providers": sorted(c.providers), "consumers": sorted(c.consumers)}
                       for c in contracts},
         "apic_errors": dict(apic.errors),
-        "pools": {p.uuid: {"name": p.name, "members": p.members, "members_enabled": p.members_enabled}
-                  for p in await avi.pools()},
-        "vs": {v.uuid: {"name": v.name, "vip": v.vip, "pool_ref": v.pool_ref} for v in await avi.virtual_services()},
-        "certs": {c.uuid: {"name": c.name, "cn": c.common_name, "days_left": c.days_left}
+        # "site" = the Avi controller, set only when there are several (as for APIC objects)
+        "pools": {p.uuid: {"name": p.name, "members": p.members, "members_enabled": p.members_enabled,
+                           "site": p.site} for p in await avi.pools()},
+        "vs": {v.uuid: {"name": v.name, "vip": v.vip, "pool_ref": v.pool_ref, "site": v.site}
+               for v in await avi.virtual_services()},
+        "certs": {c.uuid: {"name": c.name, "cn": c.common_name, "days_left": c.days_left, "site": c.site}
                   for c in await avi.certificates()},
         "avi_errors": dict(getattr(avi, "errors", {}) or {}),  # read last: filled by the three reads above
     }
@@ -94,7 +96,7 @@ def check_cert_expiry(snap: dict, warn_days: int) -> list[Finding]:
         if d is None or d > warn_days:
             continue
         sev = Severity.critical if d <= 14 else Severity.major
-        out.append(Finding(f"cert:{uuid}", "cert_expiry", sev, f"Avi cert {c['name']} expires in {d} days",
+        out.append(Finding(f"cert:{uuid}", "cert_expiry", sev, f"{_at(c)}Avi cert {c['name']} expires in {d} days",
                            f"CN {c['cn']}. Standard requires renewal ≥45 days before expiry.", c))
     return out
 
@@ -103,10 +105,10 @@ def check_single_member_pools(snap: dict) -> list[Finding]:
     out = []
     for uuid, p in snap["pools"].items():
         if p["members_enabled"] < 2:
-            vs = [v["name"] for v in snap["vs"].values() if v["pool_ref"].endswith(uuid)]
+            vs = [v["name"] for v in snap["vs"].values() if v["pool_ref"].endswith("/" + uuid)]
             out.append(Finding(
                 f"pool1:{uuid}", "single_member_pool", Severity.major,
-                f"Pool {p['name']} has {p['members_enabled']} enabled member(s)",
+                f"{_at(p)}Pool {p['name']} has {p['members_enabled']} enabled member(s)",
                 f"No redundancy for {', '.join(vs) or 'its virtual services'}. "
                 f"Configured members: {', '.join(p['members']) or 'none'}.", {**p, "virtual_services": vs}))
     return out
@@ -205,6 +207,13 @@ def check_fabric(snap: dict) -> list[Finding]:
     return out
 
 
+def _same(a: dict | None, b: dict | None) -> bool:
+    """Equal apart from the "site" label (Avi entries gained it in 0.3.2; that alone is not a change)."""
+    if a is None or b is None:
+        return a is b
+    return {k: v for k, v in a.items() if k != "site"} == {k: v for k, v in b.items() if k != "site"}
+
+
 def check_drift(prev: dict | None, snap: dict) -> list[Finding]:
     """Config that changed since the previous nightly snapshot."""
     if not prev:
@@ -214,7 +223,7 @@ def check_drift(prev: dict | None, snap: dict) -> list[Finding]:
         before, after = prev.get(section, {}), snap.get(section, {})
         unread = _unread_keys(prev, snap, section)
         for key in sorted(set(before) | set(after)):
-            if before.get(key) == after.get(key) or unread(key):
+            if _same(before.get(key), after.get(key)) or unread(key):
                 continue
             name = (after.get(key) or before.get(key) or {}).get("name", key)
             change = "added" if key not in before else "removed" if key not in after else "modified"

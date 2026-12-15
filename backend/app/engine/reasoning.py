@@ -772,10 +772,10 @@ class Reasoner:
             for vs in vss[:MAX_ROWS]:
                 p = by_ref.get(vs.pool_ref)
                 out.append(self._add(
-                    "live", f"Avi VS {vs.name}",
+                    "live", f"Avi VS {vs.name}{' @' + vs.site if vs.site else ''}",
                     f"state={vs.oper_state} health={vs.health} vip={vs.vip} reasons={vs.reasons} "
                     f"pool={p.name if p else '?'} members={p.members if p else '?'} up={p.servers_up if p else '?'}",
-                    system="avi", uuid=vs.uuid, members=len(p.members) if p else None,
+                    system="avi", uuid=vs.uuid, site=vs.site, members=len(p.members) if p else None,
                     up=p.servers_up if p else None))
             if len(vss) > MAX_ROWS:
                 out.append(self._add("live", "Avi virtual services (more)", f"{len(vss) - MAX_ROWS} more match.",
@@ -786,9 +786,10 @@ class Reasoner:
             wanted = {v.lower() for v in pool_names or []}
             ps = [p for p in pools if (p.name.lower() in wanted if wanted else _has(p.name, pool_contains or ""))]
             for p in ps[:MAX_ROWS]:
-                out.append(self._add("live", f"Avi pool {p.name}",
+                out.append(self._add("live", f"Avi pool {p.name}{' @' + p.site if p.site else ''}",
                                      f"members={p.members} enabled={p.members_enabled} up={p.servers_up} "
-                                     f"state={p.oper_state}", system="avi", uuid=p.uuid, members=len(p.members),
+                                     f"state={p.oper_state}", system="avi", uuid=p.uuid, site=p.site,
+                                     members=len(p.members),
                                      up=p.servers_up))
             if not ps:
                 out.append(self._add("live", "Avi pools", "none match", system="avi"))
@@ -799,7 +800,8 @@ class Reasoner:
                  if c.days_left is not None and c.days_left <= within_days
                  and (_has(c.name, name_contains) or _has(c.common_name, name_contains))]
         certs.sort(key=lambda c: c.days_left)
-        body = "\n".join(f"{c.name} cn={c.common_name} days_left={c.days_left}" for c in certs[:MAX_ROWS])
+        body = "\n".join(f"{'[' + c.site + '] ' if c.site else ''}{c.name} cn={c.common_name} days_left={c.days_left}"
+                         for c in certs[:MAX_ROWS])
         return [self._add("live", f"Avi certificates expiring within {within_days} days",
                           body or "none", system="avi")]
 

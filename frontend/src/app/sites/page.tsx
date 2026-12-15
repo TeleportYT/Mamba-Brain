@@ -332,8 +332,8 @@ function SiteDialog({ kind, site, demo, onClose, onSaved }: {
                 <Field label="Tenant (optional)" hint="Empty = all tenants (*).">
                   <input className={input} value={tenant} onChange={(e) => setTenant(e.target.value)} placeholder="*" />
                 </Field>
-                <Field label="API version (optional)" hint="Empty = the install default.">
-                  <input className={input} value={apiVersion} onChange={(e) => setApiVersion(e.target.value)} placeholder="22.1.6" />
+                <Field label="API version (optional)" hint="Empty = read from the controller, so controllers on different releases each get their own. Set it only to pin one.">
+                  <input className={input} value={apiVersion} onChange={(e) => setApiVersion(e.target.value)} placeholder="auto" />
                 </Field>
               </div>
             )}

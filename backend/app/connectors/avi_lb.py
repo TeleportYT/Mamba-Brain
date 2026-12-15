@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -63,10 +65,51 @@ class Certificate:
         return (self.not_after - datetime.now(UTC)).days
 
 
+# Detected X-Avi-Version per controller URL: (detected at, version). Controllers are upgraded rarely; an hour
+# keeps the cost at one GET per controller per hour and picks up an upgrade without a restart.
+_DETECTED: dict[str, tuple[float, str]] = {}
+DETECT_TTL_S = 3600
+
+
+def api_version_for(controller: str, configured: str) -> str:
+    """The X-Avi-Version to send. Avi refuses a version newer than the controller runs, and a 22.1 controller
+    reads a 31.x header as an error, so with several controllers on different releases one fixed value can't
+    fit all. Sending the controller's own version is always accepted and returns its newest shapes."""
+    m = re.match(r"\d+\.\d+\.\d+", controller or "")
+    return m.group(0) if m else configured
+
+
 class AviClient:
-    def __init__(self, client: ReadOnlyClient, site: str = ""):
+    def __init__(self, client: ReadOnlyClient, site: str = "", *, auto_version: str = "", url: str = ""):
         self._c = client
         self.site = site
+        # auto_version = the fallback X-Avi-Version when detection fails; "" = a fixed version is already set
+        self._auto = auto_version
+        self._url = url
+        self.api_version = ""
+
+    async def _ready(self) -> None:
+        """Detect the controller version once (cached per URL) and send it as X-Avi-Version from then on."""
+        if not self._auto or self.api_version:
+            return
+        hit = _DETECTED.get(self._url)
+        if hit and time.monotonic() - hit[0] < DETECT_TTL_S:
+            v = hit[1]
+        else:
+            try:
+                v = api_version_for(await self._controller_version(), self._auto)
+            except Exception as exc:  # not fatal: fall back to MAMBA_AVI_API_VERSION, the old behaviour
+                log.warning("Avi %s: version not detected (%s); using X-Avi-Version %s",
+                            self.site or self._url, exc, self._auto)
+                v = self._auto
+            else:
+                _DETECTED[self._url] = (time.monotonic(), v)
+        self.api_version = v
+        self._c.set_header("X-Avi-Version", v)
+
+    async def _controller_version(self) -> str:
+        data = await self._c.get_json("/api/initial-data")
+        return str(((data or {}).get("version") or {}).get("Version", ""))
 
     @classmethod
     def from_settings(cls) -> AviFleet:
@@ -80,21 +123,33 @@ class AviClient:
 
         s = get_settings()
         opts = cfg.options or {}
-        headers = {"X-Avi-Version": str(opts.get("api_version") or s.avi_api_version),
-                   "X-Avi-Tenant": str(opts.get("tenant") or s.avi_tenant)}
+        # A version typed on the Sites page is sent as is; empty or "auto" = ask the controller (each
+        # controller may run a different release), falling back to MAMBA_AVI_API_VERSION.
+        fixed = str(opts.get("api_version") or "").strip()
+        if fixed.lower() == "auto":
+            fixed = ""
+        headers = {"X-Avi-Tenant": str(opts.get("tenant") or s.avi_tenant)}
+        if fixed:
+            headers["X-Avi-Version"] = fixed
+        auto = "" if fixed else s.avi_api_version
+        url = cfg.url or "https://avi.demo"
         if s.demo_mode:
-            return cls(ReadOnlyClient("avi", cfg.url or "https://avi.demo", headers=headers,
-                                      transport=fixtures.mock(fixtures.avi_handler)), cfg.name)
-        sec = sites.credentials(cfg)
-        return cls(ReadOnlyClient("avi", cfg.url, headers=headers, auth=(sec["username"], sec["password"]),
-                                  verify=sites.verify(cfg)), cfg.name)
+            c = cls(ReadOnlyClient("avi", url, headers=headers, transport=fixtures.mock(fixtures.avi_handler)),
+                    cfg.name, auto_version=auto, url=url)
+        else:
+            sec = sites.credentials(cfg)
+            c = cls(ReadOnlyClient("avi", cfg.url, headers=headers, auth=(sec["username"], sec["password"]),
+                                   verify=sites.verify(cfg)), cfg.name, auto_version=auto, url=url)
+        c.api_version = fixed
+        return c
 
     async def version(self) -> str:
         """Controller software version, e.g. '22.1.6' (GET /api/initial-data)."""
-        data = await self._c.get_json("/api/initial-data")
-        return str(((data or {}).get("version") or {}).get("Version", ""))
+        await self._ready()
+        return await self._controller_version()
 
     async def virtual_services(self) -> list[VirtualService]:
+        await self._ready()
         out = []
         async for vs in self._c.get_paged("/api/virtualservice-inventory",
                                           {"include_name": "true", "page_size": 200}):
@@ -114,6 +169,7 @@ class AviClient:
         On Avi 22.1.x the inventory has no `config.servers`, so reading members from it made every pool look
         empty (handoff F6). The inventory's own server list is still used if a pool is missing from /api/pool.
         """
+        await self._ready()
         servers_by_uuid: dict[str, list] = {}
         async for p in self._c.get_paged("/api/pool", {"fields": "uuid,name,servers", "page_size": 200}):
             servers_by_uuid[p.get("uuid", "")] = p.get("servers") or []
@@ -132,6 +188,7 @@ class AviClient:
         return out
 
     async def certificates(self) -> list[Certificate]:
+        await self._ready()
         out = []
         async for c in self._c.get_paged("/api/sslkeyandcertificate",
                                          {"fields": "name,certificate", "page_size": 200}):
@@ -149,6 +206,7 @@ class AviClient:
 
     async def vs_metric(self, vs_uuid: str, metric_id: str = "l4_client.avg_bandwidth",
                         step: int = 300, limit: int = 12) -> list[dict]:
+        await self._ready()
         data = await self._c.get_json(f"/api/analytics/metrics/virtualservice/{vs_uuid}",
                                       {"metric_id": metric_id, "step": step, "limit": limit})
         series = data.get("series", [])
