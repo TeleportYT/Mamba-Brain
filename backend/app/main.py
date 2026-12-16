@@ -60,6 +60,9 @@ async def lifespan(app: FastAPI):
         yield
     warm.cancel()
     refresher.cancel()
+    # Let the cancelled tasks finish while the loop still runs: a task cancelled in the middle of a database call
+    # and left for loop shutdown can hang it (seen with aiosqlite).
+    await asyncio.gather(warm, refresher, return_exceptions=True)
 
 
 app = FastAPI(title="Mamba Brain", version="0.1.0", lifespan=lifespan)
