@@ -134,8 +134,13 @@ export interface Incident {
   alerts: { id: number; severity: Severity; source: string; title: string; object: string; started: string }[];
   anchors: string[]; started: string; triggers: IncidentTrigger[]; correlated: boolean;
 }
+/** One indexed document on the Brain page. source/folders/xyz are missing on older backends. */
+export interface BrainDoc {
+  id: number; title: string; doc_type: string; language: string; chunks: number; indexed_at: string; error: string;
+  source?: string; folders?: string[]; xyz?: number[] | null;
+}
 export interface BrainMap {
-  documents: { id: number; title: string; doc_type: string; language: string; chunks: number; indexed_at: string; error: string }[];
+  documents: BrainDoc[];
   total_chunks: number;
   points: { doc: number; x: number; y: number; z: number }[];
   embedder: string; dims: number; retrieval_k: number; llm: string;

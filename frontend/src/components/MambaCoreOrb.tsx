@@ -52,17 +52,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
         </div>
       )}
 
-      {!compact && (
-      <div className="grid w-full shrink-0 grid-cols-2 gap-3 min-[1500px]:grid-cols-4 min-[1200px]:[@media(max-height:900px)]:grid-cols-4 [@media(max-height:900px)]:gap-2 max-[1199px]:[@media(max-height:800px)]:hidden">
-        <Stat icon={Timer} label="Jobs" value={`${jobs.filter((j) => j.enabled).length} active`} sub={running.length ? `${running.length} running now` : "0 running"} spin={running.length > 0} />
-        <Stat icon={Laptop} label="PC agents" value={`${status?.mcp_clients.length ?? 0} connected`}
-              sub={[...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "Claude Code / Desktop via MCP"} />
-        <Stat icon={BookOpen} label="Knowledge" value={`${status?.indexed_docs ?? 0} documents`}
-              sub={Object.entries(status?.docs_by_type ?? {}).map(([k, v]) => `${v} ${k}`).join(", ")} />
-        <Stat icon={Inbox} label="Memory" value={`${status?.pending_memory ?? 0} item${status?.pending_memory === 1 ? "" : "s"}`}
-              sub="pending team verification" warn={(status?.pending_memory ?? 0) > 0} />
-      </div>
-      )}
+      {!compact && <FactStrip status={status} running={running} />}
 
       {!compact && <ObservationLog trace={trace} status={status} />}
     </div>
@@ -110,15 +100,34 @@ function lastJobRun(status: BrainStatus | null): string | null {
   return runs.sort().at(-1) ?? null;
 }
 
-function Stat({ icon: Icon, label, value, sub, warn, spin }: { icon: typeof Timer; label: string; value: string; sub?: string; warn?: boolean; spin?: boolean }) {
+/** Four quiet facts in one line instead of four boxes: jobs, PC agents, documents, items to review. */
+function FactStrip({ status, running }: { status: BrainStatus | null; running: string[] }) {
+  const jobs = (status?.jobs ?? []).filter((j) => j.enabled).length;
+  const sync = status?.jobs.find((j) => j.id === "smb_index");
+  const syncBad = sync?.last_status?.startsWith("error");
+  const pc = status?.mcp_clients.length ?? 0;
+  const review = status?.pending_memory ?? 0;
+  const facts: { icon: typeof Timer; value: string; label: string; title: string; tone?: string }[] = [
+    { icon: Timer, value: running.length ? `${running.length} running` : String(jobs), label: running.length ? `of ${jobs} jobs` : "jobs active",
+      title: running.length ? `running now: ${running.join(", ")}` : "scheduled checks that are switched on" },
+    { icon: BookOpen, value: (status?.indexed_docs ?? 0).toLocaleString(), label: "documents",
+      title: sync ? `docs sync ${syncBad ? "failing: " + sync.last_status : sync.last_run ? "healthy, " + timeAgo(sync.last_run) : "not run yet"}` : "",
+      tone: syncBad ? "text-crit" : undefined },
+    { icon: Laptop, value: String(pc), label: pc === 1 ? "PC agent" : "PC agents",
+      title: [...new Set((status?.mcp_clients ?? []).map((c) => c.user))].join(", ") || "Claude Code / Desktop connected via MCP" },
+    { icon: Inbox, value: String(review), label: "to review", title: "team insights waiting for approval", tone: review ? "text-major" : undefined },
+  ];
   return (
-    <div className="relative min-w-0 rounded-lg border border-edge bg-panel px-3.5 py-2">
-      <div className="flex items-center gap-1.5 text-[12px] text-muted">
-        <Icon size={12} /><span className="wrap-break-word">{label}</span>
-        {spin && <Loader2 size={13} className="ms-auto animate-spin text-muted" />}
-      </div>
-      <div className={cn("mt-0.5 wrap-break-word text-[16px] font-semibold tabular-nums leading-6", warn ? "text-major" : "text-text")}>{value}</div>
-      {sub && <div className="wrap-break-word text-[12px] text-muted [@media(max-height:900px)]:hidden" title={sub}>{sub}</div>}
+    <div className="grid w-full shrink-0 grid-cols-4 divide-x divide-edge rounded-lg border border-edge bg-panel [@media(max-height:760px)]:hidden">
+      {facts.map((f) => (
+        <div key={f.label} className="flex min-w-0 items-center gap-2 px-3 py-2" title={f.title}>
+          <f.icon size={14} className="shrink-0 text-muted" />
+          <span className="min-w-0 wrap-break-word text-[13px] leading-tight">
+            <span className={cn("font-semibold tabular-nums", f.tone ?? "text-text")}>{f.value}</span>{" "}
+            <span className="text-muted">{f.label}</span>
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

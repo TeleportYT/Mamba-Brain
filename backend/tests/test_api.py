@@ -105,8 +105,34 @@ def test_brain_map():
         assert {"documents", "points", "tools", "connectors", "total_chunks", "memory_approved"} <= m.keys()
         assert any(t["name"] == "search_team_docs" for t in m["tools"])
         assert all("://" not in x["host"] for x in m["connectors"])  # hosts only, never full URLs
+        # every document says where it lives, so the map can group by folder instead of drawing each chunk
+        for d in m["documents"]:
+            assert isinstance(d["source"], str) and d["source"]
+            assert isinstance(d["folders"], list)
+            assert d["xyz"] is None or len(d["xyz"]) == 3
     with _client() as anon:  # fresh client: no session cookie
         assert anon.get("/api/brain/map").status_code == 401
+
+
+def test_brain_map_places_documents_by_source_and_folder():
+    from types import SimpleNamespace
+
+    from app.api.brain_map import _layout, _placer
+    from app.config import get_settings
+
+    pack = get_settings().knowledge_pack_dir.rstrip("/")
+    share = SimpleNamespace(name="NetEng share", kind="smb", server="files", share="Docs", include=[], exclude=[])
+    place = _placer([share])
+    assert place(r"\\files\Docs\ACI\DC1\leaf.docx", "docx") == ("NetEng share", ["ACI", "DC1"])
+    assert place(r"\\FILES\docs\top.docx", "docx") == ("NetEng share", [])  # SMB paths compare without case
+    assert place(f"{pack}/runbooks/bgp.md", "md") == ("Knowledge pack", ["runbooks"])
+    assert place("anything", "memory") == ("Team memory", [])
+    assert place("/elsewhere/Avi/pool.txt", "txt") == ("Other", ["Avi"])
+    # documents land in the same space as the sampled chunks, scaled into [-1, 1]
+    vecs = [[float((i * 7 + j) % 5) for j in range(8)] for i in range(10)]
+    pts, docs = _layout(vecs, {1: vecs[0], 2: vecs[5]})
+    assert len(pts) == 10 and set(docs) == {1, 2}
+    assert all(-1 <= c <= 1 for p in [*pts, *docs.values()] for c in p)
 
 
 def test_citation_opens_the_exact_passage():

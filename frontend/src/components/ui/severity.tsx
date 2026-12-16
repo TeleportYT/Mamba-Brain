@@ -11,18 +11,14 @@ export const sevKey = (s: string): Sev => (s === "warning" ? "minor" : (SEV_ORDE
 const VAR: Record<Sev, string> = { critical: "crit", major: "major", minor: "warn", info: "info" };
 export const sevVar = (s: string) => `var(--color-${VAR[sevKey(s)]})`;
 
-const PILL: Record<Sev, string> = {
-  critical: "border-crit/35 bg-crit/12 text-crit",
-  major: "border-major/35 bg-major/12 text-major",
-  minor: "border-warn/35 bg-warn/10 text-warn",
-  info: "border-info/30 bg-info/10 text-info",
-};
+// Colour lives in the dot and the stripe only: text stays calm, nothing is filled or boxed in colour.
+const TEXT: Record<Sev, string> = { critical: "text-crit", major: "text-major", minor: "text-warn", info: "text-muted" };
 const LABEL: Record<Sev, string> = { critical: "Critical", major: "Major", minor: "Minor", info: "Info" };
 
 export function SevPill({ severity, className }: { severity: string; className?: string }) {
   const k = sevKey(severity);
   return (
-    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-px text-[11px] font-medium leading-4", PILL[k], className)}>
+    <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium leading-4", TEXT[k], className)}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: sevVar(k) }} />{LABEL[k]}
     </span>
   );
@@ -37,8 +33,9 @@ export function SevCounts({ counts, active, onToggle }: { counts: Partial<Record
       {shown.map((s) => (
         <button key={s} type="button" onClick={() => onToggle(active === s ? null : s)}
                 title={active === s ? "Show all" : `Show only ${LABEL[s].toLowerCase()}`}
-                className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px] tabular-nums transition-colors",
-                  active === s ? PILL[s] : active ? "border-edge text-muted/60 hover:text-muted" : cn(PILL[s], "hover:brightness-125"))}>
+                aria-pressed={active === s}
+                className={cn("inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[12.5px] tabular-nums transition-colors",
+                  active === s ? "border-edge-2 bg-panel-2 text-text" : active ? "border-transparent text-muted/60 hover:text-muted" : "border-edge text-text/85 hover:border-edge-2 hover:text-text")}>
           <span className="h-1.5 w-1.5 rounded-full" style={{ background: sevVar(s) }} />
           <span className="font-semibold">{counts[s]}</span> {LABEL[s].toLowerCase()}
         </button>
@@ -47,13 +44,12 @@ export function SevCounts({ counts, active, onToggle }: { counts: Partial<Record
   );
 }
 
-/** Card surface tinted by severity: a stripe on the start edge and a faint flat tint of the same colour. */
+/** Card surface for a severity: a neutral card with a thin stripe of the colour on its start edge. */
 export function sevSurface(severity: string): React.CSSProperties {
-  const c = sevVar(severity);
   return {
-    ["--stripe" as string]: c,
-    background: `color-mix(in srgb, ${c} 6%, var(--color-panel-2))`,
-    borderColor: `color-mix(in srgb, ${c} 22%, var(--color-edge))`,
+    ["--stripe" as string]: sevVar(severity),
+    background: "var(--color-panel-2)",
+    borderColor: "var(--color-edge)",
   };
 }
 

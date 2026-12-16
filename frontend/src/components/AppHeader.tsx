@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen, Brain as BrainIcon, CalendarClock, ClipboardList, Clock3, FolderTree, GitPullRequestArrow, Inbox, Laptop, LayoutDashboard, LogOut, Network, Radio, ShieldCheck, User as UserIcon,
+  BookOpen, CalendarClock, ClipboardList, GitPullRequestArrow, Inbox, Laptop, LogOut, User as UserIcon,
 } from "lucide-react";
 import { api, setToken, type BrainStatus, type User } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -37,9 +37,9 @@ export function AppHeader({ page, user, status, onOpen }: {
   // warm both pages so switching between them doesn't stall on a cold compile/fetch
   useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); router.prefetch("/sources"); }, [router]);
   useEffect(() => {
-    const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false }));
+    const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" }));
     tick();
-    const t = setInterval(tick, 1000);
+    const t = setInterval(tick, 10_000);
     return () => clearInterval(t);
   }, []);
 
@@ -47,55 +47,87 @@ export function AppHeader({ page, user, status, onOpen }: {
   const failing = (status?.jobs ?? []).filter((j) => j.enabled && j.last_status?.startsWith("error"));
   const open = (d: DrawerKey) => (onOpen ? onOpen(d) : router.push(`/?open=${d}`));
 
+  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as HTMLElement).closest("[data-user-menu]")) setMenu(false);
+    };
+    window.addEventListener("mousedown", close); window.addEventListener("keydown", close);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", close); };
+  }, [menu]);
+  const initials = (user?.display_name ?? "").split(/[\s._\\-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join("") || "·";
+
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-edge bg-panel px-5">
+    <header className="flex h-14 shrink-0 items-center gap-4 border-b border-edge bg-panel px-5">
       <Link href="/" className="flex shrink-0 items-center gap-2.5">
         <WatcherMark />
         <span className="text-[15px] font-semibold text-text">The Watcher</span>
-        <span className="hidden text-[13px] text-muted sm:inline">Mamba L3</span>
+        <span className="hidden text-[13px] text-muted min-[1500px]:inline">Mamba L3</span>
       </Link>
-      <div className="hidden shrink-0 items-center gap-1.5 md:flex">
-        <Pill>Read-only</Pill>
-        {status?.demo_mode && <Pill>Demo</Pill>}
-      </div>
+      {status?.demo_mode && <span className="hidden md:inline"><Pill>Demo</Pill></span>}
 
-      <nav className="mx-auto flex shrink-0 items-center gap-0.5">
-        {page === "control"
-          ? <NavItem icon={BrainIcon} label="Brain" onClick={() => router.push("/brain")} />
-          : <NavItem icon={LayoutDashboard} label="Mission Control" onClick={() => router.push("/")} />}
+      {/* pages: where you are */}
+      <nav className="flex h-full shrink-0 items-stretch gap-1" aria-label="Pages">
+        <PageTab label="Mission Control" active={page === "control"} onClick={() => router.push("/")} />
+        <PageTab label="Brain" active={page === "brain"} onClick={() => router.push("/brain")} />
+        <PageTab label="Sources" active={page === "sources"} count={status?.pending_review || undefined} onClick={() => router.push("/sources")} />
+        <PageTab label="Sites" active={page === "sites"} onClick={() => router.push("/sites")} />
+        <PageTab label="Access" active={page === "access"} onClick={() => router.push("/access")} />
+      </nav>
+
+      {/* panels that open over the page: what you do */}
+      <nav className="ms-auto flex shrink-0 items-center gap-0.5" aria-label="Panels">
         {NAV.map((n) => (
           <NavItem key={n.key} icon={n.icon} label={n.label} onClick={() => open(n.key)}
                    count={n.key === "memory" ? status?.pending_memory : undefined} />
         ))}
-        {/* setup pages: icon only until there is room, so the header stays one row at 1366 */}
-        <NavItem icon={FolderTree} label="Sources" wide active={page === "sources"} count={status?.pending_review || undefined}
-                 onClick={() => router.push("/sources")} />
-        <NavItem icon={Network} label="Sites" wide active={page === "sites"} onClick={() => router.push("/sites")} />
-        <NavItem icon={ShieldCheck} label="Access" wide active={page === "access"} onClick={() => router.push("/access")} />
       </nav>
 
-      <div className="flex shrink-0 items-center gap-3 text-[13px] text-text/85">
-        <span className="hidden items-center gap-1.5 font-mono tabular-nums min-[1500px]:flex" suppressHydrationWarning>
-          <Clock3 size={14} className="text-muted" />{clock}
-        </span>
-        <Sep className="hidden min-[1500px]:block" />
-        <span className="flex max-w-44 items-center gap-1.5 truncate" title={user ? `${user.display_name} (${user.role})` : ""}>
-          <UserIcon size={14} className="shrink-0 text-muted" />
-          <span className="hidden truncate min-[1700px]:inline">{user?.display_name ?? "…"} <span className="text-muted">({user?.role ?? "…"})</span></span>
-        </span>
-        <Sep />
-        <span className={cn("flex items-center gap-1.5", failing.length && "text-crit")}
+      <div className="flex shrink-0 items-center gap-3 border-s border-edge ps-4 text-[13px] text-text/85">
+        <span className={cn("flex items-center gap-1.5", failing.length ? "text-crit" : "text-muted")}
               title={failing.length ? failing.map((j) => `${j.description}: ${j.last_status}`).join("\n") : "every scheduled read answered on its last run"}>
-          <Radio size={14} className={failing.length ? "" : "text-muted"} />
-          <span className="hidden min-[1800px]:inline">{status ? (failing.length ? `${failing.length} source${failing.length > 1 ? "s" : ""} failing` : "Sources connected") : "…"}</span>
+          <span className={cn("h-1.5 w-1.5 rounded-full", !status ? "bg-muted/50" : failing.length ? "bg-crit" : "bg-ok")} />
+          <span className={cn(!failing.length && "hidden min-[1500px]:inline")}>
+            {status ? (failing.length ? `${failing.length} source${failing.length > 1 ? "s" : ""} failing` : "Systems answering") : "…"}
+          </span>
         </span>
-        <Sep />
-        <button className="flex items-center gap-1.5 text-text/85 transition-colors hover:text-text" title="Sign out"
-                onClick={async () => { await api.logout().catch(() => {}); setToken(null); router.replace("/login"); }}>
-          <LogOut size={14} className="text-muted" /><span className="hidden min-[1500px]:inline">Sign Out</span>
-        </button>
+        <span className="hidden font-mono tabular-nums text-muted min-[1500px]:inline" suppressHydrationWarning title="local time">{clock}</span>
+        <div className="relative" data-user-menu>
+          <button type="button" onClick={() => setMenu((m) => !m)} aria-haspopup="menu" aria-expanded={menu}
+                  title={user ? `${user.display_name} (${user.role})` : ""}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-edge-2 bg-panel-2 text-[11.5px] font-semibold text-text/90 transition-colors hover:border-muted/60">
+            {user ? initials : <UserIcon size={14} className="text-muted" />}
+          </button>
+          {menu && (
+            <div role="menu" className="absolute end-0 top-10 z-50 w-56 rounded-md border border-edge-2 bg-panel-2 p-1 shadow-lg shadow-black/40">
+              <div className="px-2.5 py-2">
+                <div className="wrap-break-word text-[13.5px] text-text">{user?.display_name ?? "…"}</div>
+                <div className="text-[12px] capitalize text-muted">{user?.role ?? ""} · read-only access to systems</div>
+              </div>
+              <div className="my-1 border-t border-edge" />
+              <button type="button" role="menuitem"
+                      className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-start text-[13px] text-text/85 hover:bg-panel hover:text-text"
+                      onClick={async () => { await api.logout().catch(() => {}); setToken(null); router.replace("/login"); }}>
+                <LogOut size={14} className="text-muted rtl:rotate-180" />Sign out
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </header>
+  );
+}
+
+function PageTab({ label, active, count, onClick }: { label: string; active: boolean; count?: number; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-current={active ? "page" : undefined}
+            className={cn("relative flex items-center gap-1.5 px-2.5 text-[13.5px] transition-colors",
+              active ? "text-text" : "text-muted hover:text-text")}>
+      {label}
+      {count ? <span className="min-w-4 rounded-full bg-major/90 px-1 text-center font-mono text-[10px] leading-4 text-black">{count}</span> : null}
+      <span className={cn("absolute inset-x-2 -bottom-px h-0.5 rounded-full", active ? "bg-accent" : "bg-transparent")} />
+    </button>
   );
 }
 
@@ -113,9 +145,9 @@ function NavItem({ icon: Icon, label, count, active = false, wide = false, onCli
             className={cn("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text/75 transition-colors hover:bg-panel-2 hover:text-text",
               active && "bg-panel-2 text-text")}>
       <Icon size={15} className="text-muted" />
-      <span className={cn("hidden", wide ? "min-[1560px]:inline" : "min-[1360px]:inline")}>{label}</span>
+      <span className={cn("hidden", wide ? "min-[1560px]:inline" : "min-[1600px]:inline")}>{label}</span>
       {count ? (
-        <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black min-[1360px]:static">{count}</span>
+        <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black min-[1600px]:static">{count}</span>
       ) : null}
     </button>
   );

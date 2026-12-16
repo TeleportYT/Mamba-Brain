@@ -130,8 +130,8 @@ function AlertCard({ a, nested = false }: { a: Alert; nested?: boolean }) {
   const src = S.label === "ACI" ? "APIC" : S.label[0] + S.label.slice(1).toLowerCase();
   const seen = a.seen_before?.[0];
   return (
-    <div id={`alert-${a.id}`} style={nested ? { ["--stripe" as string]: sevVar(a.severity) } : sevSurface(a.severity)}
-         className={cn("sev-stripe rounded-md border", nested ? "border-edge bg-panel/70" : "")}>
+    <div id={`alert-${a.id}`} style={nested ? undefined : sevSurface(a.severity)}
+         className={cn("rounded-md border", nested ? "border-edge bg-panel" : "sev-stripe")}>
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
               className="block w-full ps-4 pe-3 py-2.5 text-start">
         <span className="flex items-start gap-2">
