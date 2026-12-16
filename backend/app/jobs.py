@@ -187,7 +187,18 @@ async def smb_index() -> str:
             r.step("Waiting for approval on the Sources page (not learned yet)", count=stats.awaiting)
         if stats.rejected:
             r.step("Turned down earlier and unchanged (not learned)", count=stats.rejected)
-        r.stats = dict(stats.__dict__)
+        from app.ingestion.embedder import embedder_status, reembed_stale
+
+        with r.timed("Re-embed documents made by another search model (stored text, no re-read)") as st:
+            re_emb = await reembed_stale(s)
+            st["count"] = re_emb["documents"]
+            if re_emb["waiting"]:
+                st["detail"] = f"{re_emb['waiting']} more on the next sync"
+        emb = embedder_status(load=True)
+        if emb["fallback"]:
+            r.step("Search model bge-m3 did not load: indexing with the hash fallback (much weaker search)",
+                   emb["fallback"], ok=False)
+        r.stats = {**stats.__dict__, "reembedded": re_emb, "embedder": emb["active"]}
         docs = (await s.exec(select(Document).where(Document.indexed_at >= t0))).all() if stats.indexed else []
         failed = (await s.exec(select(Document).where(Document.error != ""))).all() if stats.failed else []
     for d in failed:
@@ -202,7 +213,10 @@ async def smb_index() -> str:
             f"{stats.unchanged} unchanged, {stats.removed} removed, {stats.failed} failed"
             + (f", {stats.protected} kept because a folder could not be listed" if stats.protected else "")
             + (f", {stats.awaiting} waiting for approval" + (f" ({stats.queued} new)" if stats.queued else "")
-               if stats.awaiting else "") + ".")
+               if stats.awaiting else "")
+            + (f", {re_emb['documents']} re-embedded with {emb['active']}" if re_emb["documents"] else "")
+            + (". WARNING: bge-m3 did not load, search runs on the weak hash fallback" if emb["fallback"] else "")
+            + ".")
 
 
 async def nightly_audit() -> str:

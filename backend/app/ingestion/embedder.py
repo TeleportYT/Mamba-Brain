@@ -30,6 +30,7 @@ OVERLAP_CHARS = 200
 
 class Embedder(Protocol):
     dim: int
+    name: str  # stored with every document: vectors of two embedders must never be mixed
 
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
@@ -39,6 +40,7 @@ class BgeM3Embedder:
     missing model fails loudly instead of silently trying the internet."""
 
     dim = 1024
+    name = "bge-m3"
 
     def __init__(self, model_path: str, device: str | None = None):
         import os
@@ -66,6 +68,7 @@ class HashEmbedder:
     good enough for keyword-ish retrieval in tests and demo mode."""
 
     dim = 1024
+    name = "hash"
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         out = []
@@ -82,17 +85,90 @@ class HashEmbedder:
         return out
 
 
+# Why this process runs on the hash embedder although bge-m3 is configured ("" = no fallback).
+FALLBACK_REASON = ""
+
+
 @lru_cache
 def get_embedder() -> Embedder:
+    global FALLBACK_REASON
     s = get_settings()
     if s.embedder == "hash":
         return HashEmbedder()
     try:
         return BgeM3Embedder(s.embedder_path, s.embedder_device)
-    except (ImportError, FileNotFoundError) as exc:
-        # Degrade loudly rather than crash the indexer; `python -m app.selfcheck` reports this as FAIL.
+    except Exception as exc:
+        # Degrade loudly rather than crash: the health page and the worker's heartbeat show it in red, and
+        # documents indexed meanwhile are marked "hash" and re-embedded once bge-m3 loads again.
+        FALLBACK_REASON = f"{type(exc).__name__}: {exc}"[:300]
         log.error("bge-m3 unavailable (%s); falling back to the hash embedder", exc)
         return HashEmbedder()
+
+
+def embedder_status(load: bool = False) -> dict:
+    """What this process embeds with. `load=False` never loads the model just to answer (it can take a while):
+    `active` is then None until something has used it."""
+    s = get_settings()
+    loaded = get_embedder.cache_info().currsize > 0
+    active = get_embedder().name if (loaded or load) else None
+    return {"configured": "hash" if s.embedder == "hash" else "bge-m3", "active": active,
+            "fallback": FALLBACK_REASON, "ok": active is None or not FALLBACK_REASON}
+
+
+def _embed_text(title: str, text: str, meta: dict, g) -> str:
+    """What is embedded for a chunk: title and heading path give a short chunk its context, plus what the
+    scope's names mean, so "the payments tenant" lands near ORION's chunks."""
+    from app.ingestion.onprem import SCOPE_KEYS
+
+    h = meta.get("heading")
+    means = "; ".join(f"{meta[k]} = {m}" for k in SCOPE_KEYS if meta.get(k) and (m := g.meaning_of(meta[k])))
+    return f"[{title}{' > ' + h if h else ''}]{' (' + means + ')' if means else ''} " + text
+
+
+REEMBED_BATCH = 64
+
+
+async def reembed_stale(session: AsyncSession, max_chunks: int = 4000) -> dict[str, int]:
+    """Re-embed documents whose vectors were made by another embedder than the configured one.
+
+    Uses the chunk text already stored (no file is read or parsed again), at most `max_chunks` per call so a
+    big index converts over a few syncs instead of one long one. Does nothing while this process runs on a
+    fallback: that would turn good bge-m3 vectors into hash ones."""
+    from app.ingestion import glossary
+
+    emb = get_embedder()
+    st = embedder_status()
+    if emb.name != st["configured"]:
+        return {"documents": 0, "chunks": 0, "waiting": 0}
+    stale = (await session.exec(select(Document).where(Document.embedder != emb.name))).scalars().all()  # type: ignore[arg-type]
+    g = glossary.get()
+    docs = chunks = 0
+    for d in stale:
+        rows = (await session.exec(select(DocChunk).where(DocChunk.document_id == d.id)
+                                   .order_by(DocChunk.ordinal))).scalars().all()  # type: ignore[arg-type]
+        if chunks and chunks + len(rows) > max_chunks:
+            break
+        for i in range(0, len(rows), REEMBED_BATCH):
+            part = rows[i:i + REEMBED_BATCH]
+            vecs = await asyncio.to_thread(emb.embed, [_embed_text(d.title, c.text, c.meta or {}, g) for c in part])
+            for c, v in zip(part, vecs, strict=True):
+                c.embedding = v
+                session.add(c)
+        d.embedder = emb.name
+        session.add(d)
+        await session.commit()
+        docs += 1
+        chunks += len(rows)
+    if docs:
+        log.info("re-embedded %d document(s), %d chunk(s) with %s", docs, chunks, emb.name)
+    return {"documents": docs, "chunks": chunks, "waiting": len(stale) - docs}
+
+
+async def documents_by_embedder(session: AsyncSession) -> dict[str, int]:
+    from sqlalchemy import func
+
+    rows = (await session.exec(select(Document.embedder, func.count()).group_by(Document.embedder))).all()
+    return {(e or "unknown"): n for e, n in rows}
 
 
 @dataclass
@@ -126,7 +202,7 @@ def chunk(doc: ParsedDoc) -> list[Chunk]:
 
 async def upsert_document(session: AsyncSession, doc_row: Document, parsed: ParsedDoc) -> int:
     from app.ingestion import glossary
-    from app.ingestion.onprem import SCOPE_KEYS, scope_line
+    from app.ingestion.onprem import scope_line
 
     chunks = chunk(parsed)
     g = glossary.get()
@@ -135,13 +211,10 @@ async def upsert_document(session: AsyncSession, doc_row: Document, parsed: Pars
         if line and not c.text.startswith("[scope]"):
             c.text = f"{line}\n{c.text}"
 
-    def header(c: Chunk) -> str:  # title and heading path give a short chunk its context
-        h = c.meta.get("heading")
-        # and what the scope's names mean, so "the payments tenant" lands near ORION's chunks
-        means = "; ".join(f"{c.meta[k]} = {m}" for k in SCOPE_KEYS if c.meta.get(k) and (m := g.meaning_of(c.meta[k])))
-        return f"[{parsed.title}{' > ' + h if h else ''}]{' (' + means + ')' if means else ''} "
-
-    vecs = await asyncio.to_thread(get_embedder().embed, [header(c) + c.text for c in chunks]) if chunks else []
+    emb = get_embedder()
+    vecs = await asyncio.to_thread(emb.embed, [_embed_text(parsed.title, c.text, c.meta, g) for c in chunks]) \
+        if chunks else []
+    doc_row.embedder = emb.name
     if doc_row.id is not None:
         await session.exec(delete(DocChunk).where(DocChunk.document_id == doc_row.id))  # type: ignore[arg-type]
     session.add(doc_row)

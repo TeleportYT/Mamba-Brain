@@ -182,8 +182,12 @@ async def heartbeat(sched: AsyncIOScheduler) -> None:
     """Publish 'the worker is alive' (the UI shows it; Run now falls back to the API when it is missing)
     and refresh next-run times. A failure here must never stop the scheduler."""
     try:
+        from app.ingestion.embedder import embedder_status
+
+        # the worker indexes: its search model is the one that decides what the index holds (health page)
         await get_bus().set_state("worker", {"at": datetime.now(UTC).isoformat(), "jobs": len(sched.get_jobs()),
-                                             "running": sched.running}, ttl_s=HEARTBEAT_S * 3)
+                                             "running": sched.running, "embedder": embedder_status()},
+                                  ttl_s=HEARTBEAT_S * 3)
         await sync_schedules(sched)
         await _sync_rows(sched, LABELS)
     except Exception:
