@@ -62,6 +62,26 @@ user (or username + password). Save, then tick the spaces. Only GET requests are
 document whose citation opens the page in Confluence; a page is read again only when its version changes.
 Forgetting a page skips it by page id.
 
+## Import from Claude Code
+
+Sources > **Import from Claude Code** brings in what an earlier Claude Code session learned about the environment:
+
+* **Skills**: choose the skills folder (each skill is a folder with a `SKILL.md`, `name:` and `description:` in its front
+  matter, plus any text files next to it). Each becomes a Watcher skill once approved. Skills are guidance only: scripts
+  in them are shown, never run, and the preview warns about write steps (`curl -X POST`, `conf t`, `kubectl apply`,
+  `rm -rf` ...). An approved skill with the same name as a built-in skill folder is ignored; importing a new version of
+  an imported skill replaces the old one when approved. Approved skills are stored in the database, so they survive
+  upgrades, and *Stop using* removes one.
+* **Memory**: choose the memory folder. `MEMORY.md` is read first, then the files it links, then any other `.md`.
+  Index lines (links to other memory files) are dropped; every bullet (with its sub-bullets) or paragraph becomes one
+  fact, prefixed with its headings so it reads on its own. Facts already known or waiting are marked and left out.
+  Pick how sure they are (verified / observed / hypothesis) and, optionally, which sites or systems they apply to.
+  Approved facts become learned knowledge (`source:claude-code`) and show on Brain > Learned, where they can be retired.
+
+Files are read in the browser (text only, hidden folders skipped, up to 600 files / 8 MB) and only sent to this
+server. Passwords, keys and tokens are blanked before anything is stored, and facts that still look sensitive are
+flagged. Engineers can import; only admins approve. Every step is in the audit log (`claude_import.*`).
+
 ## Off-site testing
 
 * `python -m app.sim serve` adds a Confluence simulator on :8448 (token `sim-confluence-pat`).

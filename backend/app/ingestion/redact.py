@@ -33,9 +33,12 @@ _KEY = (r"password|passwd|passphrase|pwd|secret|secret[_-]?key|private[_-]?key|a
 _DATA = [
     # key: value / key=value / "key": "value" (JSON, YAML, INI, CSV rows rendered as "Column: value")
     (re.compile(rf"(?i)(\b(?:{_KEY})\b[\"']?\s*[:=]\s*[\"']?)(?!<redacted>)[^\s\"',;]+"), rf"\1{R}"),
+    # prose: "the password is VALUE", "token was VALUE"
+    (re.compile(rf"(?i)(\b(?:{_KEY})\s+(?:is|was)\s+[\"'`]?)(?!<redacted>)(?!(?:a|an|the|not|set|stored|kept|in|on|at|from)\b)"
+                r"[^\s\"'`,;]+"), rf"\1{R}"),
     # CLI form: [enable] password|secret [0-9] VALUE ; username x ... secret 5 VALUE ; key 7 VALUE
     (re.compile(rf"(?im)(\b(?:{_KEY}|key)\s+(?:(?:0|5|6|7|8|9|encrypted|cipher|plain-text|ascii)\s+)?+)"
-                r"(?!<redacted>)(?!\d{1,4}\s*$)(?!(?:chain|config-key|exchange|string|encryption|authentication|generate|zeroize|pubkey-chain)\b)[^\s]+"),
+                r"(?!<redacted>)(?!\d{1,4}\s*$)(?!(?:is|was|are|chain|config-key|exchange|string|encryption|authentication|generate|zeroize|pubkey-chain)\b)[^\s]+"),
      rf"\1{R}"),
     # snmp-server host 10.0.0.1 [version 2c] COMMUNITY
     (re.compile(r"(?im)^(\s*snmp-server\s+host\s+\S+\s+(?:(?:informs|traps)\s+)?(?:version\s+\S+\s+)?)"

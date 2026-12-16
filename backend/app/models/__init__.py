@@ -493,3 +493,23 @@ class DocReview(SQLModel, table=True):
     decided_by: str = ""
     decided_at: datetime | None = None
     note: str = ""
+
+
+class ImportedSkill(SQLModel, table=True):
+    """A skill (SKILL.md + its text files) imported from a Claude Code session on the Sources page. Used by The
+    Watcher only once an admin approves it; like every skill it is instructions only, nothing in it is run."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    description: str = ""
+    body: str = Field(default="", sa_column=Column(Text))
+    files: dict[str, str] = Field(default_factory=dict, sa_column=Column(JSON))  # rel path -> text (secrets blanked)
+    warnings: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    sha256: str = ""
+    status: str = Field(default="pending", index=True)  # pending | approved | rejected | replaced
+    batch: str = ""
+    uploaded_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    decided_by: str = ""
+    decided_at: datetime | None = None
+    note: str = ""

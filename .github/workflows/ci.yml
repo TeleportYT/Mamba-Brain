@@ -15,6 +15,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 30  # a hung test fails the job instead of holding it for 6 hours
     defaults: { run: { working-directory: backend } }
     steps:
       - name: checkout (this repo uses SHA-256 objects, which actions/checkout cannot fetch)
