@@ -210,8 +210,27 @@ If something is wrong: `docker compose logs backend worker`, `docker compose log
 
 ### After a host restart
 
-Run `docker compose up -d` from `/opt/mamba-brain`. It runs `openbao-init`, which unseals the vault. Never
-start the vault alone (`docker compose up -d --no-deps openbao`): it comes up sealed and every secret read fails.
+From 0.3.2 nothing needs doing: every service has `restart: unless-stopped`, so Docker brings the stack back
+when it starts, and `openbao-unseal` unseals the vault within seconds (it comes back sealed after every
+restart). The **Health** page (the status light at the top right of every page) shows the vault state, the worker,
+the search model and every source; check it after a reboot. Admins can also run the full self-check there
+(the same checks as `python -m app.selfcheck`).
+
+### Search model
+
+The Health page says whether `bge-m3` actually loaded. If it could not (missing `./models/bge-m3`), search
+falls back to a weak dev embedder and the page shows a FAIL: fix the model folder and run `docker compose up -d`.
+Documents indexed by a different model are re-embedded automatically on the next documents sync (a few
+thousand chunks per run), so switching models never leaves half the index unsearchable.
+
+- **Windows + Docker Desktop:** Docker Desktop only starts when a user signs in. Turn on *Settings > General >
+  Start Docker Desktop when you sign in to your computer*, and plan who signs in after a patch reboot (or run
+  the host with automatic sign-in for a service account, if your policy allows it).
+- `docker compose stop` (or `down`) is remembered: stopped services stay stopped after a reboot until
+  `docker compose up -d`.
+- `docker compose up -d` is still always safe to run. Never start the vault alone
+  (`docker compose up -d --no-deps openbao`) and then stop `openbao-unseal`: the vault stays sealed and every
+  secret read fails (the Health page says so).
 
 ### Known on-prem situations (from the first install)
 
