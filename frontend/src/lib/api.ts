@@ -330,6 +330,31 @@ export const api = {
     req<{ proposal_id: number }>(`/api/knowledge/gaps/${id}/teach`, { method: "POST", body: JSON.stringify({ content, kind }) }),
   dismissGap: (id: number) => req(`/api/knowledge/gaps/${id}/dismiss`, { method: "POST" }),
   workerStatus: () => req<{ worker: "up" | "down" | "unknown"; detail?: string; last_seen?: string }>("/api/watchers/status"),
+  tacReports: () => req<{ reports: TacReport[]; four_eyes: boolean }>("/api/tac-reports"),
+  tacReport: (id: number) => req<TacReport>(`/api/tac-reports/${id}`),
+  makeTacReport: (body: TacReportIn) => req<TacReport>("/api/tac-reports", { method: "POST", body: JSON.stringify(body) }),
+  updateTacReport: (id: number, body: { sanitized?: string; title?: string; case_number?: string; vendor?: TacVendor; note?: string }) =>
+    req<TacReport>(`/api/tac-reports/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  tacWord: (id: number, body: { text: string; action: "mask" | "keep"; kind?: string; scope?: "report" | "always" }) =>
+    req<TacReport>(`/api/tac-reports/${id}/word`, { method: "POST", body: JSON.stringify(body) }),
+  resanitizeTacReport: (id: number) => req<TacReport>(`/api/tac-reports/${id}/resanitize`, { method: "POST" }),
+  approveTacReport: (id: number) => req<TacReport>(`/api/tac-reports/${id}/approve`, { method: "POST" }),
+  revealTacReply: (id: number, text: string) =>
+    req<{ text: string; replaced: number }>(`/api/tac-reports/${id}/reveal`, { method: "POST", body: JSON.stringify({ text }) }),
+  tacRules: () => req<TacRules>("/api/tac-reports/rules"),
+  addTacTerm: (body: { text: string; action: "mask" | "keep"; kind?: string }) =>
+    req<TacTerm>("/api/tac-reports/rules/terms", { method: "POST", body: JSON.stringify(body) }),
+  removeTacTerm: (id: number) => req<{ ok: boolean }>(`/api/tac-reports/rules/terms/${id}/remove`, { method: "POST" }),
+  /** The approved, sanitized copy as a file (fetched with the session token, then saved by the browser). */
+  exportTacReport: async (id: number, fmt: "md" | "txt") => {
+    const token = getToken();
+    const res = await fetch(`${API_URL}/api/tac-reports/${id}/export?fmt=${fmt}`, {
+      credentials: "include", headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
+    const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? `tac-report-${id}.${fmt}`;
+    return { name, blob: await res.blob() };
+  },
   rateAnswer: (turnId: number, rating: "up" | "down", reason = "", correction = "", comment = "") =>
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
       method: "POST", body: JSON.stringify({ rating, reason, correction, comment }),
@@ -407,3 +432,24 @@ export type KnowledgeGapRow = {
   asked_by: string[]; askers: number; times: number; first_seen: string; last_seen: string;
   status: "open" | "pending" | "closed" | "dismissed"; proposal_id: number | null; closed_by: string;
 };
+
+export type TacSource = "paste" | "chat" | "alert" | "incident" | "environment";
+export type TacVendor = "cisco" | "vmware" | "other" | "";
+export interface TacMapping { kind: string; real: string; token: string; count: number }
+export interface TacLeak { line: number; rule: string; excerpt: string }
+export interface TacReport {
+  id: number; title: string; safe_title: string; source: TacSource; source_ref: string; style: "as_is" | "tac_case";
+  vendor: TacVendor; case_number: string; original?: string; sanitized?: string; edited: boolean;
+  mapping?: TacMapping[]; leaks?: TacLeak[]; extra_mask?: { text: string; kind: string }[]; extra_keep?: string[];
+  secrets: number; leak_count: number; masked: number; status: "draft" | "approved" | "exported"; note: string;
+  created_by: string; created_at: string; updated_at: string; approved_by: string; approved_at: string | null;
+  exported_by: string; exported_at: string | null; exports: number;
+}
+export interface TacReportIn {
+  source: TacSource; ref?: string; text?: string; title?: string; style?: "as_is" | "tac_case"; vendor?: TacVendor; case_number?: string;
+}
+export interface TacTerm { id: number; text: string; kind: string; action: "mask" | "keep"; created_by: string; created_at: string }
+export interface TacRules {
+  mask: Record<string, boolean>; ip_mode: "subnet" | "token"; file: string; error: string; sources: Record<string, number>;
+  internal_domains: string[]; keep_domains: string[]; terms: TacTerm[]; kinds: string[]; four_eyes: boolean;
+}

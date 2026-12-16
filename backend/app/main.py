@@ -20,6 +20,7 @@ from app.api.knowledge_sources import router as sources_router
 from app.api.routes import router
 from app.api.schedules import router as schedules_router
 from app.api.sites import router as sites_router
+from app.api.tac_reports import router as tac_router
 from app.config import get_settings
 from app.db import migrate
 from app.mcp.server import McpAuth, mcp
@@ -83,4 +84,5 @@ app.include_router(access_router)
 app.include_router(sites_router)
 app.include_router(sources_router)
 app.include_router(claude_import_router)
+app.include_router(tac_router)
 app.mount("/mcp", McpAuth(mcp_app))

@@ -1,0 +1,28 @@
+# TAC report masking rules. Copy to <import folder>/sanitize.yaml on-prem (it holds real names: never copy it out).
+# Everything is optional; the built-in rules apply without this file. See docs/TAC-REPORTS.md.
+
+mask:                 # what to mask; all on by default
+  ip: true
+  mac: true
+  email: true
+  hostnames: true     # FQDNs, URL hosts, \\server\share
+  users: true
+  serials: true
+  aci: true           # tenant / AP / EPG / BD / VRF / L3Out / contract ... names
+  avi: true           # virtual service / pool / SE group / cloud ... names
+  sites: true         # names on the Sites page
+
+ip_mode: subnet       # subnet: 198.18.x.y, subnets keep their shape | token: IP-1, IP-2
+
+# Any name ending in one of these is a host name, even with an unusual last label.
+internal_domains: [corp.local, example-bank.internal]
+
+# Never masked (added to the built-in lists).
+keep_domains: [cisco.com]
+keep_ips: [8.8.8.8/32]          # public resolvers, say
+keep: [PROD, DR]                # generic words that are not sensitive here
+
+# Always masked, with the kind of placeholder to use.
+terms:
+  - {text: Example Bank, kind: customer}
+  - {regex: '\bDC[0-9]-[A-Z0-9-]+\b', kind: host}
