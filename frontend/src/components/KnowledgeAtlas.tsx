@@ -1,13 +1,14 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { layout, placeLabels, type AtlasItem, type Placed } from "@/lib/atlas";
+import { layout, network, placeLabels, wrap, type AtlasItem, type Placed } from "@/lib/atlas";
 import { textDir } from "@/lib/bidi";
 import { cn } from "@/lib/utils";
 
 /**
- * The knowledge map: one circle per folder (or per document once you open a folder), sized by how much it holds
- * and placed by meaning. Names are drawn only where they fit without colliding; every circle has its full name
- * on hover and in the list beside the map. SVG, so it stays sharp and needs nothing fetched.
+ * The knowledge map, drawn as a brain: every document is a dot joined to its nearest neighbours, each folder (or
+ * subject) is a named cluster of them, and clusters are linked into one network. Clusters are placed by meaning
+ * and sized by how much they hold; click one to open it. Names are drawn only where they fit; every cluster and
+ * dot has its full name on hover and in the list beside the map. SVG, so it stays sharp and needs nothing fetched.
  */
 export function KnowledgeAtlas({ items, matchIds, searching, selected, onOpen, onSelect, className, levelKey }: {
   items: AtlasItem[];
@@ -31,76 +32,129 @@ export function KnowledgeAtlas({ items, matchIds, searching, selected, onOpen, o
     return () => ro.disconnect();
   }, []);
 
-  const placed = useMemo(() => layout(items, size.w, size.h), [items, size.w, size.h]);
+  const placed = useMemo(() => layout(items, size.w, size.h, items.some((i) => i.kind === "group") ? 40 : 3), [items, size.w, size.h]);
+  const net = useMemo(() => network(placed), [placed]);
   const hits = (p: Placed) => (searching ? p.item.docs.filter((d) => matchIds.has(d.id)).length : 0);
   const selKey = selected !== null ? `doc:${selected}` : "";
-  const labels = useMemo(() => {
+  const hovP = placed.find((p) => p.item.key === hover);
+  const hovGroup = hovP?.item.kind === "group" ? hovP.item.key : null;
+  const hovDoc = hovP?.item.kind === "doc" ? hovP.item.docs[0].id : null;
+
+  // a document on its own is a dot, not a disc: its circle from the layout only spaces it out
+  const dotR = (p: Placed) => Math.max(3, Math.min(7, p.r * 0.4));
+
+  // names of groups, centred on their cluster; biggest first, skipped if they would collide (hover shows them)
+  const groupLabels = useMemo(() => {
+    const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const out: { key: string; lines: string[]; x: number; y: number; w: number; count: string }[] = [];
+    for (const p of [...placed].filter((q) => q.item.kind === "group").sort((x, y) => y.r - x.r)) {
+      const lines = wrap(p.item.label, Math.max(10, Math.floor((p.r * 2.2) / 7)));
+      if (!lines) continue;
+      const w = Math.max(...lines.map((l) => l.length), 7) * 7 + 16, h = lines.length * 15 + 19;
+      // under the cluster, so the dots stay visible; above it when the bottom edge is too close
+      const x0 = Math.max(2, Math.min(size.w - 2 - w, p.cx - w / 2));
+      const tries = [p.cy + p.r * 0.95 + 6, p.cy - p.r * 0.95 - 6 - h, p.cy - h / 2]   // below, above, on top of it
+        .filter((y) => y >= 2 && y + h <= size.h - 2)
+        .map((y) => ({ x0, y0: y, x1: x0 + w, y1: y + h }));
+      const box = tries.find((b) => !boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0));
+      if (!box) continue;
+      boxes.push(box);
+      out.push({ key: p.item.key, lines, x: (box.x0 + box.x1) / 2, y: box.y0, w, count: `${p.item.docs.length} doc${p.item.docs.length === 1 ? "" : "s"}` });
+    }
+    return out;
+  }, [placed, size.w, size.h]);
+  // names of single documents beside their dot, with the same collision rules as before
+  const docLabels = useMemo(() => {
+    const docsOnly = placed.filter((p) => p.item.kind === "doc").map((p) => ({ ...p, r: dotR(p) }));
     const force = new Set<string>([selKey].filter(Boolean));
-    return placeLabels(placed, size.w, size.h, (p) => p.r + (searching && p.item.docs.some((d) => matchIds.has(d.id)) ? 1000 : 0), force);
+    return placeLabels(docsOnly, size.w, size.h, (p) => p.r + (searching && matchIds.has(p.item.docs[0].id) ? 1000 : 0), force);
   }, [placed, size.w, size.h, selKey, searching, matchIds]);
-  const hov = placed.find((p) => p.item.key === hover);
+
+  const dim = (group: string, doc: number) =>
+    searching ? !matchIds.has(doc) : hovGroup ? group !== hovGroup : hovDoc !== null ? doc !== hovDoc : false;
 
   return (
     <div ref={box} className={cn("relative select-none", className)}>
       {size.w > 0 && (
         <svg key={levelKey} width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`} className="atlas-in block" role="list"
              aria-label="Knowledge map">
-          {placed.map((p) => {
+          {/* synapses */}
+          <g stroke="var(--color-accent)" strokeLinecap="round">
+            {net.links.map((l, i) => {
+              const quiet = searching || (hovGroup !== null && l.group !== hovGroup) || (hovDoc !== null);
+              return <line key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} strokeWidth={l.group === null ? 0.9 : 0.8}
+                           strokeOpacity={quiet ? 0.08 : l.group === null ? 0.22 : hovGroup === l.group ? 0.55 : 0.28}
+                           style={{ transition: "stroke-opacity .2s" }} />;
+            })}
+          </g>
+          {/* neurons */}
+          <g>
+            {net.dots.map((d) => {
+              const p = placed.find((q) => q.item.key === d.group)!;
+              const loose = p.item.kind === "doc";
+              const r = loose ? dotR(p) : d.r;
+              const hit = searching && matchIds.has(d.doc);
+              const sel = selected === d.doc;
+              return (
+                <circle key={`${d.group}:${d.doc}`} cx={d.x} cy={d.y} r={hit ? r + 1.2 : r}
+                        fill={sel || hit ? "var(--color-accent)" : "color-mix(in srgb, var(--color-accent) 78%, var(--color-text))"}
+                        fillOpacity={dim(d.group, d.doc) ? 0.18 : sel || hit ? 1 : 0.72}
+                        stroke={sel ? "var(--color-text)" : "none"} strokeWidth={1.5}
+                        style={{ transition: "fill-opacity .2s" }} />
+              );
+            })}
+          </g>
+          {/* what you point at and click: a whole cluster, or one document */}
+          <g>
+            {placed.map((p) => {
+              const isGroup = p.item.kind === "group";
+              const open = () => (isGroup ? onOpen(p.item.label) : onSelect(p.item.docs[0].id));
+              return (
+                <circle key={`h-${p.item.key}`} cx={p.cx} cy={p.cy} r={isGroup ? p.r + 6 : Math.max(dotR(p) + 5, 9)} fill="transparent"
+                        role="listitem" tabIndex={0} className="cursor-pointer outline-none focus-visible:stroke-text"
+                        stroke={hover === p.item.key && isGroup ? "color-mix(in srgb, var(--color-accent) 35%, transparent)" : "none"}
+                        strokeDasharray="3 4"
+                        aria-label={isGroup ? `${p.item.label}: ${p.item.docs.length} documents. Open` : p.item.label}
+                        onMouseEnter={() => setHover(p.item.key)} onMouseLeave={() => setHover(null)}
+                        onFocus={() => setHover(p.item.key)} onBlur={() => setHover(null)} onClick={open}
+                        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } }} />
+              );
+            })}
+          </g>
+          {groupLabels.map((l) => {
+            const p = placed.find((q) => q.item.key === l.key)!;
             const n = hits(p);
-            const dim = searching && n === 0;
-            const isGroup = p.item.kind === "group";
-            const on = hover === p.item.key || selKey === p.item.key;
-            const strong = on || (searching && n > 0);
+            const faded = (searching && n === 0) || (hovGroup !== null && hovGroup !== l.key);
             return (
-              <g key={p.item.key} role="listitem" tabIndex={0}
-                 aria-label={isGroup ? `${p.item.label}: ${p.item.docs.length} documents. Open` : p.item.label}
-                 className="cursor-pointer outline-none [&:focus-visible>circle]:stroke-text"
-                 style={{ opacity: dim ? 0.22 : 1, transition: "opacity .2s" }}
-                 onMouseEnter={() => setHover(p.item.key)} onMouseLeave={() => setHover(null)}
-                 onFocus={() => setHover(p.item.key)} onBlur={() => setHover(null)}
-                 onClick={() => (isGroup ? onOpen(p.item.label) : onSelect(p.item.docs[0].id))}
-                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); (isGroup ? onOpen(p.item.label) : onSelect(p.item.docs[0].id)); } }}>
-                <circle cx={p.cx} cy={p.cy} r={p.r}
-                        fill={selKey === p.item.key ? "color-mix(in srgb, var(--color-accent) 62%, var(--color-panel))"
-                          : `color-mix(in srgb, var(--color-accent) ${isGroup ? (strong ? 20 : 11) : strong ? 45 : 26}%, var(--color-panel))`}
-                        stroke={strong ? "var(--color-accent)" : `color-mix(in srgb, var(--color-accent) ${isGroup ? 34 : 40}%, var(--color-edge))`}
-                        strokeWidth={strong ? 1.5 : 1} style={{ transition: "fill .15s, stroke .15s" }} />
-                {searching && n > 0 && isGroup && (
-                  <g>
-                    <rect x={p.cx + p.r * 0.7 - (String(n).length * 3.3 + 5.5)} y={p.cy - p.r * 0.7 - 9} height={18} rx={9}
-                          width={2 * (String(n).length * 3.3 + 5.5)} fill="var(--color-accent)" />
-                    <text x={p.cx + p.r * 0.7} y={p.cy - p.r * 0.7 + 3.5} textAnchor="middle" fontSize={10} fontWeight={600} fill="#0d1015">{n}</text>
-                  </g>
-                )}
+              <g key={`gl-${l.key}`} pointerEvents="none" style={{ opacity: faded ? 0.35 : 1, transition: "opacity .2s" }}>
+                <rect x={l.x - l.w / 2} y={l.y} width={l.w} height={l.lines.length * 15 + 19} rx={6}
+                      fill="var(--color-panel)" fillOpacity={0.88} stroke="var(--color-edge-2)" strokeWidth={1} />
+                {l.lines.map((line, i) => (
+                  <text key={i} x={l.x} y={l.y + 15 + i * 15} textAnchor="middle" fontSize={12.5} fontWeight={600} fill="var(--color-text)"
+                        direction={textDir(line) === "rtl" ? "rtl" : "ltr"}>{line}</text>
+                ))}
+                <text x={l.x} y={l.y + 15 + l.lines.length * 15} textAnchor="middle" fontSize={11} fill={searching && n ? "var(--color-accent)" : "var(--color-muted)"}>
+                  {searching && n ? `${n} of ${l.count}` : l.count}
+                </text>
               </g>
             );
           })}
-          {labels.map((l) => {
+          {docLabels.map((l) => {
             const p = placed.find((q) => q.item.key === l.key)!;
-            const isGroup = p.item.kind === "group";
-            const count = isGroup ? `${p.item.docs.length} doc${p.item.docs.length === 1 ? "" : "s"}` : "";
-            const showCount = l.inside && p.r >= 30 + l.lines.length * 6;
-            const top = l.inside ? l.y - ((l.lines.length + (showCount ? 1 : 0)) * 15) / 2 + 11 : l.y + 11;
+            const faded = (searching && !matchIds.has(p.item.docs[0].id)) || (hovDoc !== null && hovDoc !== p.item.docs[0].id);
             return (
-              <g key={`l-${l.key}`} pointerEvents="none" style={{ opacity: searching && hits(p) === 0 ? 0.3 : 1 }}>
-                {!l.inside && <rect x={l.x - l.w / 2} y={l.y} width={l.w} height={l.h} rx={4} fill="var(--color-panel)" opacity={0.82} />}
+              <g key={`dl-${l.key}`} pointerEvents="none" style={{ opacity: faded ? 0.3 : 1 }}>
+                <rect x={l.x - l.w / 2} y={l.y} width={l.w} height={l.h} rx={4} fill="var(--color-panel)" opacity={0.82} />
                 {l.lines.map((line, i) => (
-                  <text key={i} x={l.x} y={top + i * 15} textAnchor="middle" fontSize={l.size} direction={textDir(line) === "rtl" ? "rtl" : "ltr"}
-                        fill={l.inside ? "var(--color-text)" : "color-mix(in srgb, var(--color-text) 82%, transparent)"} fontWeight={l.inside ? 600 : 400}>
-                    {line}
-                  </text>
+                  <text key={i} x={l.x} y={l.y + 11 + i * 15} textAnchor="middle" fontSize={12} direction={textDir(line) === "rtl" ? "rtl" : "ltr"}
+                        fill="color-mix(in srgb, var(--color-text) 85%, transparent)">{line}</text>
                 ))}
-                {showCount && (
-                  <text x={l.x} y={top + l.lines.length * 15} textAnchor="middle" fontSize={11} fill="var(--color-muted)">{count}</text>
-                )}
               </g>
             );
           })}
         </svg>
       )}
-      {hov && (
-        <Tip p={hov} w={size.w} hits={hits(hov)} searching={searching} />
-      )}
+      {hovP && <Tip p={hovP} w={size.w} hits={hits(hovP)} searching={searching} />}
     </div>
   );
 }

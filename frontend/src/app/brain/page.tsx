@@ -218,8 +218,8 @@ export default function BrainPage() {
             </div>
             <p className="shrink-0 border-t border-edge px-4 py-2.5 text-[12.5px] leading-relaxed text-muted">
               {items.some((i) => i.kind === "group")
-                ? `Each circle is a ${by === "folder" ? "folder" : "subject"}, sized by how much it holds. Circles close together cover similar material. Click one to open it.`
-                : "Each circle is a document, sized by its length. Documents close together cover similar material, in Hebrew or English."}
+                ? `Each dot is a document, linked to the ones most like it. Each cluster is a ${by === "folder" ? "folder" : "subject"}; clusters close together cover similar material. Click a cluster to open it.`
+                : "Each dot is a document, linked to the ones most like it, in Hebrew or English. Click a dot to see what it is."}
             </p>
           </Card>
 

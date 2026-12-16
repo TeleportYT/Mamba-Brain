@@ -171,7 +171,7 @@ export interface Placed { item: AtlasItem; cx: number; cy: number; r: number }
  * Circles where meaning puts them, sized by area, then nudged apart until none overlap.
  * Area ∝ chunks, so a folder with twice the material looks twice as big (not four times).
  */
-export function layout(items: AtlasItem[], w: number, h: number): Placed[] {
+export function layout(items: AtlasItem[], w: number, h: number, gap = 3): Placed[] {
   if (!items.length || w < 40 || h < 40) return [];
   const pad = 14;
   const fill = items.length === 1 ? 0.16 : items.length < 6 ? 0.22 : 0.28;   // share of the view the circles cover
@@ -202,7 +202,7 @@ export function layout(items: AtlasItem[], w: number, h: number): Placed[] {
         const a = P[i], b = P[j];
         let dx = b.cx - a.cx, dy = b.cy - a.cy;
         let d = Math.hypot(dx, dy);
-        const min = a.r + b.r + 3;
+        const min = a.r + b.r + gap;
         if (d >= min) continue;
         if (d < 0.01) { dx = Math.cos(i + j); dy = Math.sin(i + j); d = 1; }
         const push = (min - d) / 2;
@@ -290,4 +290,96 @@ export function matches(d: BrainDoc, q: string): boolean {
   if (!q.trim()) return false;
   const hay = fold([d.title, ...(d.folders ?? []), d.source ?? "", d.doc_type].join(" "));
   return fold(q).split(/\s+/).filter(Boolean).every((t) => hay.includes(t));
+}
+
+/* ---------------------------------------------------------------- network -- */
+
+export interface Dot { x: number; y: number; r: number; doc: number; group: string }
+export interface Link { x1: number; y1: number; x2: number; y2: number; group: string | null }   // null: between groups
+
+/**
+ * The brain look: every document is a dot, joined to its nearest neighbours, so each group reads as a cluster
+ * of connected neurons. Groups are joined to each other along a minimum spanning tree of their centres (closest
+ * pair of dots), so the whole map is one connected network without a hairball of crossing lines.
+ */
+export function network(placed: Placed[]): { dots: Dot[]; links: Link[] } {
+  const dots: Dot[] = [];
+  const links: Link[] = [];
+  const byGroup = new Map<string, Dot[]>();
+  for (const p of placed) {
+    if (p.item.kind === "doc") {
+      const d = { x: p.cx, y: p.cy, r: p.r, doc: p.item.docs[0].id, group: p.item.key };
+      dots.push(d); byGroup.set(p.item.key, [d]);
+      continue;
+    }
+    const ds = p.item.docs;
+    const n = ds.length;
+    const R = p.r * 0.95;
+    const r = Math.max(1.5, Math.min(3.2, (R / Math.sqrt(n)) * 0.26));
+    // An even sunflower of places fills the disc like a mesh; documents take them in the order of their own
+    // meaning (by direction from the group's centre), so related documents still sit side by side.
+    const xs = ds.map((d, i) => d.xyz?.[0] ?? Math.cos(i * 2.4)), ys = ds.map((d, i) => d.xyz?.[1] ?? Math.sin(i * 2.4));
+    const mx = xs.reduce((u, v) => u + v, 0) / n, my = ys.reduce((u, v) => u + v, 0) / n;
+    const byMeaning = ds.map((d, i) => ({ d, a: Math.atan2(ys[i] - my, xs[i] - mx), m: Math.hypot(xs[i] - mx, ys[i] - my) }));
+    const step = R / Math.sqrt(n);   // ≈ distance between neighbouring spots
+    const spots = Array.from({ length: n }, (_, i) => {
+      // a sunflower, nudged by a stable per-document wobble so it looks grown rather than drawn
+      const h = hash(`${p.item.key}:${i}`);
+      const rr = Math.min(R, R * Math.sqrt((i + 0.5) / n) + (((h & 255) / 255) - 0.5) * step * 0.7);
+      const t = i * 2.39996 + ((((h >> 8) & 255) / 255) - 0.5) * (step / Math.max(rr, step)) * 0.9;
+      return { x: Math.cos(t) * rr, y: Math.sin(t) * rr };
+    });
+    // inner spots to the documents nearest the middle, then each ring by direction
+    byMeaning.sort((u, v) => u.m - v.m);
+    const pts: Dot[] = [];
+    const ring = Math.max(6, Math.round(Math.sqrt(n) * 2));
+    for (let s0 = 0; s0 < n; s0 += ring) {
+      const docsRing = byMeaning.slice(s0, s0 + ring).sort((u, v) => u.a - v.a);
+      const spotsRing = spots.slice(s0, s0 + ring).sort((u, v) => Math.atan2(-u.y, u.x) - Math.atan2(-v.y, v.x));
+      docsRing.forEach((e, i) => pts.push({ x: p.cx + spotsRing[i].x, y: p.cy + spotsRing[i].y, r, doc: e.d.id, group: p.item.key }));
+    }
+    links.push(...nearest(pts, 2).map(([u, v]) => ({ x1: u.x, y1: u.y, x2: v.x, y2: v.y, group: p.item.key })));
+    dots.push(...pts); byGroup.set(p.item.key, pts);
+  }
+  // groups (and loose documents) joined into one network
+  const nodes = placed.map((p) => ({ key: p.item.key, x: p.cx, y: p.cy }));
+  for (const [i, j] of spanningTree(nodes)) {
+    const A = byGroup.get(nodes[i].key)!, B = byGroup.get(nodes[j].key)!;
+    let best: [Dot, Dot] = [A[0], B[0]], bd = Infinity;
+    for (const a of A) for (const b of B) { const d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2; if (d < bd) { bd = d; best = [a, b]; } }
+    links.push({ x1: best[0].x, y1: best[0].y, x2: best[1].x, y2: best[1].y, group: null });
+  }
+  // loose documents at one level also get a second neighbour, so they read as a web rather than a chain
+  const loose = dots.filter((d) => d.doc && byGroup.get(d.group)?.length === 1 && d.group.startsWith("doc:"));
+  if (loose.length > 2) links.push(...nearest(loose, 1).map(([a, b]) => ({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, group: null })));
+  return { dots, links };
+}
+
+function nearest<T extends { x: number; y: number }>(pts: T[], k: number): [T, T][] {
+  const out: [T, T][] = [];
+  const seen = new Set<string>();
+  pts.forEach((a, i) => {
+    const order = pts.map((b, j) => [j, (a.x - b.x) ** 2 + (a.y - b.y) ** 2] as const).filter(([j]) => j !== i).sort((x, y) => x[1] - y[1]);
+    for (const [j] of order.slice(0, k)) {
+      const key = i < j ? `${i}-${j}` : `${j}-${i}`;
+      if (!seen.has(key)) { seen.add(key); out.push([a, pts[j]]); }
+    }
+  });
+  return out;
+}
+
+function spanningTree(nodes: { x: number; y: number }[]): [number, number][] {
+  if (nodes.length < 2) return [];
+  const inTree = new Set([0]);
+  const edges: [number, number][] = [];
+  while (inTree.size < nodes.length) {
+    let best: [number, number] = [0, 0], bd = Infinity;
+    for (const i of inTree) nodes.forEach((b, j) => {
+      if (inTree.has(j)) return;
+      const d = (nodes[i].x - b.x) ** 2 + (nodes[i].y - b.y) ** 2;
+      if (d < bd) { bd = d; best = [i, j]; }
+    });
+    inTree.add(best[1]); edges.push(best);
+  }
+  return edges;
 }
