@@ -22,6 +22,7 @@ x-offline-env: &offline-env
 x-backend-env: &backend-env
   <<: *offline-env
   MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-true}
+  MAMBA_APP_VERSION: ${MAMBA_VERSION:-dev}   # shown on the Health page
   MAMBA_AUTH_MODE: ${MAMBA_AUTH_MODE:-}
   MAMBA_CA_BUNDLE: /certs/ca.pem
   MAMBA_CORS_ORIGINS: https://${MAMBA_HOSTNAME:-mamba.lab}
@@ -158,6 +159,7 @@ services:
       - ./openbao/server.hcl:/openbao/config/server.hcl:ro
       - bao-data:/openbao/file
     ports: ["127.0.0.1:8200:8200"]   # admin access from the host only
+    restart: unless-stopped   # comes back sealed after a reboot: openbao-unseal unseals it
     healthcheck:
       test: ["CMD-SHELL", "bao status >/dev/null 2>&1; [ $$? -ne 1 ]"]
       interval: 5s
@@ -178,8 +180,23 @@ services:
       openbao: { condition: service_healthy }
     restart: "no"
 
+  # Unseals OpenBao whenever it is sealed: after a host reboot Docker restarts the services but not the
+  # one-shot openbao-init, so without this every secret read failed until `docker compose up -d`.
+  openbao-unseal:
+    image: openbao/openbao:2.4.1
+    entrypoint: ["/bin/sh", "/bootstrap/unseal-loop.sh"]
+    environment:
+      BAO_ADDR: http://openbao:8200
+    volumes:
+      - ./openbao:/bootstrap:ro
+      - bao-keys:/keys:ro
+    depends_on:
+      openbao-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
   postgres:
     image: pgvector/pgvector:0.8.0-pg16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mamba}
       POSTGRES_DB: ${POSTGRES_DB:-mamba}
@@ -196,6 +213,7 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redis-data:/data]
     healthcheck:
@@ -205,6 +223,7 @@ services:
 
   backend:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
+    restart: unless-stopped
     build:
       context: ./backend
       args:
@@ -225,6 +244,7 @@ services:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
     pull_policy: never   # same image the backend service builds/loads; never from a registry
     command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
     environment: *backend-env
     volumes: *backend-volumes
     depends_on:
@@ -232,6 +252,7 @@ services:
 
   frontend:
     image: mamba-brain/frontend:${MAMBA_VERSION:-0.2.0}
+    restart: unless-stopped
     build:
       context: ./frontend
       args:
@@ -247,6 +268,7 @@ services:
   # TLS termination for UI, API, SSE and MCP. Certs: ./tls (see tls/README.md).
   proxy:
     image: nginx:1.27-alpine
+    restart: unless-stopped
     ports: ["${MAMBA_HTTPS_PORT:-443}:443", "${MAMBA_HTTP_PORT:-80}:80"]
     volumes:
       - ./proxy/nginx.conf:/etc/nginx/nginx.conf:ro

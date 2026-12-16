@@ -162,6 +162,13 @@ export interface McpServer {
   name: string; title: string; transport: string; enabled: boolean; status: string; error: string;
   offered: number; allowed: string[]; refused: { tool: string; reason: string }[]; missing: string[];
 }
+export type HealthStatus = "ok" | "warn" | "fail" | "off";
+export interface HealthRow { group: "platform" | "knowledge" | "sources"; name: string; status: HealthStatus; detail: string; hint: string; data: Record<string, unknown> }
+export interface SelfcheckRow { name: string; status: "PASS" | "WARN" | "FAIL" | "SKIP"; detail: string; ms: number }
+export interface SystemHealth {
+  status: "ok" | "warn" | "fail"; checked_at: string; rows: HealthRow[]; counts: Record<HealthStatus, number>; version: string;
+  selfcheck: { by: string; started_at: string; finished_at: string; results: SelfcheckRow[] } | null; selfcheck_running: boolean;
+}
 export interface Skill { name: string; description: string; source: string; files: string[] }
 export interface IntegrationsStatus {
   integrations: Integration[]; core_tools: string[]; config_errors: (string | { file?: string; error?: string })[]; integrations_dir: string;
@@ -272,6 +279,8 @@ export const api = {
       method: "POST", body: JSON.stringify({ assignee }),
     }),
   brain: () => req<BrainStatus>("/api/brain/status"),
+  systemHealth: () => req<SystemHealth>("/api/system/health"),
+  runSelfcheck: () => req<{ running: boolean }>("/api/system/selfcheck", { method: "POST" }),
   documents: () => req<{ documents: DocumentRow[]; sync: WatcherJob | null; share: string; paths: string[] }>("/api/kb/documents"),
   proposals: () => req<MemoryProposal[]>("/api/memory/proposals"),
   review: (id: number, decision: "approve" | "reject", content?: string, note?: string) =>

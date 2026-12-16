@@ -159,6 +159,7 @@ class Document(SQLModel, table=True):
     indexed_at: datetime = Field(default_factory=utcnow)
     chunk_count: int = 0
     error: str = ""
+    embedder: str = ""  # which embedder made its vectors ("bge-m3" | "hash"; "" = before 0.3.2, unknown)
 
 
 class DocChunk(SQLModel, table=True):
