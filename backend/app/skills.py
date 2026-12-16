@@ -12,6 +12,10 @@
     ---
     1. Check the L3Out peer state and its last-change time...
 
+Skills imported from a Claude Code session on the Sources page ("Import from Claude Code") live in the database
+(table importedskill) once an admin approves them; every process keeps a snapshot, refreshed every few seconds
+(`set_imported`). A folder skill wins over an imported one with the same name.
+
 Folders come from MAMBA_SKILLS_DIRS (default: ./skills on the host, mounted read-only, then the knowledge pack's
 skills/ folder). The prompt carries only each skill's name and description; the model calls `use_skill` to read
 the full instructions when a question fits, so many skills cost little context.
@@ -51,6 +55,7 @@ class Skill:
     source: str  # which skills folder it came from
     body: str
     files: list[str] = field(default_factory=list)
+    texts: dict[str, str] | None = None  # imported skills: their files' text (no folder on disk)
 
     def summary(self) -> dict:
         return {"name": self.name, "description": self.description, "source": self.source,
@@ -119,7 +124,26 @@ def load() -> tuple[tuple[Skill, ...], tuple[str, ...]]:
             except Exception as exc:
                 errors.append(f"{d}/{folder.name}: {exc}")
                 log.warning("skill skipped: %s", errors[-1])
+    for sk in _imported:
+        if sk.name in names:
+            errors.append(f"imported skill {sk.name!r}: a skill folder already has that name (the folder wins)")
+            continue
+        names.add(sk.name)
+        skills.append(sk)
     return tuple(skills), tuple(errors)
+
+
+_imported: tuple[Skill, ...] = ()
+
+
+def set_imported(rows: list[Skill]) -> None:
+    """Approved skills imported on the Sources page (see app/claude_import.py)."""
+    global _imported
+    new = tuple(rows)
+    if [(s.name, s.description, s.body, s.texts) for s in new] != \
+            [(s.name, s.description, s.body, s.texts) for s in _imported]:
+        _imported = new
+        load.cache_clear()
 
 
 def reload() -> None:
@@ -184,6 +208,14 @@ def read(name: str, file: str = "") -> tuple[Skill, str]:
             if other:
                 text += "\nOther files (not run: The Watcher is read-only): " + ", ".join(other)
         return sk, text
+    if sk.texts is not None:
+        rel = file.strip().lstrip("./")
+        if rel not in sk.texts:
+            raise ValueError(f"no file {file!r} in skill {name!r}")
+        if Path(rel).suffix.lower() not in TEXT_SUFFIXES:
+            raise PermissionError(f"only text files can be read ({', '.join(sorted(TEXT_SUFFIXES))}); nothing is run")
+        text = sk.texts[rel]
+        return sk, text[:MAX_FILE_CHARS] + ("\n…(truncated)" if len(text) > MAX_FILE_CHARS else "")
     root = sk.root.resolve()
     target = (sk.root / file.strip()).resolve()
     if not target.is_relative_to(root) or target == root:

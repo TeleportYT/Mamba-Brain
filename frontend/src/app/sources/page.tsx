@@ -12,8 +12,9 @@ import { textDir } from "@/lib/bidi";
 import { errText, KIND, plural } from "@/components/sources/common";
 import { CheckResult, SourceDialog } from "@/components/sources/SourceDialog";
 import { ReviewQueue } from "@/components/sources/ReviewQueue";
+import { ClaudeImport } from "@/components/sources/ClaudeImport";
 
-type Tab = "sources" | "pending" | "approved" | "rejected";
+type Tab = "sources" | "pending" | "approved" | "rejected" | "claude";
 
 export default function Page() {
   return <Suspense><SourcesPage /></Suspense>;
@@ -75,11 +76,14 @@ function SourcesPage() {
                   </TabBtn>
                   <TabBtn on={tab === "approved"} onClick={() => pick("approved")}>Approved</TabBtn>
                   <TabBtn on={tab === "rejected"} onClick={() => pick("rejected")}>Turned down</TabBtn>
+                  <TabBtn on={tab === "claude"} onClick={() => pick("claude")}>Import from Claude Code</TabBtn>
                 </>}
               </div>
               {tab === "sources" ? (
                 <SourcesList data={data} onEdit={(kind, source) => setEditing({ kind, source })} onSync={sync} syncMsg={syncMsg}
                              onReview={() => pick("pending")} onChanged={refresh} />
+              ) : tab === "claude" ? (
+                <ClaudeImport canDecide={data.can_edit} onChanged={refresh} />
               ) : (
                 <ReviewQueue status={tab} sources={data.sources} canDecide={data.can_edit} onChanged={refresh} />
               )}
