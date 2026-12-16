@@ -158,6 +158,8 @@ function AlertCard({ a, nested = false }: { a: Alert; nested?: boolean }) {
             </p>
           )}
           {seen && <SeenBeforeLine s={seen} />}
+          <a href={`/tac?source=alert&ref=${a.id}`} className="inline-block text-[11.5px] text-muted hover:text-text"
+             title="Make a sanitized report of this alert for vendor support">Make a TAC report</a>
         </div>
       )}
     </div>

@@ -26,7 +26,7 @@ const NAV: { key: DrawerKey; icon: typeof BookOpen; label: string }[] = [
  * On a page without the drawers, a drawer button goes to Mission Control and opens it there.
  */
 export function AppHeader({ page, user, status, onOpen }: {
-  page: "control" | "brain" | "access" | "sites" | "sources" | "health";
+  page: "control" | "brain" | "access" | "sites" | "sources" | "health" | "tac";
   user: User | null;
   status: BrainStatus | null;
   onOpen?: (d: DrawerKey) => void;
@@ -35,7 +35,7 @@ export function AppHeader({ page, user, status, onOpen }: {
   const [clock, setClock] = useState("");
   useEffect(() => { if (user) setRole(user.role); }, [user]);
   // warm both pages so switching between them doesn't stall on a cold compile/fetch
-  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); router.prefetch("/sources"); router.prefetch("/health"); }, [router]);
+  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); router.prefetch("/sources"); router.prefetch("/health"); router.prefetch("/tac"); }, [router]);
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" }));
     tick();
@@ -82,6 +82,7 @@ export function AppHeader({ page, user, status, onOpen }: {
         <PageTab label="Mission Control" active={page === "control"} onClick={() => router.push("/")} />
         <PageTab label="Brain" active={page === "brain"} onClick={() => router.push("/brain")} />
         <PageTab label="Sources" active={page === "sources"} count={status?.pending_review || undefined} onClick={() => router.push("/sources")} />
+        <PageTab label="TAC reports" active={page === "tac"} onClick={() => router.push("/tac")} />
         <PageTab label="Sites" active={page === "sites"} onClick={() => router.push("/sites")} />
         <PageTab label="Access" active={page === "access"} onClick={() => router.push("/access")} />
       </nav>

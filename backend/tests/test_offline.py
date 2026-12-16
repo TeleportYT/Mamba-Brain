@@ -84,7 +84,7 @@ def test_every_setting_reaches_the_containers():
         "postgres_port", "database_url",  # internal wiring
         "embedding_dim",  # fixed by the model and the DB column; changing it needs a re-index
         "integrations_dir", "mcp_servers_dir", "skills_dirs", "knowledge_pack_dir", "import_dir",
-        "glossary_file",  # container paths (the host side is a compose volume)
+        "glossary_file", "tac_sanitize_file",  # container paths (the host side is a compose volume)
         "integrations_sim", "seed_demo_history",  # dev and CI only
     }
     missing = sorted(f"MAMBA_{n.upper()}" for n in Settings.model_fields

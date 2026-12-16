@@ -160,6 +160,11 @@ class Settings(BaseSettings):
     # anywhere in it says what the site's names mean. See app/ingestion/onprem.py and docs/ONPREM-DATA.md.
     import_dir: str = "/imports"
     glossary_file: str = ""  # an extra glossary outside the import folder (optional)
+    # Sanitized reports for vendor support (TAC). Masking rules: this file, else sanitize.yaml at the top of the
+    # import folder, else built-in defaults (see app/engine/sanitize.py). With four-eyes on, the engineer who
+    # approves a report for export must not be the one who made it.
+    tac_sanitize_file: str = ""
+    tac_four_eyes: bool = False
     # Knowledge sources (Sources page). The .env share and import folder above are copied in once; after that
     # the page is the source of truth. New material from a source with approval on waits in the review queue.
     sources_review_default: bool = True  # approval on for the sources copied from .env on first start

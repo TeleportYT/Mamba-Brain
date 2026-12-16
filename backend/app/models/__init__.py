@@ -513,3 +513,49 @@ class ImportedSkill(SQLModel, table=True):
     decided_by: str = ""
     decided_at: datetime | None = None
     note: str = ""
+
+
+class TacReport(SQLModel, table=True):
+    """A report for vendor support (TAC), kept with its sanitized copy. The original and the mapping (real name ->
+    placeholder) never leave the site; only the sanitized text is exported, after an engineer approves it with a
+    clean leak check (app/engine/sanitize.py)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    title: str = ""  # real title (on-prem)
+    safe_title: str = ""  # the title, sanitized with the same placeholders (what is exported)
+    source: str = "paste"  # paste | chat | alert | incident | environment
+    source_ref: str = ""  # the chat turn / alert / incident id
+    style: str = "as_is"  # as_is | tac_case (written up as a TAC case by The Watcher before sanitizing)
+    vendor: str = ""  # cisco | vmware | other (shown on the export)
+    case_number: str = ""  # the vendor's SR / case number, once there is one
+    original: str = Field(default="", sa_column=Column(Text))
+    sanitized: str = Field(default="", sa_column=Column(Text))
+    edited: bool = False  # the sanitized text was edited by hand after the last sanitize
+    mapping: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # [{kind, real, token, count}]
+    nets: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # real /24 -> placeholder /24
+    extra_mask: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # [{text, kind}] this report only
+    extra_keep: list[str] = Field(default_factory=list, sa_column=Column(JSON))  # words kept in this report only
+    secrets: int = 0  # secrets blanked
+    leaks: list[Any] = Field(default_factory=list, sa_column=Column(JSON))  # last leak check, [] = clean
+    status: str = Field(default="draft", index=True)  # draft | approved | exported
+    note: str = ""
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    updated_at: datetime = Field(default_factory=utcnow)
+    approved_by: str = ""
+    approved_at: datetime | None = None
+    exported_by: str = ""
+    exported_at: datetime | None = None
+    exports: int = 0
+
+
+class SanitizeTerm(SQLModel, table=True):
+    """A name the team always masks (or, admins only, always keeps) in TAC reports, added on the TAC reports page.
+    Adds to sanitize.yaml, the glossary and the denylist."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    text: str = Field(index=True)
+    kind: str = "name"
+    action: str = "mask"  # mask | keep
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)

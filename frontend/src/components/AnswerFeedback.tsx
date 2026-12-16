@@ -56,6 +56,8 @@ export function AnswerFeedback({ turnId }: { turnId: number }) {
         {state === "sent" && <span className="flex items-center gap-1"><Check size={10} />Thanks</span>}
         {state === "staged" && <span className="flex items-center gap-1 text-accent"><Check size={10} />Correction sent for admin review</span>}
         {state === "error" && <span className="text-crit">{error}</span>}
+        <a href={`/tac?source=chat&ref=${turnId}`} title="Make a sanitized copy of this answer for vendor support"
+           className="ms-auto rounded px-1 py-0.5 hover:bg-panel hover:text-text">TAC report</a>
       </div>
       {open && rating === "down" && (
         <div className="mt-1.5 space-y-1.5">
