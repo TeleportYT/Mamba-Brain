@@ -103,7 +103,7 @@ fi
 
 echo "==> 5/5 source + checksums"
 git -C "$ROOT" archive --format=tar.gz --prefix=mamba-brain/ -o "$OUT/mamba-brain-src.tar.gz" HEAD
-cp "$ROOT/offline/install.sh" "$ROOT/offline/preflight.sh" "$OUT/"
+cp "$ROOT/offline/install.sh" "$ROOT/offline/install.ps1" "$ROOT/offline/preflight.sh" "$OUT/"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 du -sh "$OUT"
 echo "Bundle ready: $OUT   -> copy it to the air-gapped host and run ./install.sh"

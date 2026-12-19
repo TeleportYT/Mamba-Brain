@@ -7,6 +7,9 @@ set in `.env`, OpenBao or the `imports/`, `integrations/` and `skills/` folders,
 
 Do the steps in order. Commands in steps 4 to 9 run on the target host as root (or a docker-group user).
 
+**Windows host (Windows 11 / Server + Docker Desktop):** the same steps, with the PowerShell twins of the scripts.
+See [Windows hosts](#windows-hosts-docker-desktop) at the end; everything else in this guide applies as written.
+
 ## 0. Check the target host first (before the import)
 
 | Need | How to check |
@@ -231,6 +234,29 @@ thousand chunks per run), so switching models never leaves half the index unsear
 - `docker compose up -d` is still always safe to run. Never start the vault alone
   (`docker compose up -d --no-deps openbao`) and then stop `openbao-unseal`: the vault stays sealed and every
   secret read fails (the Health page says so).
+
+### Windows hosts (Docker Desktop)
+
+Run an elevated PowerShell. Docker Desktop must use Linux containers, and *Settings > General > Start Docker
+Desktop when you sign in* must be on (see "After a host restart").
+
+| Linux | Windows |
+|---|---|
+| `cat ...tar.part* \| tar -xf -` | `cmd /c "copy /b mamba-brain-X-offline.tar.part* bundle.tar"` then `tar -xf bundle.tar` (verify the parts first: `Get-FileHash` against `.parts.sha256`) |
+| `./install.sh --dir /opt/mamba-brain` | `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Dir C:\mamba-brain` (same steps and flags: `-Force`, `-Sim`, `-WithLlm`) |
+| `offline/bao-put.sh avi username=mamba-ro password=-` | `.\offline\bao-put.ps1 avi username=mamba-ro password=-` (same arguments) |
+| `offline/preflight.sh` | run by `install.ps1`, from inside Docker with the stack's own DNS settings, so it sees what Mamba sees |
+| `docker compose ...` | the same, in `C:\mamba-brain` |
+
+* `install.ps1` normalises `.env` if Notepad saved it with Windows line endings, and checks that ports 443/80 are
+  free on Windows itself.
+* **DNS:** if servers are known by a bare name (no dots) or names resolve only some of the time inside the
+  containers, set `MAMBA_DNS_SEARCH=<your DNS domain>` and `MAMBA_DNS_NDOTS=2` in `.env` and run
+  `docker compose up -d`. This replaces the hand-made `resolv.conf` and network aliases from the first install:
+  delete those from `docker-compose.override.yml`.
+* Backups: scheduled backups run inside the stack (see "Backups"), so no script is needed on the host. To
+  restore on Windows, run `offline/restore.sh` from Git Bash or WSL in the install folder.
+* Don't install through WSL on a folder under `/mnt/c`: it works, but file access there is very slow.
 
 ### Known on-prem situations (from the first install)
 

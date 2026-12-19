@@ -137,6 +137,15 @@ x-backend-env: &backend-env
   MAMBA_SCHEDULE_KEEP_RUNS: ${MAMBA_SCHEDULE_KEEP_RUNS:-30}
   MAMBA_JOB_KEEP_RUNS: ${MAMBA_JOB_KEEP_RUNS:-50}
 
+# DNS inside backend + worker (handoff F3/F3b, Windows + Docker Desktop). Docker's default is no search domain and
+# ndots:0, so a bare server name ("fileserver") is sent as-is and a multi-DC DNS may answer it only sometimes.
+# MAMBA_DNS_SEARCH=corp.example + MAMBA_DNS_NDOTS=2 make such names resolve as fileserver.corp.example. The stack's
+# own services then also answer as <service>.<MAMBA_DNS_SEARCH> (aliases below), so a host on your network that
+# happens to be called redis.corp.example can't take Mamba's Redis's place.
+x-dns: &dns
+  dns_search: ${MAMBA_DNS_SEARCH:-.}   # "." = no search domain (Docker's default)
+  dns_opt: ["ndots:${MAMBA_DNS_NDOTS:-0}"]
+
 x-backend-volumes: &backend-volumes
   - approle:/run/mamba-approle:ro
   - ${MAMBA_DOCS_DIR:-./backend/sample_docs}:/docs:ro
@@ -160,6 +169,7 @@ services:
       - ./openbao/server.hcl:/openbao/config/server.hcl:ro
       - bao-data:/openbao/file
     ports: ["127.0.0.1:8200:8200"]   # admin access from the host only
+    networks: { default: { aliases: ["openbao.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     restart: unless-stopped   # comes back sealed after a reboot: openbao-unseal unseals it
     healthcheck:
       test: ["CMD-SHELL", "bao status >/dev/null 2>&1; [ $$? -ne 1 ]"]
@@ -198,6 +208,7 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.0-pg16
     restart: unless-stopped
+    networks: { default: { aliases: ["postgres.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mamba}
       POSTGRES_DB: ${POSTGRES_DB:-mamba}
@@ -215,6 +226,7 @@ services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
+    networks: { default: { aliases: ["redis.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redis-data:/data]
     healthcheck:
@@ -225,6 +237,8 @@ services:
   backend:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
     restart: unless-stopped
+    <<: *dns
+    networks: { default: { aliases: ["backend.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     build:
       context: ./backend
       args:
@@ -246,6 +260,7 @@ services:
     pull_policy: never   # same image the backend service builds/loads; never from a registry
     command: ["python", "-m", "app.worker"]
     restart: unless-stopped
+    <<: *dns
     environment: *backend-env
     volumes: *backend-volumes
     depends_on:
@@ -254,6 +269,7 @@ services:
   frontend:
     image: mamba-brain/frontend:${MAMBA_VERSION:-0.2.0}
     restart: unless-stopped
+    networks: { default: { aliases: ["frontend.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     build:
       context: ./frontend
       args:
