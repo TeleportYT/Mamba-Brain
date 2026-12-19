@@ -278,6 +278,16 @@ def credentials(row) -> tuple[dict[str, Any], str]:
     return {}, ""
 
 
+async def warm_secrets(rows) -> None:
+    """Read the logins these sources use into the cache off the event loop (Sources page lists)."""
+    sec = get_secrets()
+    if get_settings().demo_mode or not sec.available:
+        return
+    paths = [secret_name(r.id) for r in rows if r.id and r.kind != "folder"]
+    paths += [LEGACY_SECRET[r.kind] for r in rows if LEGACY_SECRET.get(r.kind)]
+    await sec.warm(paths)
+
+
 def credential_status(row) -> dict[str, Any]:
     if row.kind == "folder":
         return {"needed": False}

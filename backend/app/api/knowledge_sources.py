@@ -11,6 +11,7 @@ Every change and decision is in the audit log. Sources are only ever read.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import UTC, datetime
@@ -249,6 +250,8 @@ async def list_sources(user: Principal = Depends(current_user), session: AsyncSe
                                   .where(DocReview.status == "pending"))).one()
     job = await session.get(WatcherJob, "smb_index")
     pack = knowledge_pack()
+    if user.is_admin:
+        await ks.warm_secrets(rows)
     return {"sources": [_view(r, user.is_admin, counts.get(r.id)) for r in rows], "can_edit": user.is_admin,
             "can_review": user.at_least_engineer, "waiting": waiting, "kinds": list(ks.KINDS),
             "roots": [{"name": k, "path": str(v), "mounted": v.is_dir()} for k, v in ks.local_roots().items()],
@@ -340,7 +343,7 @@ async def delete_source(sid: int, admin: Principal = Depends(require_admin),
     cleared = False
     if not _demo() and r.kind != "folder":
         try:
-            ks.clear_credentials(sid)
+            await asyncio.to_thread(ks.clear_credentials, sid)
             cleared = True
         except Exception:
             pass
@@ -357,7 +360,7 @@ async def set_login(sid: int, body: LoginIn, admin: Principal = Depends(require_
     if _demo():
         raise HTTPException(409, "demo mode has no OpenBao logins to set")
     try:
-        ks.write_credentials(r, body.model_dump())
+        await asyncio.to_thread(ks.write_credentials, r, body.model_dump())
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     except Exception as exc:
@@ -367,6 +370,7 @@ async def set_login(sid: int, body: LoginIn, admin: Principal = Depends(require_
     await session.commit()
     await audit(session, admin.username, "source.login.set", r.name, username=body.username.strip(),
                 token=bool(body.token.strip()))
+    await ks.warm_secrets([r])
     return ks.credential_status(r)
 
 

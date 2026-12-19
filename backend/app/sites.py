@@ -180,6 +180,10 @@ async def _refresher(interval: float) -> None:
             await refresh()
         except Exception as exc:  # the database being down must not stop anything else
             log.info("sites refresh failed: %s", exc)
+        try:  # keep every login in the cache, so connectors built on the event loop never wait for OpenBao
+            await warm_secrets()
+        except Exception as exc:
+            log.info("OpenBao warm-up failed: %s", exc)
         try:  # approved skills imported from Claude Code (Sources page), in this process too
             from app import claude_import
 
@@ -187,6 +191,15 @@ async def _refresher(interval: float) -> None:
         except Exception as exc:
             log.info("imported skills refresh failed: %s", exc)
         await asyncio.sleep(interval)
+
+
+async def warm_secrets() -> None:
+    s = get_settings()
+    if s.demo_mode or not get_secrets().available:
+        return
+    paths = [p for site in all_sites() for p in credential_paths(site)]
+    paths += ["grafana"] * bool(s.grafana_url) + ["ndo"] * bool(s.ndo_url) + ["smb", "llm"]
+    await get_secrets().warm(paths)
 
 
 def start_refresher(interval: float = REFRESH_S) -> asyncio.Task:

@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -316,6 +317,9 @@ class SecretStore:
         self.ttl_s = ttl_s
         self._client = None
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._lock = threading.RLock()
+        self._refreshing: set[str] = set()
+        self._missing: dict[str, tuple[float, Exception]] = {}
 
     @property
     def available(self) -> bool:
@@ -324,7 +328,7 @@ class SecretStore:
     def _login(self):
         import hvac
 
-        client = hvac.Client(url=self.addr)
+        client = hvac.Client(url=self.addr, timeout=5)  # a down vault must not stall a caller for 30 s
         role_id = (self.approle_dir / "role_id").read_text().strip()
         secret_id = (self.approle_dir / "secret_id").read_text().strip()
         client.auth.approle.login(role_id=role_id, secret_id=secret_id)
@@ -332,19 +336,69 @@ class SecretStore:
         return client
 
     def read(self, name: str) -> dict[str, Any]:
+        """Cached. A stale entry is returned at once and refreshed in a background thread, so callers on the
+        event loop only wait for OpenBao the first time a secret is read (see `aread` and `warm`)."""
         now = time.time()
         hit = self._cache.get(name)
         if hit and now - hit[0] < self.ttl_s:
             return hit[1]
         if not self.available:
             return {}
-        client = self._client if self._client and self._client.is_authenticated() else self._login()
-        resp = client.secrets.kv.v2.read_secret_version(
-            path=f"{self.PREFIX}/{name}", mount_point=self.MOUNT, raise_on_deleted_version=True
-        )
+        if hit:
+            self._refresh_later(name)
+            return hit[1]
+        miss = self._missing.get(name)
+        if miss and now - miss[0] < self.ttl_s:
+            raise miss[1]  # nothing stored there a moment ago (InvalidPath): don't ask OpenBao again yet
+        return self._fetch(name)
+
+    def _fetch(self, name: str) -> dict[str, Any]:
+        with self._lock:  # one login at a time across threads
+            client = self._client if self._client and self._client.is_authenticated() else self._login()
+        try:
+            resp = client.secrets.kv.v2.read_secret_version(
+                path=f"{self.PREFIX}/{name}", mount_point=self.MOUNT, raise_on_deleted_version=True
+            )
+        except Exception as exc:
+            if type(exc).__name__ == "InvalidPath":
+                self._missing[name] = (time.time(), exc)
+            raise
         data = resp["data"]["data"]
-        self._cache[name] = (now, data)
+        self._cache[name] = (time.time(), data)
+        self._missing.pop(name, None)
         return data
+
+    def _refresh_later(self, name: str) -> None:
+        with self._lock:
+            if name in self._refreshing:
+                return
+            self._refreshing.add(name)
+
+        def run() -> None:
+            try:
+                self._fetch(name)
+            except Exception as exc:  # vault sealed or down: keep serving the last value, Health shows why
+                log.warning("OpenBao refresh of %s failed: %s", name, type(exc).__name__)
+            finally:
+                with self._lock:
+                    self._refreshing.discard(name)
+
+        threading.Thread(target=run, name=f"bao-refresh-{name}", daemon=True).start()
+
+    async def aread(self, name: str) -> dict[str, Any]:
+        """`read` for async code: a cache miss waits for OpenBao in a thread, never on the event loop."""
+        hit, miss = self._cache.get(name), self._missing.get(name)
+        if hit or not self.available or (miss and time.time() - miss[0] < self.ttl_s):
+            return self.read(name)
+        return await asyncio.to_thread(self.read, name)
+
+    async def warm(self, names: list[str]) -> None:
+        """Read these into the cache off the event loop (startup), ignoring paths that hold nothing."""
+        for n in dict.fromkeys(names):
+            try:
+                await self.aread(n)
+            except Exception as exc:  # InvalidPath = nothing stored there (remembered for ttl_s)
+                log.debug("OpenBao warm %s: %s", n, type(exc).__name__)
 
     def write(self, name: str, data: dict[str, Any]) -> None:
         """Only secret/mamba/sites/* is writable by the backend's policy (Sites page logins)."""
@@ -356,6 +410,7 @@ class SecretStore:
         client.secrets.kv.v2.create_or_update_secret(path=f"{self.PREFIX}/{name}", secret=data,
                                                      mount_point=self.MOUNT)
         self._cache.pop(name, None)
+        self._missing.pop(name, None)
 
     def get(self, name: str, key: str, default: Any = None) -> Any:
         try:

@@ -187,7 +187,8 @@ def check_backup() -> dict[str, Any]:
     """The last scheduled backup, as the `backup` service wrote it (offline/backup-loop.sh)."""
     import json
 
-    name, hint = "Backups", "See `docker compose logs backup`; restore with offline/restore.sh (docs/ONPREM-INSTALL.md)."
+    name = "Backups"
+    hint = "See `docker compose logs backup`; restore with offline/restore.sh (docs/ONPREM-INSTALL.md)."
     try:
         with open(BACKUP_STATUS, encoding="utf-8") as f:
             st = json.load(f)
