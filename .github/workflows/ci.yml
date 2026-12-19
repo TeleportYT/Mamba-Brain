@@ -160,8 +160,12 @@ jobs:
         run: |
           docker compose -f docker-compose.yml build backend frontend
           docker compose -f docker-compose.yml config --images | grep -v '^mamba-brain/' | xargs -n1 docker pull -q
-      - name: end-to-end
-        run: ci/e2e.sh
+      - name: browser for the UI smoke test
+        run: |
+          mkdir -p /tmp/ui-smoke && cd /tmp/ui-smoke && npm init -y >/dev/null
+          npm i --no-audit --no-fund playwright@1 >/dev/null && npx playwright install --with-deps chromium >/dev/null
+      - name: end-to-end (with the UI smoke test)
+        run: E2E_UI_SMOKE_DIR=/tmp/ui-smoke ci/e2e.sh
       - name: end-to-end, production-sized fabric (10k EPGs, 5k faults, 400 leaves)
         run: E2E_OUT=ci/out/large SIM_APIC_SCALE=large ci/e2e.sh
       - if: always()
