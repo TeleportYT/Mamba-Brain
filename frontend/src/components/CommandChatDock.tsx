@@ -26,14 +26,13 @@ const GENERAL = [
 const GENERAL_LABEL = ["What changed in the last hour", "Sites with open faults", "State of fabric and load balancers", "Close to breaking, not alerting", "מצב הסביבה"];
 
 /** Example prompts built from what is happening now, not a fixed list: a short label, the full question on click. */
-function livePrompts(alerts: Alert[], sugs: Suggestion[]): { label: string; q: string }[] {
+function livePrompts(alerts: Alert[], sugs: Suggestion[], slot: number | null): { label: string; q: string }[] {
   const out: { label: string; q: string }[] = [];
   const crit = alerts.find((a) => a.severity === "critical") ?? alerts[0];
   if (crit) out.push({ label: `Impact of ${crit.title}`, q: `What's the impact of "${crit.title}" and what should I check first?` });
   const sug = sugs.find((s) => s.status === "open");
   if (sug) out.push({ label: sug.title, q: `Explain this finding and the safest fix: ${sug.title}` });
-  const g = Math.floor(Date.now() / 600_000) % GENERAL.length;  // rotates every 10 min
-  out.push({ label: GENERAL_LABEL[g], q: GENERAL[g] });
+  if (slot !== null) out.push({ label: GENERAL_LABEL[slot % GENERAL.length], q: GENERAL[slot % GENERAL.length] });
   return out;
 }
 
@@ -72,7 +71,16 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
       if (mode === "ask") ask(q); else void assign(q);
     }
 
-    const examples = livePrompts(alerts, suggestions);
+    // the general prompt rotates every 10 min; picked after mount, because the server's copy of this page is built
+    // ahead of time and a clock-based pick there would not match the browser's (React hydration error #418)
+    const [slot, setSlot] = useState<number | null>(null);
+    useEffect(() => {
+      const pick = () => setSlot(Math.floor(Date.now() / 600_000));
+      pick();
+      const t = setInterval(pick, 60_000);
+      return () => clearInterval(t);
+    }, []);
+    const examples = livePrompts(alerts, suggestions, slot);
 
     return (
       <div className={cn("shrink-0 overflow-hidden rounded-lg border border-edge-2 bg-panel", showing && "flex min-h-[300px] flex-1 flex-col")}>
