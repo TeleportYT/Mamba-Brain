@@ -278,6 +278,16 @@ def credentials(row) -> tuple[dict[str, Any], str]:
     return {}, ""
 
 
+async def warm_secrets(rows) -> None:
+    """Read the logins these sources use into the cache off the event loop (Sources page lists)."""
+    sec = get_secrets()
+    if get_settings().demo_mode or not sec.available:
+        return
+    paths = [secret_name(r.id) for r in rows if r.id and r.kind != "folder"]
+    paths += [LEGACY_SECRET[r.kind] for r in rows if LEGACY_SECRET.get(r.kind)]
+    await sec.warm(paths)
+
+
 def credential_status(row) -> dict[str, Any]:
     if row.kind == "folder":
         return {"needed": False}
@@ -399,7 +409,7 @@ def env_rows() -> list[dict[str, Any]]:
         rows.append({"name": "Local documents", "kind": "folder", "share": "local", "review": False})  # dev, simulator
     elif s.demo_mode:
         rows.append({"name": "Sample documents", "kind": "folder", "share": "samples", "review": False})
-    else:
+    elif s.smb_server:  # empty = no share configured (H5: no placeholder host)
         rows.append({"name": "Team share", "kind": "smb", "server": s.smb_server, "share": s.smb_share,
                      "include": s.smb_path_list, "review": review})
     rows.append({"name": "Import folder", "kind": "folder", "share": "imports", "review": review})

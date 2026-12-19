@@ -9,6 +9,8 @@ import { Badge } from "@/components/ui/badge";
 import { timeAgo } from "@/lib/utils";
 import { TeamSchedules } from "@/components/TeamSchedules";
 import { fmtMs, JobRuns } from "@/components/JobRuns";
+import { toastError } from "@/lib/toast";
+import { Ago } from "@/components/ui/ago";
 
 const ICON: Record<string, typeof FileText> = { docx: FileText, pptx: Presentation, vsdx: Workflow, txt: StickyNote, memory: Share2 };
 
@@ -18,7 +20,7 @@ export function KnowledgeBaseDrawer({ open, onOpenChange, isAdmin = false }: { o
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent side title="Knowledge base"
-                     icon={<button title="Refresh" onClick={() => api.documents().then(setData).catch(() => {})} className="text-muted hover:text-accent"><RefreshCw size={16} /></button>}>
+                     icon={<button title="Refresh" onClick={() => api.documents().then(setData).catch(toastError("Could not refresh the document list"))} className="text-muted hover:text-accent"><RefreshCw size={16} /></button>}>
         {open && <KnowledgeGaps isAdmin={isAdmin} />}
         <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Info label="Network share" value={data?.share ?? "…"} />
@@ -49,7 +51,7 @@ export function KnowledgeBaseDrawer({ open, onOpenChange, isAdmin = false }: { o
                   </td>
                   <td className="px-2"><Badge className="text-[11px]">{d.language || "?"}</Badge></td>
                   <td className="whitespace-nowrap px-2">{d.chunk_count} chunk{d.chunk_count === 1 ? "" : "s"}</td>
-                  <td className={`whitespace-nowrap ${d.error ? "text-crit" : "text-text/85"}`}>Synced {timeAgo(d.indexed_at)} · {d.error ? "Failed" : "Active"}</td>
+                  <td className={`whitespace-nowrap ${d.error ? "text-crit" : "text-text/85"}`}>Synced <Ago iso={d.indexed_at} /> · {d.error ? "Failed" : "Active"}</td>
                 </tr>
               );
             })}
@@ -93,7 +95,7 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
       <DialogContent side title="Jobs and schedules">
         <div className={`mb-6 rounded-md border px-4 py-2.5 text-[13px] ${worker?.worker === "down" ? "border-crit/40 text-crit" : "border-edge text-text/80"}`}>
           All jobs are read-only
-          {worker?.worker === "up" && <> • Scheduler running • heartbeat {timeAgo(worker.last_seen)}</>}
+          {worker?.worker === "up" && <> • Scheduler running • heartbeat <Ago iso={worker.last_seen} /></>}
           {worker && worker.worker !== "up" && <> • Scheduler {worker.worker}: {worker.detail}</>}
           {" "}• {jobs.filter((j) => j.enabled).length} active jobs
           {!isAdmin && <span className="text-muted"> • only admins can toggle or run jobs</span>}
@@ -108,7 +110,7 @@ export function WatcherScheduleDrawer({ open, onOpenChange, isAdmin }: { open: b
                 <span className="ms-auto shrink-0 text-[12px] text-muted">{j.trigger}</span>
               </div>
               <div className="mt-1 flex flex-wrap gap-x-4 ps-5 font-mono text-[11.5px] text-muted">
-                <span>last: {timeAgo(j.last_run)}{j.last_run ? ` · took ${fmtMs(j.last_duration_ms)}` : ""}</span>
+                <span>last: <Ago iso={j.last_run} />{j.last_run ? ` · took ${fmtMs(j.last_duration_ms)}` : ""}</span>
                 <span>next: {j.next_run ? new Date(j.next_run.endsWith("Z") || j.next_run.includes("+") ? j.next_run : j.next_run + "Z").toLocaleString() : "—"}</span>
               </div>
               {j.last_status && (

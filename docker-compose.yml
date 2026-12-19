@@ -21,7 +21,7 @@ x-offline-env: &offline-env
 
 x-backend-env: &backend-env
   <<: *offline-env
-  MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-true}
+  MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-false}   # production-safe: a missing line never turns demo mode on
   MAMBA_APP_VERSION: ${MAMBA_VERSION:-dev}   # shown on the Health page
   MAMBA_AUTH_MODE: ${MAMBA_AUTH_MODE:-}
   MAMBA_CA_BUNDLE: /certs/ca.pem
@@ -32,8 +32,8 @@ x-backend-env: &backend-env
   MAMBA_REDIS_URL: redis://redis:6379/0
   BAO_ADDR: http://openbao:8200
   BAO_APPROLE_DIR: /run/mamba-approle
-  MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-stub}
-  MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-https://ai.dc.local/v1}
+  MAMBA_LLM_PROVIDER: ${MAMBA_LLM_PROVIDER:-openai_compat}
+  MAMBA_LLM_BASE_URL: ${MAMBA_LLM_BASE_URL:-}   # empty = not configured (Health page says so)
   MAMBA_LLM_MODEL: ${MAMBA_LLM_MODEL:-z-ai/glm-5.3-flash}
   MAMBA_LLM_FAST_MODEL: ${MAMBA_LLM_FAST_MODEL:-}
   MAMBA_LLM_REASONING_EFFORT: ${MAMBA_LLM_REASONING_EFFORT:-low}
@@ -51,24 +51,24 @@ x-backend-env: &backend-env
   MAMBA_LLM_API_KEY: ${MAMBA_LLM_API_KEY:-}   # dev PC only (.env.dev); on-prem keys live in OpenBao
   MAMBA_LOCAL_DOCS_DIR: ${MAMBA_LOCAL_DOCS_DIR:-}   # dev PC only: index /docs instead of the SMB share
   MAMBA_DENYLIST_FILE: /run/mamba-denylist   # real names that must never leave (app.leakcheck); empty = none
-  MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-hash}
+  MAMBA_EMBEDDER: ${MAMBA_EMBEDDER:-bge-m3}
   MAMBA_EMBEDDER_PATH: /models/bge-m3
   MAMBA_DOCLING: ${MAMBA_DOCLING:-auto}
   MAMBA_DOCLING_MODELS: /models/docling
   MAMBA_DOCLING_FORMATS: ${MAMBA_DOCLING_FORMATS:-pdf}
   MAMBA_DOCLING_OCR: ${MAMBA_DOCLING_OCR:-false}
-  MAMBA_APIC_URL: ${MAMBA_APIC_URL:-https://apic.dc.local}
+  MAMBA_APIC_URL: ${MAMBA_APIC_URL:-}
   MAMBA_APIC_SITES: ${MAMBA_APIC_SITES:-}
   MAMBA_APIC_PAGE_SIZE: ${MAMBA_APIC_PAGE_SIZE:-1000}
   MAMBA_APIC_MAX_OBJECTS: ${MAMBA_APIC_MAX_OBJECTS:-100000}
   MAMBA_APIC_MAX_CONCURRENT: ${MAMBA_APIC_MAX_CONCURRENT:-3}
   MAMBA_APIC_CACHE_S: ${MAMBA_APIC_CACHE_S:-20}
   MAMBA_APIC_VERIFY_TLS: ${MAMBA_APIC_VERIFY_TLS:-true}
-  MAMBA_AVI_URL: ${MAMBA_AVI_URL:-https://avi-controller.dc.local}
+  MAMBA_AVI_URL: ${MAMBA_AVI_URL:-}
   MAMBA_AVI_API_VERSION: ${MAMBA_AVI_API_VERSION:-22.1.6}
   MAMBA_AVI_VERIFY_TLS: ${MAMBA_AVI_VERIFY_TLS:-true}
   MAMBA_AVI_SITES: ${MAMBA_AVI_SITES:-}   # Sites page seed (first start only); see .env.example
-  MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-https://grafana.dc.local}
+  MAMBA_GRAFANA_URL: ${MAMBA_GRAFANA_URL:-}
   MAMBA_GRAFANA_VERIFY_TLS: ${MAMBA_GRAFANA_VERIFY_TLS:-true}
   MAMBA_NDO_URL: ${MAMBA_NDO_URL:-}
   MAMBA_NDO_VERIFY_TLS: ${MAMBA_NDO_VERIFY_TLS:-true}
@@ -83,22 +83,23 @@ x-backend-env: &backend-env
   MAMBA_CORRELATION_CHANGE_LEAD_MIN: ${MAMBA_CORRELATION_CHANGE_LEAD_MIN:-120}
   MAMBA_CORRELATION_CACHE_S: ${MAMBA_CORRELATION_CACHE_S:-90}
   MAMBA_CORRELATION_TIMEOUT_S: ${MAMBA_CORRELATION_TIMEOUT_S:-15}
+  MAMBA_CORRELATION_REFRESH_S: ${MAMBA_CORRELATION_REFRESH_S:-0}   # worker pass; 0 = with the critical pollers
   MAMBA_CORRELATION_MAX_ENDPOINT_LOOKUPS: ${MAMBA_CORRELATION_MAX_ENDPOINT_LOOKUPS:-200}
   MAMBA_SCHEDULE_MIN_MINUTES: ${MAMBA_SCHEDULE_MIN_MINUTES:-15}
   MAMBA_SCHEDULE_MAX: ${MAMBA_SCHEDULE_MAX:-50}
-  MAMBA_SMB_SERVER: ${MAMBA_SMB_SERVER:-fileserver.dc.local}
+  MAMBA_SMB_SERVER: ${MAMBA_SMB_SERVER:-}
   MAMBA_SMB_SHARE: ${MAMBA_SMB_SHARE:-NetEng}
   MAMBA_SMB_PATHS: ${MAMBA_SMB_PATHS:-Standards,HLD,Runbooks}
   MAMBA_SOURCES_REVIEW_DEFAULT: ${MAMBA_SOURCES_REVIEW_DEFAULT:-true}
   MAMBA_SOURCE_ROOTS: ${MAMBA_SOURCE_ROOTS:-}
   MAMBA_CONFLUENCE_EXPORT_MAX_MB: ${MAMBA_CONFLUENCE_EXPORT_MAX_MB:-400}
   MAMBA_CONFLUENCE_MAX_PAGES: ${MAMBA_CONFLUENCE_MAX_PAGES:-20000}
-  MAMBA_LDAP_URL: ${MAMBA_LDAP_URL:-ldaps://dc01.corp.local:636}
-  MAMBA_LDAP_BASE_DN: ${MAMBA_LDAP_BASE_DN:-DC=corp,DC=local}
-  MAMBA_LDAP_USER_DOMAIN: ${MAMBA_LDAP_USER_DOMAIN:-CORP}
+  MAMBA_LDAP_URL: ${MAMBA_LDAP_URL:-}
+  MAMBA_LDAP_BASE_DN: ${MAMBA_LDAP_BASE_DN:-}
+  MAMBA_LDAP_USER_DOMAIN: ${MAMBA_LDAP_USER_DOMAIN:-}
   MAMBA_LDAP_UPN_SUFFIX: ${MAMBA_LDAP_UPN_SUFFIX:-}
-  MAMBA_LDAP_ADMIN_GROUP: ${MAMBA_LDAP_ADMIN_GROUP:-Mamba-Admins}
-  MAMBA_LDAP_ENGINEER_GROUP: ${MAMBA_LDAP_ENGINEER_GROUP:-Mamba-Engineers}
+  MAMBA_LDAP_ADMIN_GROUP: ${MAMBA_LDAP_ADMIN_GROUP:-}
+  MAMBA_LDAP_ENGINEER_GROUP: ${MAMBA_LDAP_ENGINEER_GROUP:-}
   MAMBA_LDAP_VIEWER_GROUP: ${MAMBA_LDAP_VIEWER_GROUP:-}
   MAMBA_TZ: ${MAMBA_TZ:-Asia/Jerusalem}
   MAMBA_DIGEST_TIMES: ${MAMBA_DIGEST_TIMES:-}
@@ -137,6 +138,15 @@ x-backend-env: &backend-env
   MAMBA_SCHEDULE_KEEP_RUNS: ${MAMBA_SCHEDULE_KEEP_RUNS:-30}
   MAMBA_JOB_KEEP_RUNS: ${MAMBA_JOB_KEEP_RUNS:-50}
 
+# DNS inside backend + worker (handoff F3/F3b, Windows + Docker Desktop). Docker's default is no search domain and
+# ndots:0, so a bare server name ("fileserver") is sent as-is and a multi-DC DNS may answer it only sometimes.
+# MAMBA_DNS_SEARCH=corp.example + MAMBA_DNS_NDOTS=2 make such names resolve as fileserver.corp.example. The stack's
+# own services then also answer as <service>.<MAMBA_DNS_SEARCH> (aliases below), so a host on your network that
+# happens to be called redis.corp.example can't take Mamba's Redis's place.
+x-dns: &dns
+  dns_search: ${MAMBA_DNS_SEARCH:-.}   # "." = no search domain (Docker's default)
+  dns_opt: ["ndots:${MAMBA_DNS_NDOTS:-0}"]
+
 x-backend-volumes: &backend-volumes
   - approle:/run/mamba-approle:ro
   - ${MAMBA_DOCS_DIR:-./backend/sample_docs}:/docs:ro
@@ -148,6 +158,7 @@ x-backend-volumes: &backend-volumes
   - ${MAMBA_LLM_AUTH_HOST_DIR:-./llm-auth}:/app/llm-auth:ro   # site login script for LiteLLM keys (optional)
   - ./tls/ca.pem:/certs/ca.pem:ro
   - ${MAMBA_DENYLIST_HOST_FILE:-/dev/null}:/run/mamba-denylist:ro
+  - backup-status:/run/mamba-backup:ro   # last scheduled backup, shown on the Health page
 
 services:
   openbao:
@@ -160,6 +171,7 @@ services:
       - ./openbao/server.hcl:/openbao/config/server.hcl:ro
       - bao-data:/openbao/file
     ports: ["127.0.0.1:8200:8200"]   # admin access from the host only
+    networks: { default: { aliases: ["openbao.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     restart: unless-stopped   # comes back sealed after a reboot: openbao-unseal unseals it
     healthcheck:
       test: ["CMD-SHELL", "bao status >/dev/null 2>&1; [ $$? -ne 1 ]"]
@@ -171,7 +183,7 @@ services:
     entrypoint: ["/bin/sh", "/bootstrap/bootstrap.sh"]
     environment:
       BAO_ADDR: http://openbao:8200
-      MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-true}
+      MAMBA_DEMO_MODE: ${MAMBA_DEMO_MODE:-false}
     volumes:
       - ./openbao:/bootstrap:ro
       - bao-keys:/keys
@@ -198,6 +210,7 @@ services:
   postgres:
     image: pgvector/pgvector:0.8.0-pg16
     restart: unless-stopped
+    networks: { default: { aliases: ["postgres.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-mamba}
       POSTGRES_DB: ${POSTGRES_DB:-mamba}
@@ -215,6 +228,7 @@ services:
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
+    networks: { default: { aliases: ["redis.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redis-data:/data]
     healthcheck:
@@ -225,6 +239,8 @@ services:
   backend:
     image: mamba-brain/backend:${MAMBA_VERSION:-0.2.0}
     restart: unless-stopped
+    <<: *dns
+    networks: { default: { aliases: ["backend.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     build:
       context: ./backend
       args:
@@ -246,14 +262,42 @@ services:
     pull_policy: never   # same image the backend service builds/loads; never from a registry
     command: ["python", "-m", "app.worker"]
     restart: unless-stopped
+    <<: *dns
     environment: *backend-env
     volumes: *backend-volumes
     depends_on:
       backend: { condition: service_healthy }
 
+  # Daily backup at MAMBA_BACKUP_TIME (local time) into ./backups/mamba-auto-*, keeping MAMBA_BACKUP_KEEP.
+  # Never stops anything. Same layout as offline/backup.sh; offline/restore.sh restores both kinds.
+  backup:
+    image: pgvector/pgvector:0.8.0-pg16   # already loaded; has pg_dump, tar, sh
+    restart: unless-stopped
+    entrypoint: ["sh", "/backup-loop.sh"]
+    environment:
+      TZ: ${MAMBA_TZ:-Asia/Jerusalem}
+      POSTGRES_USER: ${POSTGRES_USER:-mamba}
+      POSTGRES_DB: ${POSTGRES_DB:-mamba}
+      MAMBA_VERSION: ${MAMBA_VERSION:-0.2.0}
+      MAMBA_BACKUP_TIME: ${MAMBA_BACKUP_TIME:-03:30}
+      MAMBA_BACKUP_KEEP: ${MAMBA_BACKUP_KEEP:-7}
+    volumes:
+      - ./offline/backup-loop.sh:/backup-loop.sh:ro
+      - ./backups:/backups
+      - backup-status:/status
+      - pg-secret:/run/pg-secret:ro
+      - bao-data:/vol/bao-data:ro
+      - bao-keys:/vol/bao-keys:ro
+      - approle:/vol/approle:ro
+      - pg-secret:/vol/pg-secret:ro
+      - .:/install:ro   # reads only .env and tls/ from it
+    depends_on:
+      postgres: { condition: service_healthy }
+
   frontend:
     image: mamba-brain/frontend:${MAMBA_VERSION:-0.2.0}
     restart: unless-stopped
+    networks: { default: { aliases: ["frontend.${MAMBA_DNS_SEARCH:-mamba.invalid}"] } }
     build:
       context: ./frontend
       args:
@@ -286,3 +330,4 @@ volumes:
   pg-secret:
   pg-data:
   redis-data:
+  backup-status:

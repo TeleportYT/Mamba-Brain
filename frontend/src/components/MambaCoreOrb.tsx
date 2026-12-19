@@ -3,6 +3,7 @@ import { BookOpen, Inbox, Laptop, Loader2, Sparkles, Timer } from "lucide-react"
 import type { BrainStatus, TraceEvent } from "@/lib/api";
 import { cn, timeAgo } from "@/lib/utils";
 import { MambaGlobe } from "@/components/MambaGlobe";
+import { Ago } from "@/components/ui/ago";
 
 /**
  * The centre of Mission Control: The Watcher itself. A big open globe (no card around it),
@@ -47,7 +48,7 @@ export function MambaCoreOrb({ status, trace, thinking, beat, lastEvent, critica
       {!compact && (
         <div className="flex w-full shrink-0 flex-col items-center [@media(max-height:760px)]:hidden">
           <p className="text-[12.5px] text-muted" suppressHydrationWarning>
-            Read-only observation · {lastEvent ? `last signal ${timeAgo(new Date(lastEvent).toISOString())}` : `last check ${timeAgo(lastJobRun(status))}`}
+            Read-only observation · {lastEvent ? <>last signal <Ago iso={new Date(lastEvent).toISOString()} /></> : <>last check <Ago iso={lastJobRun(status)} /></>}
           </p>
         </div>
       )}
@@ -77,7 +78,7 @@ function ObservationLog({ trace, status }: { trace: TraceEvent[]; status: BrainS
                 <span className="text-muted">•</span>
                 <span className={cn("w-20 shrink-0 font-mono text-[11.5px]", i === 0 ? "text-text" : "text-muted")}>{t.step}</span>
                 <span className="min-w-0 flex-1 wrap-break-word" dir="auto" title={t.detail}>{t.detail}</span>
-                <span className="shrink-0 text-muted">{timeAgo(new Date(t.t * 1000).toISOString())}</span>
+                <span className="shrink-0 text-muted"><Ago iso={new Date(t.t * 1000).toISOString()} /></span>
               </li>
             ))
           : recentJobs.map((j) => (
@@ -86,7 +87,7 @@ function ObservationLog({ trace, status }: { trace: TraceEvent[]; status: BrainS
                 <span className={cn("min-w-0 flex-1 wrap-break-word", j.last_status.startsWith("error") && "text-crit")} dir="auto">
                   {j.description}: {j.last_status.replace(/^ok: /, "")}
                 </span>
-                <span className="shrink-0 text-muted">{timeAgo(j.last_run)}</span>
+                <span className="shrink-0 text-muted"><Ago iso={j.last_run} /></span>
               </li>
             ))}
         {!live && recentJobs.length === 0 && <li className="text-muted">• Waiting for the first scheduled check…</li>}

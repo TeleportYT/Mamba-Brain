@@ -9,7 +9,8 @@ import {
 import { AppHeader } from "@/components/AppHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 const ROLE_STYLE: Record<Role, string> = {
   admin: "border-accent/40 bg-accent/12 text-accent",
@@ -192,7 +193,7 @@ function Rules({ data, admin, onChange }: { data: AccessOverview; admin: boolean
                     {r.note && <p className="mt-0.5 text-[12px] text-muted">{r.note}</p>}</td>
                   <td className="px-3 py-2"><RolePill role={r.role} /></td>
                   <td className="px-3 py-2 text-[12.5px] text-muted">
-                    {r.source === "config" ? "Install config (.env)" : <>This page, by {r.created_by}{r.created_at ? ` · ${timeAgo(r.created_at)}` : ""}</>}
+                    {r.source === "config" ? "Install config (.env)" : <>This page, by {r.created_by}{r.created_at ? <> · <Ago iso={r.created_at} /></> : ""}</>}
                   </td>
                   <td className="px-2 py-1.5 text-right">
                     {admin && r.source === "page" && (
@@ -250,7 +251,7 @@ function People({ data }: { data: AccessOverview }) {
                   <td className="px-3 py-2"><p>{u.display_name}</p><p className="text-[12px] text-muted">{u.username}</p></td>
                   <td className="px-3 py-2"><RolePill role={u.role} /></td>
                   <td className="px-3 py-2 text-[12.5px] text-text/80"><span className="wrap-break-word">{u.groups.join(" · ") || "—"}</span></td>
-                  <td className="whitespace-nowrap px-3 py-2 text-[12.5px] text-muted">{u.last_login ? timeAgo(u.last_login) : "—"}<p>{u.logins} sign-in{u.logins === 1 ? "" : "s"}</p></td>
+                  <td className="whitespace-nowrap px-3 py-2 text-[12.5px] text-muted">{u.last_login ? <Ago iso={u.last_login} /> : "—"}<p>{u.logins} sign-in{u.logins === 1 ? "" : "s"}</p></td>
                 </tr>
               ))}
               {users.length === 0 && <tr><td colSpan={4} className="px-3 py-4 text-center text-muted">Nobody has signed in yet.</td></tr>}
@@ -287,8 +288,8 @@ function Tokens({ title, tokens, showUser = false, flat = false, onChange }: {
               <tr key={t.id} className="border-t border-edge align-top">
                 {showUser && <td className="px-3 py-2">{t.username}<p className="text-[12px] text-muted">{t.role}</p></td>}
                 <td className="px-3 py-2"><span className="font-mono text-[12px]">{t.ref}</span>
-                  <p className="text-[12px] text-muted">issued {timeAgo(t.issued_at)}</p></td>
-                <td className="px-3 py-2 text-[12.5px] text-muted">{t.last_used_at ? timeAgo(t.last_used_at) : "never"}</td>
+                  <p className="text-[12px] text-muted">issued <Ago iso={t.issued_at} /></p></td>
+                <td className="px-3 py-2 text-[12.5px] text-muted">{t.last_used_at ? <Ago iso={t.last_used_at} /> : "never"}</td>
                 <td className={cn("px-3 py-2 text-[12.5px]", STATE_STYLE[t.state])}>
                   {t.state === "revoked" ? `revoked by ${t.revoked_by}` : t.state === "expired" ? "expired" : `active, expires ${new Date(t.expires_at).toLocaleDateString()}`}
                 </td>
@@ -323,7 +324,7 @@ function Activity({ data }: { data: AccessOverview }) {
         <ul className="divide-y divide-edge rounded-md border border-edge">
           {events.map((e, i) => (
             <li key={i} className="flex gap-3 px-3 py-2 text-[13px]">
-              <span className="w-20 shrink-0 text-[12px] text-muted" title={e.at}>{timeAgo(e.at)}</span>
+              <span className="w-20 shrink-0 text-[12px] text-muted" title={e.at}><Ago iso={e.at} /></span>
               <span className={cn("min-w-0 flex-1 wrap-break-word", e.action === "login.failed" && "text-crit")}>
                 <span className="font-medium">{e.actor}</span> {ACTION_TEXT[e.action] ?? e.action}
                 {e.detail.group && <> <span className="font-mono text-[12px]">{e.detail.group}</span></>}

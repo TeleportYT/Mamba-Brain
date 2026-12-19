@@ -7,12 +7,13 @@ import { api, getToken, type BrainStatus, type SourceDocs, type SourceKind, type
 import { AppHeader } from "@/components/AppHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { textDir } from "@/lib/bidi";
 import { errText, KIND, plural } from "@/components/sources/common";
 import { CheckResult, SourceDialog } from "@/components/sources/SourceDialog";
 import { ReviewQueue } from "@/components/sources/ReviewQueue";
 import { ClaudeImport } from "@/components/sources/ClaudeImport";
+import { Ago } from "@/components/ui/ago";
 
 type Tab = "sources" | "pending" | "approved" | "rejected" | "claude";
 
@@ -130,7 +131,7 @@ function SourcesList({ data, onEdit, onSync, syncMsg, onReview, onChanged }: {
             <CardTitle>What The Watcher reads
               <span className="ms-2 text-[12.5px] font-normal text-muted">{data.sources.filter((s) => s.enabled).length} in use</span></CardTitle>
             <p className="mt-0.5 text-[12.5px] text-muted">
-              {data.sync?.last_run ? `Last sync ${timeAgo(data.sync.last_run)}: ${data.sync.last_status || "ok"}` : "Not synced yet."}
+              {data.sync?.last_run ? <>Last sync <Ago iso={data.sync.last_run} />: {data.sync.last_status || "ok"}</> : "Not synced yet."}
             </p>
           </div>
           {admin && (
@@ -324,7 +325,7 @@ function Details({ s, admin, onChanged }: { s: SourceRow; admin: boolean; onChan
                   <span className="min-w-0 flex-1 wrap-break-word" dir={textDir(d.title)}>{d.title || d.rel}
                     <span className="text-muted" dir="ltr"> · {conf ? `page ${d.rel}` : d.rel}</span>
                     {d.error && <span className="block text-major">{d.error}</span>}</span>
-                  <span className="shrink-0 text-muted">{timeAgo(d.indexed_at)}</span>
+                  <span className="shrink-0 text-muted"><Ago iso={d.indexed_at} /></span>
                   <ForgetBtn item={d.rel} label={d.title || d.rel} />
                 </li>
               ))}

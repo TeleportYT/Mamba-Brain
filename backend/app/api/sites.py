@@ -8,6 +8,7 @@ Every change is in the audit log. Mamba stays read-only towards the sites whatev
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import UTC, datetime
 
@@ -135,6 +136,8 @@ async def list_sites(user: Principal = Depends(current_user), session: AsyncSess
     rows = (await session.exec(select(Site).order_by(Site.kind, Site.name))).all()  # type: ignore[arg-type]
     from app.config import get_settings
 
+    if user.is_admin:  # logins come from the cache; a cold read waits in a thread, not on the event loop
+        await sites.warm_secrets()
     return {"sites": [_view(r, user.is_admin) for r in rows], "can_edit": user.is_admin,
             "kinds": list(sites.KINDS), "tls_modes": list(sites.TLS_MODES),
             "env_seeded": any(r.source == "env" for r in rows), "demo": get_settings().demo_mode}
@@ -215,7 +218,7 @@ async def delete_site(sid: int, admin: Principal = Depends(require_admin),
     cleared = False
     if not _demo():
         try:  # overwrite the page's own login for this site (older bao-put.sh paths are left alone)
-            sites.clear_credentials(sid)
+            await asyncio.to_thread(sites.clear_credentials, sid)
             cleared = True
         except Exception:
             pass
@@ -231,7 +234,7 @@ async def set_credentials(sid: int, body: CredentialsIn, admin: Principal = Depe
     if _demo():
         raise HTTPException(409, "demo mode has no OpenBao logins to set")
     try:
-        sites.write_credentials(sites._cfg(r), body.model_dump())
+        await asyncio.to_thread(sites.write_credentials, sites._cfg(r), body.model_dump())
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     except Exception as exc:
@@ -240,7 +243,7 @@ async def set_credentials(sid: int, body: CredentialsIn, admin: Principal = Depe
     session.add(r)
     await session.commit()
     await audit(session, admin.username, "site.login.set", f"{r.kind}:{r.name}", username=body.username.strip())
-    return sites.credential_status(sites._cfg(r))
+    return await asyncio.to_thread(sites.credential_status, sites._cfg(r))
 
 
 @router.post("/certificate")

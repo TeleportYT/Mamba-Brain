@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, ApiError, getToken, subscribeLive, type Totals, type Alert, type BrainStatus, type Incident, type Suggestion, type TraceEvent, type User } from "@/lib/api";
+import { api, ApiError, getToken, subscribeLive, type Totals, type Alert, type BrainStatus, type Incident, type MaintenanceRow, type SourceReadRow, type Suggestion, type TraceEvent, type User } from "@/lib/api";
+import { toastError } from "@/lib/toast";
 import { CriticalEnvPanel } from "@/components/CriticalEnvPanel";
 import { MambaCoreOrb } from "@/components/MambaCoreOrb";
 import { SuggestionsPanel } from "@/components/SuggestionsPanel";
@@ -23,7 +24,10 @@ export default function MissionControl() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [sugs, setSugs] = useState<Suggestion[]>([]);
   const [alertTotals, setAlertTotals] = useState<Totals>({ total: 0 });
+  const [sources, setSources] = useState<SourceReadRow[]>([]);
+  const [maintenance, setMaintenance] = useState<MaintenanceRow[]>([]);
   const [sugTotals, setSugTotals] = useState<Totals>({ total: 0 });
+  const [sugCats, setSugCats] = useState<Record<string, number>>({});
   const [lastRun, setLastRun] = useState<{ finished_at: string | null; status: string } | null>(null);
   const [brain, setBrain] = useState<BrainStatus | null>(null);
   const [alertFeed, setAlertFeed] = useState<Feed>(FEED_LOADING);
@@ -52,10 +56,11 @@ export default function MissionControl() {
         if (a.status === "fulfilled") {
           setAlerts(a.value.alerts); setCounts(a.value.counts);
           setAlertTotals({ total: a.value.total ?? a.value.alerts.length, bySev: a.value.by_severity });
+          setSources(a.value.sources ?? []); setMaintenance(a.value.maintenance ?? []);
           setAlertFeed({ state: "ok", okAt: Date.now() });
         } else setAlertFeed((f) => ({ ...f, state: "error" }));
         if (s.status === "fulfilled") {
-          setSugs(s.value.suggestions); setLastRun(s.value.last_run);
+          setSugs(s.value.suggestions); setLastRun(s.value.last_run); setSugCats(s.value.by_category ?? {});
           setSugTotals({ total: s.value.total ?? s.value.suggestions.length, bySev: s.value.by_severity });
           setSugFeed({ state: "ok", okAt: Date.now() });
         } else setSugFeed((f) => ({ ...f, state: "error" }));
@@ -114,8 +119,12 @@ export default function MissionControl() {
   }, [refresh, router]);
 
   async function onSuggestion(id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) {
-    const r = await api.suggestionAction(id, action, assignee);
-    if (action === "investigate" && r.prompt) dock.current?.ask(r.prompt);
+    try {
+      const r = await api.suggestionAction(id, action, assignee);
+      if (action === "investigate" && r.prompt) dock.current?.ask(r.prompt);
+    } catch (e) {
+      toastError(action === "dismiss" ? "Could not dismiss" : action === "assign" ? "Could not assign" : "Could not start the investigation")(e);
+    }
     void refresh();
   }
 
@@ -126,18 +135,19 @@ export default function MissionControl() {
       <AppHeader page="control" user={user} status={brain} onOpen={(d) => setDrawer(d)} />
 
       <section className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[minmax(300px,1fr)_minmax(420px,1.45fr)_minmax(300px,1fr)] max-lg:[&>*]:min-h-[70vh]">
-        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} totals={alertTotals} feed={alertFeed} />
+        <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} totals={alertTotals} feed={alertFeed}
+                          sources={sources} maintenance={maintenance} me={user?.display_name || user?.username || ""} onChanged={() => void refresh()} />
         {/* the chat bar is pinned at the bottom; only the area above it scrolls on small screens */}
         <div className="flex min-h-0 min-w-0 flex-col gap-4">
           <div className={chatOpen ? "flex shrink-0 flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>
             <MambaCoreOrb status={brain} trace={trace} thinking={thinking} beat={beat} lastEvent={lastEvent} compact={chatOpen}
-                          critical={alertFeed.state === "ok" ? alerts.filter((a) => a.severity === "critical").length
+                          critical={alertFeed.state === "ok" ? alerts.filter((a) => a.severity === "critical" && !a.ack && !a.maintenance).length
                                     : alertFeed.state === "loading" ? "loading" : "unknown"} flare={flare} noticed={noticed} />
           </div>
           {/* trace arrives via the live feed (Redis pub/sub), so every open console sees the same reasoning */}
           <CommandChatDock ref={dock} onTrace={() => {}} onThinking={setThinking} onOpenChange={setChatOpen} alerts={alerts} suggestions={sugs} />
         </div>
-        <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} totals={sugTotals} feed={sugFeed} />
+        <SuggestionsPanel items={sugs} lastRun={lastRun} onAction={onSuggestion} totals={sugTotals} feed={sugFeed} byCategory={sugCats} />
       </section>
 
       <KnowledgeBaseDrawer open={drawer === "kb"} onOpenChange={(b) => setDrawer(b ? "kb" : null)} isAdmin={isAdmin} />

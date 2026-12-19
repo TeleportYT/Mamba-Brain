@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, X } from "lucide-react";
 import { api, type JobRunDetail, type JobRunFinding, type JobRunRow } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 const SEV_ORDER = ["critical", "major", "minor", "warning", "info"];
 const STATUS: Record<string, string> = {
@@ -79,7 +80,7 @@ function RunDetail({ id, answer }: { id: number; answer: boolean }) {
   return (
     <div className="space-y-3 bg-bg/40 px-3 pb-3 pt-1 text-[11.5px]">
       <div className="font-mono text-[10px] text-muted">
-        Started {when(d.started_at)}{d.finished_at ? ` · finished ${timeAgo(d.finished_at)}` : ""} · {d.trigger_label}
+        Started {when(d.started_at)}{d.finished_at ? <> · finished <Ago iso={d.finished_at} /></> : ""} · {d.trigger_label}
         {d.schedule_name ? ` (${d.schedule_name})` : d.triggered_by ? ` by ${d.triggered_by}` : ""}
       </div>
       {answer && d.stats?.question != null && <p className="text-muted" dir="auto">Question: “{String(d.stats.question)}”</p>}

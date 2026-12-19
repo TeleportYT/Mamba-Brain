@@ -14,3 +14,12 @@ export function timeAgo(iso?: string | null): string {
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
 }
+
+/** "Fri 19 Dec 2026, 12:05:33 (Asia/Jerusalem)": the exact local time behind a relative one (U5). */
+export function absTime(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso.endsWith("Z") || iso.includes("+") ? iso : iso + "Z");
+  if (Number.isNaN(d.getTime())) return iso;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return `${d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" })} (${tz})`;
+}

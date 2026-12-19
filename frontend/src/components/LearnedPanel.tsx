@@ -4,7 +4,9 @@ import { useCanEdit } from "@/lib/role";
 import { BookMarked, CheckCheck, GraduationCap, Heart, Lightbulb, ListChecks, Plus, Send, Trash2, X } from "lucide-react";
 import { api, type Confidence, type Learned, type LearnedKind } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { toast, toastError } from "@/lib/toast";
+import { Ago } from "@/components/ui/ago";
 
 export const KIND: Record<string, { label: string; icon: typeof Lightbulb; cls: string; hint: string }> = {
   fact: { label: "Fact", icon: BookMarked, cls: "border-accent/40 text-accent", hint: "something true about the environment" },
@@ -96,11 +98,11 @@ export function LearnedPanel({ data, isAdmin, onChange }: { data: Learned; isAdm
             <div className="mt-1 flex flex-wrap items-center gap-1">
               {it.tags.map((t) => <span key={t} className="rounded bg-edge/60 px-1 font-mono text-[9.5px] text-muted">{t}</span>)}
               <span className="ms-auto font-mono text-[9.5px] text-muted" title={`approved by ${it.approved_by}`}>
-                {it.taught_by}{it.approved_at ? ` · ${timeAgo(it.approved_at)}` : ""}
+                {it.taught_by}{it.approved_at ? <> · <Ago iso={it.approved_at} /></> : ""}
               </span>
               {isAdmin && retiring !== it.id && (
                 <button title="Still true: re-checked now (resets the re-check clock)"
-                        onClick={async () => { await api.verifyKnowledge(it.id).catch(() => {}); onChange(); }}
+                        onClick={async () => { await api.verifyKnowledge(it.id).then(() => toast("Marked as still true")).catch(toastError("Could not mark it as re-checked")); onChange(); }}
                         className="rounded p-0.5 text-muted hover:bg-accent/10 hover:text-accent"><CheckCheck size={11} /></button>
               )}
               {isAdmin && retiring !== it.id && (
@@ -110,7 +112,7 @@ export function LearnedPanel({ data, isAdmin, onChange }: { data: Learned; isAdm
             </div>
             {retiring === it.id && (
               <form className="mt-1.5 flex gap-1" onSubmit={async (e) => {
-                e.preventDefault(); await api.retireKnowledge(it.id, note).catch(() => {}); setRetiring(null); onChange();
+                e.preventDefault(); await api.retireKnowledge(it.id, note).then(() => { toast("Retired"); setRetiring(null); }).catch(toastError("Could not retire it")); onChange();
               }}>
                 <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why is it wrong or outdated?"
                        className="h-7 min-w-0 flex-1 rounded-md border border-edge bg-bg px-2 text-[11.5px] outline-none focus:border-crit/60" />

@@ -177,6 +177,8 @@ def _ldap_authenticate_sync(username: str, password: str,
     s = get_settings()
     if not password:
         raise AuthError("empty password")  # prevents anonymous/unauthenticated bind
+    if not s.ldap_url:
+        raise AuthError("Active Directory is not configured on this server (MAMBA_LDAP_URL is empty in .env)")
     sam = username.split("\\")[-1].split("@")[0]
     ca = s.tls_verify()
     tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT,

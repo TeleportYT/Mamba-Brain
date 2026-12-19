@@ -64,6 +64,8 @@ class GrafanaClient:
         if s.demo_mode:
             return cls(ReadOnlyClient("grafana", "https://grafana.demo",
                                       transport=fixtures.mock(fixtures.grafana_handler)))
+        if not s.grafana_url:
+            raise CredentialsPending("Grafana not configured (MAMBA_GRAFANA_URL is empty)")
         try:
             sec = get_secrets().read("grafana") or {}
         except Exception as exc:  # missing path in OpenBao = nothing stored yet

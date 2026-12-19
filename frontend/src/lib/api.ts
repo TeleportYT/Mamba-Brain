@@ -90,7 +90,21 @@ export interface Alert {
   id: number; fingerprint: string; source: "aci" | "avi" | "grafana"; severity: Severity; state: string;
   title: string; detail: string; object_dn: string; first_seen: string; last_seen: string;
   consecutive_seen: number; verification: string;
+  raw?: { site?: string; [k: string]: unknown };
   seen_before?: SeenBefore[];
+  /** N2: the team already took it ("known, owned by Dana until 18:00"), or it falls in a maintenance window */
+  ack?: { owner: string; note: string; by: string; at: string; until: string | null };
+  maintenance?: { id: number; reason: string; ends_at: string; scope: string };
+}
+/** H4: whether the critical pollers could read each source. */
+export interface SourceReadRow {
+  key: string; kind: "aci" | "avi" | "grafana" | string; site: string; label: string;
+  state: "ok" | "failing" | "off" | "unknown"; error: string;
+  last_ok_at: string | null; last_try_at: string | null; failing_since: string | null;
+}
+export interface MaintenanceRow {
+  id: number; source: string; site: string; match: string; reason: string; starts_at: string; ends_at: string;
+  created_by: string; state: "active" | "planned" | "ended";
 }
 export interface SeenBefore {
   incident_id: number; score: number; why: string; times: number; title: string; object_dn: string;
@@ -295,12 +309,21 @@ export const api = {
     req<unknown>(`/api/knowledge/${id}/verify`, { method: "POST", body: JSON.stringify({ confidence, note }) }),
   retireKnowledge: (id: number, note = "") => req<unknown>(`/api/knowledge/${id}/retire`, { method: "POST", body: JSON.stringify({ note }) }),
   mcpToken: () => req<{ token: string; expires_in_days: number }>("/api/auth/mcp-token", { method: "POST" }),
-  alerts: () => req<{ alerts: Alert[]; counts: Record<string, number>; total?: number; by_severity?: Record<string, number> }>("/api/alerts"),
+  alerts: () => req<{ alerts: Alert[]; counts: Record<string, number>; total?: number; by_severity?: Record<string, number>;
+                     sources?: SourceReadRow[]; maintenance?: MaintenanceRow[]; quiet?: number }>("/api/alerts"),
+  ackAlert: (id: number, body: { owner?: string; note?: string; minutes?: number | null; until?: string | null }) =>
+    req<{ ok: boolean; owner: string; until: string | null }>(`/api/alerts/${id}/ack`, { method: "POST", body: JSON.stringify(body) }),
+  unackAlert: (id: number) => req<{ ok: boolean }>(`/api/alerts/${id}/ack`, { method: "DELETE" }),
+  maintenance: () => req<{ windows: MaintenanceRow[] }>("/api/maintenance"),
+  addMaintenance: (body: { reason: string; source?: string; site?: string; match?: string; starts_at?: string | null; ends_at?: string | null; minutes?: number | null }) =>
+    req<MaintenanceRow>("/api/maintenance", { method: "POST", body: JSON.stringify(body) }),
+  cancelMaintenance: (id: number) => req<{ ok: boolean }>(`/api/maintenance/${id}`, { method: "DELETE" }),
   incidents: () => req<Incident[]>("/api/incidents"),
   brainMap: () => req<BrainMap>("/api/brain/map"),
   integrations: () => req<IntegrationsStatus>("/api/integrations"),
   usage: (days = 30) => req<UsageMetrics>(`/api/metrics/usage?days=${days}`),
-  suggestions: () => req<{ suggestions: Suggestion[]; total?: number; by_severity?: Record<string, number>; last_run: { finished_at: string | null; status: string } | null }>("/api/suggestions"),
+  suggestions: (category = "") => req<{ suggestions: Suggestion[]; total?: number; by_severity?: Record<string, number>; by_category?: Record<string, number>; last_run: { finished_at: string | null; status: string } | null }>(
+    category ? `/api/suggestions?limit=1000&category=${encodeURIComponent(category)}` : "/api/suggestions"),
   suggestionAction: (id: number, action: "investigate" | "dismiss" | "assign", assignee?: string) =>
     req<{ suggestion: Suggestion; prompt?: string }>(`/api/suggestions/${id}/${action}`, {
       method: "POST", body: JSON.stringify({ assignee }),
@@ -422,8 +445,14 @@ export async function streamChat(message: string, conversationId: string | null,
         else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
       }
       if (!data.length) continue;
-      const parsed = JSON.parse(data.join("\n"));
-      onEvent(ev === "meta" ? { type: "meta", ...parsed } : parsed);
+      // one malformed event (a proxy cutting a line, a non-JSON keep-alive) must not end the whole answer (M9)
+      let parsed: Record<string, unknown>;
+      try { parsed = JSON.parse(data.join("\n")); } catch {
+        console.warn("chat stream: skipped an event that is not JSON", ev, data.join("\n").slice(0, 200));
+        continue;
+      }
+      if (!parsed || typeof parsed !== "object") continue;
+      onEvent((ev === "meta" ? { type: "meta", ...parsed } : parsed) as ChatEvent);
     }
   }
 }

@@ -72,7 +72,7 @@ def test_suggestion_actions_and_watchers():
         if sugs:
             r = c.post(f"/api/suggestions/{sugs[0]['id']}/investigate", headers=h)
             assert "prompt" in r.json()
-        assert len(c.get("/api/watchers", headers=h).json()) == 7  # incl. environment_digest, proactive_insights
+        assert len(c.get("/api/watchers", headers=h).json()) == 8  # incl. environment_digest, insights, incidents
         assert c.patch("/api/watchers/smb_index", headers=h, json={"enabled": False}).status_code == 403
         assert c.patch("/api/watchers/smb_index", headers=adm, json={"enabled": True}).json()["enabled"] is True
 
