@@ -257,6 +257,18 @@ def _when(ts: str | datetime | None) -> str:
         return f"since {ts}"
 
 
+def _until(ts: str | datetime | None) -> str:
+    """'18:00' (or '21/12 18:00') in local time, for an end time in the future."""
+    try:
+        dt = ts if isinstance(ts, datetime) else datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        dt = dt if dt.tzinfo else dt.replace(tzinfo=ZoneInfo("UTC"))
+        tz = ZoneInfo(get_settings().tz)
+        local = dt.astimezone(tz)
+        return ("" if local.date() == datetime.now(tz).date() else local.strftime("%d/%m ")) + f"{local:%H:%M}"
+    except (ValueError, TypeError):
+        return str(ts)
+
+
 def _severities(include_minor: bool) -> tuple[str, ...]:
     return ("critical", "major", "minor", "warning") if include_minor else ("critical", "major")
 
@@ -819,16 +831,33 @@ class Reasoner:
                                     for a in rel[:MAX_ROWS]), system="grafana")]
 
     async def add_alert_panel(self) -> list[Evidence]:
-        from app.engine import history
+        from app.engine import alert_status, history
         from app.models import Alert, AlertState
 
         rows = (await self.session.exec(select(Alert).where(Alert.state == AlertState.verified))).all()
+        try:
+            quiet = await alert_status.quiet_info(self.session, list(rows[:MAX_ROWS]))
+            reads = [r for r in await alert_status.sources(self.session) if r["state"] != "ok"]
+        except Exception:
+            quiet, reads = {}, []
         seen = "since the Watcher first saw it at"
         lines = []
         for a in rows[:MAX_ROWS]:
+            q = quiet.get(a.id or -1, {})
+            taken = ""
+            if ack := q.get("ack"):
+                taken += f"; ACKNOWLEDGED, owned by {ack['owner']}" + (f" until {_until(ack['until'])}" if ack["until"]
+                                                                       else "") + (f" ({ack['note']})" if ack["note"]
+                                                                                   else "")
+            if mw := q.get("maintenance"):
+                taken += f"; EXPECTED: inside maintenance window '{mw['reason']}' until {_until(mw['ends_at'])}"
             lines.append(f"{a.severity} [{a.source}] {a.title} object={a.object_dn}; on the panel "
-                         f"{_when(a.first_seen).replace('since', seen)}")
+                         f"{_when(a.first_seen).replace('since', seen)}{taken}")
             lines += [f"  seen before: {history.describe(m)}" for m in await history.for_alert(self.session, a, k=1)]
+        for r in reads:  # "no alerts" from a source that was not read is not an all clear
+            lines.append(f"SOURCE NOT READ: {r['label']} is {r['state']}"
+                         + (f" since {_when(r['failing_since'])}" if r["failing_since"] else "")
+                         + (f" ({r['error']})" if r["error"] else "") + "; its alerts may be missing or out of date")
         return [self._add("live", "Critical Environment panel (verified alerts)",
                           "\n".join(lines) or "no verified critical/major alerts", system="mamba")]
 

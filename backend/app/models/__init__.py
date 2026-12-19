@@ -571,3 +571,44 @@ class IncidentSnapshot(SQLModel, table=True):
     incidents: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
     duration_ms: int = 0
     error: str = ""
+
+
+class SourceRead(SQLModel, table=True):
+    """Whether the critical pollers could read each source: one row per APIC site, Avi controller and Grafana (H4)."""
+
+    key: str = Field(primary_key=True)  # "aci:DC1", "avi:AVI-DC1", "grafana:"
+    kind: str = Field(index=True)  # aci | avi | grafana
+    site: str = ""
+    state: str = "unknown"  # ok | failing | off (not configured)
+    error: str = ""
+    last_ok_at: datetime | None = None
+    last_try_at: datetime | None = None
+    failing_since: datetime | None = None
+
+
+class AlertAck(SQLModel, table=True):
+    """"Known, owned by Dana until 18:00" (N2). Ends at `until`, or when the alert clears."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    fingerprint: str = Field(index=True, unique=True)
+    owner: str = ""
+    note: str = Field(default="", sa_column=Column(Text))
+    by: str = ""
+    at: datetime = Field(default_factory=utcnow)
+    until: datetime | None = None
+
+
+class MaintenanceWindow(SQLModel, table=True):
+    """Planned work (N2): alerts of this source / site / matching objects are shown greyed, not as new criticals."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    source: str = ""  # aci | avi | grafana | "" (any)
+    site: str = ""  # an APIC site or Avi controller name, "" = any
+    match: str = ""  # text in the object or title, e.g. "node-101" or "vs-payments", "" = any
+    reason: str = Field(default="", sa_column=Column(Text))
+    starts_at: datetime = Field(default_factory=utcnow)
+    ends_at: datetime = Field(default_factory=utcnow)
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    cancelled: bool = False
+

@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from sqlmodel import delete, select
 
+from app.config import get_settings as get_settings_cached
 from app.connectors.aci_apic import ApicFabric
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaClient
@@ -46,6 +47,9 @@ async def _poll(source: AlertSource, what: str, obs: list[triage.Observation], u
             for p in (await s.exec(select(PastIncident).where(PastIncident.fingerprint.in_(cleared_fps))  # type: ignore[union-attr]
                                    .order_by(PastIncident.id))).all():
                 past[p.fingerprint] = p.id  # newest wins
+            from app.engine import alert_status
+
+            await alert_status.clear_acks(s, cleared_fps)  # an acknowledgement ends when its alert clears
     order = {"new": 0, "came back": 1, "now verified": 2, "now suppressed": 3, "cleared": 4}
     counts = {"new": 0, "came back": 0, "now verified": 0, "now suppressed": 0, "cleared": 0}
     active = {"verified": 0, "pending": 0, "suppressed": 0}
@@ -99,14 +103,30 @@ async def _poll(source: AlertSource, what: str, obs: list[triage.Observation], u
 SEV_ORDER = {"critical": 0, "major": 1, "minor": 2, "warning": 3, "info": 4}
 
 
+def _site_names(kind: str) -> list[str]:
+    from app import sites
+
+    return [x.name for x in sites.current(kind)]
+
+
 async def aci_critical() -> str:
-    from app.engine import history
+    from app.engine import alert_status, history
 
     r = rec()
-    apic = ApicFabric.from_settings()
+    names = _site_names("apic")
+    try:
+        apic = ApicFabric.from_settings()
+    except Exception as exc:
+        await alert_status.record_reads("aci", names, {}, fatal=f"{type(exc).__name__}: {exc}")
+        raise
     try:
         with r.timed("Read critical and major faults from every APIC site") as st:
-            obs = await triage.collect_aci(apic)
+            try:
+                obs = await triage.collect_aci(apic)
+            except Exception as exc:
+                await alert_status.record_reads("aci", names, dict(apic.errors), fatal=f"{type(exc).__name__}: {exc}")
+                raise
+            await alert_status.record_reads("aci", names, dict(apic.errors))
             per_site = Counter(str(o.raw.get("site") or "main") for o in obs)
             st["count"] = len(obs)
             st["detail"] = ", ".join(f"{site}: {per_site.get(site if site else 'main', 0)}"
@@ -128,11 +148,24 @@ async def aci_critical() -> str:
 
 
 async def avi_critical() -> str:
+    from app.engine import alert_status
+
     r = rec()
+    names = _site_names("avi")
+    if not names and not get_settings_cached().demo_mode:
+        await alert_status.record_reads("avi", [], {}, off="no Avi controller on the Sites page")
     avi = AviClient.from_settings()
     try:
         with r.timed("Read virtual services and pools from Avi", "down = OPER_DOWN, degraded = health below 60") as st:
-            obs = await triage.collect_avi(avi)
+            try:
+                obs = await triage.collect_avi(avi)
+            except Exception as exc:
+                if names:
+                    await alert_status.record_reads("avi", names, dict(avi.errors),
+                                                    fatal="" if avi.errors else f"{type(exc).__name__}: {exc}")
+                raise
+            if names:
+                await alert_status.record_reads("avi", names, dict(avi.errors))
             st["count"] = len(obs)
     finally:
         await avi.aclose()
@@ -149,18 +182,25 @@ async def avi_critical() -> str:
 
 async def grafana_critical() -> str:
     from app.connectors.grafana import CredentialsPending
+    from app.engine import alert_status
 
     r = rec()
     try:
         g = GrafanaClient.from_settings()
     except CredentialsPending as exc:
+        await alert_status.record_reads("grafana", [], {}, off=str(exc))
         # Not an error worth a traceback every 2 minutes: the site has not stored a Grafana login yet.
         log.info("grafana_critical skipped: %s", exc)
         r.step("Grafana login not stored yet, skipped", str(exc), ok=True)
         return f"Skipped: {exc}."
     try:
         with r.timed("Read firing alerts from Grafana", "critical and major only") as st:
-            obs = await triage.collect_grafana(g)
+            try:
+                obs = await triage.collect_grafana(g)
+            except Exception as exc:
+                await alert_status.record_reads("grafana", ["main"], {}, fatal=f"{type(exc).__name__}: {exc}")
+                raise
+            await alert_status.record_reads("grafana", ["main"], {})
             st["count"] = len(obs)
     finally:
         await g.aclose()

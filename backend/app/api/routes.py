@@ -140,8 +140,130 @@ async def alerts(state: AlertState = AlertState.verified, limit: int = 100,
                 log.exception("seen-before lookup failed; listing alerts without it")
                 enrich = False
         out.append(d)
+    # H4 + N2: which sources were read, and which alerts the team already took (acknowledged / maintenance)
+    from app.engine import alert_status
+
+    extra: dict[str, Any] = {"sources": [], "maintenance": [], "quiet": 0}
+    try:
+        quiet = await alert_status.quiet_info(session, list(rows))
+        for d in out:
+            d.update(quiet.get(d["id"], {}))
+        extra = {"sources": await alert_status.sources(session),
+                 "maintenance": [alert_status.window_dict(w) for w in await alert_status.windows(session, 0)],
+                 "quiet": len(quiet)}
+    except Exception:
+        log.exception("source/acknowledgement status unavailable; listing alerts without it")
     return {"alerts": out, "counts": counts, "total": counts.get(state, 0),
-            "by_severity": {str(k): v for k, v in by_sev.items()}}
+            "by_severity": {str(k): v for k, v in by_sev.items()}, **extra}
+
+
+class AckIn(BaseModel):
+    owner: str = ""
+    note: str = ""
+    until: datetime | None = None  # absent = until the alert clears
+    minutes: int | None = None  # alternative to `until`
+
+
+@router.post("/alerts/{alert_id}/ack")
+async def alert_ack(alert_id: int, body: AckIn, user: Principal = Depends(require_engineer),
+                    session: AsyncSession = Depends(get_session)):
+    """"Known, owned by <owner> until <time>": the alert stays listed, greyed, with who owns it (N2)."""
+    from app.engine import alert_status
+
+    a = await session.get(Alert, alert_id)
+    if a is None:
+        raise HTTPException(404)
+    until = body.until or (datetime.now(UTC) + timedelta(minutes=body.minutes) if body.minutes else None)
+    if until is not None:
+        until = until if until.tzinfo else until.replace(tzinfo=UTC)
+        if until <= datetime.now(UTC):
+            raise HTTPException(422, "the end time is in the past")
+    row = await alert_status.acknowledge(session, a, user.username, body.owner.strip(), body.note.strip(), until)
+    await audit(session, user.username, "alert.ack", a.fingerprint, owner=row.owner,
+                until=row.until.isoformat() if row.until else "")
+    await get_bus().publish("alert.ack", {"id": alert_id, "owner": row.owner})
+    return {"ok": True, "owner": row.owner, "until": row.until.isoformat() if row.until else None}
+
+
+@router.delete("/alerts/{alert_id}/ack")
+async def alert_unack(alert_id: int, user: Principal = Depends(require_engineer),
+                      session: AsyncSession = Depends(get_session)):
+    from app.engine import alert_status
+
+    a = await session.get(Alert, alert_id)
+    if a is None:
+        raise HTTPException(404)
+    removed = await alert_status.unacknowledge(session, a)
+    if removed:
+        await audit(session, user.username, "alert.unack", a.fingerprint)
+        await get_bus().publish("alert.ack", {"id": alert_id, "owner": ""})
+    return {"ok": removed}
+
+
+class MaintenanceIn(BaseModel):
+    reason: str
+    source: str = ""
+    site: str = ""
+    match: str = ""
+    starts_at: datetime | None = None  # absent = now
+    ends_at: datetime | None = None
+    minutes: int | None = None  # alternative to ends_at
+
+
+@router.get("/maintenance")
+async def maintenance_list(_: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    from app.engine import alert_status
+
+    return {"windows": [alert_status.window_dict(w) for w in await alert_status.windows(session)]}
+
+
+@router.post("/maintenance")
+async def maintenance_create(body: MaintenanceIn, user: Principal = Depends(require_engineer),
+                             session: AsyncSession = Depends(get_session)):
+    """Planned work: alerts of this source / site / matching objects are shown greyed, not as new criticals."""
+    from app.engine import alert_status
+    from app.models import MaintenanceWindow
+
+    reason = body.reason.strip()
+    if not 3 <= len(reason) <= 500:
+        raise HTTPException(422, "say why in 3 to 500 characters")
+    if body.source and body.source not in ("aci", "avi", "grafana"):
+        raise HTTPException(422, "source is aci, avi, grafana or empty")
+    if not (body.source or body.site.strip() or body.match.strip()):
+        raise HTTPException(422, "name a source, a site or the objects it covers")
+    start = body.starts_at or datetime.now(UTC)
+    start = start if start.tzinfo else start.replace(tzinfo=UTC)
+    end = body.ends_at or (start + timedelta(minutes=body.minutes) if body.minutes else None)
+    if end is None:
+        raise HTTPException(422, "give an end time")
+    end = end if end.tzinfo else end.replace(tzinfo=UTC)
+    if end <= start or end - start > timedelta(days=14):
+        raise HTTPException(422, "the window must end after it starts, within 14 days")
+    w = MaintenanceWindow(source=body.source, site=body.site.strip()[:80], match=body.match.strip()[:200],
+                          reason=reason, starts_at=start, ends_at=end, created_by=user.username)
+    session.add(w)
+    await session.commit()
+    await session.refresh(w)
+    await audit(session, user.username, "maintenance.create", str(w.id), source=w.source, site=w.site,
+                match=w.match, starts_at=start.isoformat(), ends_at=end.isoformat())
+    await get_bus().publish("maintenance.changed", {"id": w.id})
+    return alert_status.window_dict(w)
+
+
+@router.delete("/maintenance/{window_id}")
+async def maintenance_cancel(window_id: int, user: Principal = Depends(require_engineer),
+                             session: AsyncSession = Depends(get_session)):
+    from app.models import MaintenanceWindow
+
+    w = await session.get(MaintenanceWindow, window_id)
+    if w is None or w.cancelled:
+        raise HTTPException(404)
+    w.cancelled = True
+    session.add(w)
+    await session.commit()
+    await audit(session, user.username, "maintenance.cancel", str(window_id))
+    await get_bus().publish("maintenance.changed", {"id": window_id})
+    return {"ok": True}
 
 
 @router.get("/history")
