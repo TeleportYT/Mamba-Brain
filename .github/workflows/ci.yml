@@ -90,7 +90,7 @@ jobs:
           run() { rm -f /tmp/rt.db; MAMBA_DATABASE_URL=sqlite+aiosqlite:////tmp/rt.db python -m app.retrieval $IDX --summary "$S" "$@"; }
           MAMBA_EMBEDDER=hash run --set semantic --min 0
           MAMBA_EMBEDDER=bge-m3 run --set demo
-          MAMBA_EMBEDDER=bge-m3 run --set semantic --min 0
+          MAMBA_EMBEDDER=bge-m3 run --set semantic --min 8   # first real score 9/9 (hash: 5/9)
 
   # Real Active Directory login (LDAPS and StartTLS, nested groups) against a Samba AD DC.
   ad-login:
