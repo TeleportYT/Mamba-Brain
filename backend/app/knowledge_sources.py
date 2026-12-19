@@ -399,7 +399,7 @@ def env_rows() -> list[dict[str, Any]]:
         rows.append({"name": "Local documents", "kind": "folder", "share": "local", "review": False})  # dev, simulator
     elif s.demo_mode:
         rows.append({"name": "Sample documents", "kind": "folder", "share": "samples", "review": False})
-    else:
+    elif s.smb_server:  # empty = no share configured (H5: no placeholder host)
         rows.append({"name": "Team share", "kind": "smb", "server": s.smb_server, "share": s.smb_share,
                      "include": s.smb_path_list, "review": review})
     rows.append({"name": "Import folder", "kind": "folder", "share": "imports", "review": review})

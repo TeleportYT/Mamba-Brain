@@ -9,6 +9,8 @@ os.environ.update({
     "MAMBA_EMBEDDER": "hash",
     "MAMBA_LLM_PROVIDER": "stub",
     "BAO_APPROLE_DIR": "/nonexistent",
+    "MAMBA_LDAP_ADMIN_GROUP": "Mamba-Admins",  # compose/config default to empty (H5); tests use these names
+    "MAMBA_LDAP_ENGINEER_GROUP": "Mamba-Engineers",
     "MAMBA_APIC_CACHE_S": "0",  # tests poll fixtures back to back; the cache has its own tests
 })
 

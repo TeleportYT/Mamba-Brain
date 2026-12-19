@@ -90,3 +90,33 @@ def test_every_setting_reaches_the_containers():
     missing = sorted(f"MAMBA_{n.upper()}" for n in Settings.model_fields
                      if n not in not_passed and f"MAMBA_{n.upper()}:" not in compose)
     assert not missing, f"not passed by docker-compose.yml (add them, or to not_passed with a reason): {missing}"
+
+
+def test_compose_defaults_are_production_safe():
+    """H5: a line missing from .env must never fall back to demo mode, the stub LLM, the hash embedder or a
+    made-up host that then fails as a DNS error."""
+    import re
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text()
+    assert "dc.local" not in compose and "corp.local" not in compose
+    assert "${MAMBA_DEMO_MODE:-true}" not in compose
+    assert "${MAMBA_LLM_PROVIDER:-openai_compat}" in compose
+    assert "${MAMBA_EMBEDDER:-bge-m3}" in compose
+    assert not re.search(r"MAMBA_LDAP_(ADMIN|ENGINEER)_GROUP:-Mamba", compose)
+    example = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
+    assert re.search(r"^MAMBA_DEMO_MODE=false", example, re.M)
+
+
+def test_empty_hosts_mean_not_configured(monkeypatch):
+    from app import sites
+    from app.config import get_settings
+
+    monkeypatch.setenv("MAMBA_DEMO_MODE", "false")
+    for k in ("MAMBA_APIC_URL", "MAMBA_APIC_SITES", "MAMBA_AVI_URL", "MAMBA_AVI_SITES"):
+        monkeypatch.setenv(k, "")
+    get_settings.cache_clear()
+    try:
+        assert sites.env_sites() == []
+    finally:
+        get_settings.cache_clear()

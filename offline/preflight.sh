@@ -85,12 +85,25 @@ echo "Mode"
 if [[ -n "$ENV_FILE" ]]; then
   DEMO=$(grep -E "^MAMBA_DEMO_MODE=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/"//g' | tr '[:upper:]' '[:lower:]')
   AUTHM=$(grep -E "^MAMBA_AUTH_MODE=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/"//g' | tr '[:upper:]' '[:lower:]')
-  if [[ "$DEMO" == true || "$DEMO" == 1 || -z "$DEMO" ]]; then
+  if [[ "$DEMO" == true || "$DEMO" == 1 ]]; then
     row FAIL demo-mode "MAMBA_DEMO_MODE is on: sample data, demo logins, AD and real systems NOT used. Set MAMBA_DEMO_MODE=false"
   elif [[ "$AUTHM" == demo ]]; then
     row FAIL demo-login "MAMBA_AUTH_MODE=demo: anyone can sign in with the demo password, AD is NOT used"
   else
     row PASS mode "live systems, AD sign-in"
+  fi
+  # Production-safe defaults (H5): a missing or example value must show here, not as a quiet fallback later.
+  envv() { grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- | sed -e 's/[[:space:]]*#.*$//' -e 's/"//g' -e 's/[[:space:]]*$//'; }
+  if [[ "$DEMO" != true && "$DEMO" != 1 ]]; then
+    [[ "$(envv MAMBA_LLM_PROVIDER)" == stub ]] && row FAIL llm-provider "MAMBA_LLM_PROVIDER=stub: The Watcher only gives placeholder answers. Set openai_compat"
+    [[ -z "$(envv MAMBA_LLM_BASE_URL)" ]] && row FAIL llm-url "MAMBA_LLM_BASE_URL is empty: no AI API configured"
+    [[ "$(envv MAMBA_EMBEDDER)" == hash ]] && row WARN embedder "MAMBA_EMBEDDER=hash: keyword-like search only; bge-m3 ships in the bundle"
+    [[ -z "$(envv MAMBA_LDAP_ADMIN_GROUP)" ]] && row FAIL admin-group "MAMBA_LDAP_ADMIN_GROUP is empty: nobody can be an admin (use an existing AD group)"
+    ex=""
+    for k in MAMBA_HOSTNAME MAMBA_LLM_BASE_URL MAMBA_APIC_URL MAMBA_AVI_URL MAMBA_GRAFANA_URL MAMBA_SMB_SERVER MAMBA_LDAP_URL MAMBA_LDAP_BASE_DN; do
+      v=$(envv "$k"); [[ "$v" =~ (\.dc\.local|corp\.local|DC=corp,DC=local)($|[:/]) || "$v" =~ DC=corp,DC=local$ ]] && ex+=" $k"
+    done
+    [[ -n "$ex" ]] && row WARN example-values "still the example value from .env.example:$ex"
   fi
 fi
 

@@ -81,7 +81,7 @@ def env_sites() -> list[SiteCfg]:
                 + [SiteCfg("avi", s.avi_site_name or "main", "https://avi.demo")])
     apic_tls = "ca" if s.apic_verify_tls else "off"
     avi_tls = "ca" if s.avi_verify_tls else "off"
-    apic = _pairs(s.apic_sites) or [(s.apic_site_name or "main", s.apic_url)]
+    apic = _pairs(s.apic_sites) or ([(s.apic_site_name or "main", s.apic_url)] if s.apic_url else [])
     avi = _pairs(s.avi_sites) or ([(s.avi_site_name or "main", s.avi_url)] if s.avi_url else [])
     return ([SiteCfg("apic", n, u, apic_tls) for n, u in apic]
             + [SiteCfg("avi", n, u, avi_tls) for n, u in avi])

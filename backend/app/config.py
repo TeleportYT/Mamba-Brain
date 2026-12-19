@@ -49,7 +49,7 @@ class Settings(BaseSettings):
 
     # LLM (OpenAI-compatible, served on-prem by vLLM / Ollama / llama.cpp / TGI)
     llm_provider: str = "stub"  # openai_compat | stub
-    llm_base_url: str = "https://ai.dc.local/v1"
+    llm_base_url: str = ""
     llm_model: str = "z-ai/glm-5.3-flash"
     # Optional second model for short background jobs (premise extraction, summaries). On a LiteLLM
     # proxy both are just its model aliases, e.g. MAMBA_LLM_MODEL=glm, MAMBA_LLM_FAST_MODEL=qwen.
@@ -108,7 +108,7 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
 
     # Infrastructure endpoints
-    apic_url: str = "https://apic.dc.local"
+    apic_url: str = ""
     # Several APIC clusters (ACI sites): "DC1=https://apic-dc1.dc.local,DC2=https://apic-dc2.dc.local".
     # Empty = the single apic_url, reported as site apic_site_name.
     apic_sites: str = ""
@@ -120,7 +120,7 @@ class Settings(BaseSettings):
     apic_max_concurrent: int = 3
     apic_cache_s: float = 20.0
     apic_verify_tls: bool = True
-    avi_url: str = "https://avi-controller.dc.local"
+    avi_url: str = ""
     avi_api_version: str = "22.1.6"
     avi_tenant: str = "*"
     avi_verify_tls: bool = True
@@ -147,9 +147,9 @@ class Settings(BaseSettings):
     # Skills: folders of <name>/SKILL.md instruction packs The Watcher can load (see app/skills.py). Comma list;
     # the first folder wins when two hold the same skill name.
     skills_dirs: str = "/app/skills.d,/knowledge-pack/skills"
-    grafana_url: str = "https://grafana.dc.local"
+    grafana_url: str = ""
     grafana_verify_tls: bool = True
-    smb_server: str = "fileserver.dc.local"
+    smb_server: str = ""
     smb_share: str = "NetEng"
     smb_paths: str = "Standards,HLD,Runbooks"
     # The offline vendor/standards knowledge pack (Mamba-Knowledge repo), shipped in the bundle and mounted
@@ -179,15 +179,15 @@ class Settings(BaseSettings):
     live_versions_ttl_s: int = 1800
 
     # Active Directory
-    ldap_url: str = "ldaps://dc01.corp.local:636"
-    ldap_base_dn: str = "DC=corp,DC=local"
-    ldap_user_domain: str = "CORP"
+    ldap_url: str = ""
+    ldap_base_dn: str = ""
+    ldap_user_domain: str = ""
     # Optional: bind as sam@<suffix> (UPN) instead of DOMAIN\\sam, e.g. "corp.local".
     ldap_upn_suffix: str = ""
     # Access levels by AD group. Each takes one or more groups separated by ';' (a CN or a full DN).
     # Highest level wins; anyone in none of them is refused. More rules can be added on the Access page.
-    ldap_admin_group: str = "Mamba-Admins"
-    ldap_engineer_group: str = "Mamba-Engineers"
+    ldap_admin_group: str = ""
+    ldap_engineer_group: str = ""
     ldap_viewer_group: str = ""
     jwt_ttl_minutes: int = 12 * 60
 
