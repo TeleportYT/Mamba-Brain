@@ -158,6 +158,7 @@ x-backend-volumes: &backend-volumes
   - ${MAMBA_LLM_AUTH_HOST_DIR:-./llm-auth}:/app/llm-auth:ro   # site login script for LiteLLM keys (optional)
   - ./tls/ca.pem:/certs/ca.pem:ro
   - ${MAMBA_DENYLIST_HOST_FILE:-/dev/null}:/run/mamba-denylist:ro
+  - backup-status:/run/mamba-backup:ro   # last scheduled backup, shown on the Health page
 
 services:
   openbao:
@@ -267,6 +268,32 @@ services:
     depends_on:
       backend: { condition: service_healthy }
 
+  # Daily backup at MAMBA_BACKUP_TIME (local time) into ./backups/mamba-auto-*, keeping MAMBA_BACKUP_KEEP.
+  # Never stops anything. Same layout as offline/backup.sh; offline/restore.sh restores both kinds.
+  backup:
+    image: pgvector/pgvector:0.8.0-pg16   # already loaded; has pg_dump, tar, sh
+    restart: unless-stopped
+    entrypoint: ["sh", "/backup-loop.sh"]
+    environment:
+      TZ: ${MAMBA_TZ:-Asia/Jerusalem}
+      POSTGRES_USER: ${POSTGRES_USER:-mamba}
+      POSTGRES_DB: ${POSTGRES_DB:-mamba}
+      MAMBA_VERSION: ${MAMBA_VERSION:-0.2.0}
+      MAMBA_BACKUP_TIME: ${MAMBA_BACKUP_TIME:-03:30}
+      MAMBA_BACKUP_KEEP: ${MAMBA_BACKUP_KEEP:-7}
+    volumes:
+      - ./offline/backup-loop.sh:/backup-loop.sh:ro
+      - ./backups:/backups
+      - backup-status:/status
+      - pg-secret:/run/pg-secret:ro
+      - bao-data:/vol/bao-data:ro
+      - bao-keys:/vol/bao-keys:ro
+      - approle:/vol/approle:ro
+      - pg-secret:/vol/pg-secret:ro
+      - .:/install:ro   # reads only .env and tls/ from it
+    depends_on:
+      postgres: { condition: service_healthy }
+
   frontend:
     image: mamba-brain/frontend:${MAMBA_VERSION:-0.2.0}
     restart: unless-stopped
@@ -303,3 +330,4 @@ volumes:
   pg-secret:
   pg-data:
   redis-data:
+  backup-status:

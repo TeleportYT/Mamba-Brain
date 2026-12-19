@@ -180,6 +180,47 @@ def check_disk() -> dict[str, Any]:
                 "" if st == OK else "Free space on the Docker disk (old bundles, `docker image prune`).")
 
 
+BACKUP_STATUS = "/run/mamba-backup/backup.json"  # the `backup` service's status volume, mounted read-only
+
+
+def check_backup() -> dict[str, Any]:
+    """The last scheduled backup, as the `backup` service wrote it (offline/backup-loop.sh)."""
+    import json
+
+    name, hint = "Backups", "See `docker compose logs backup`; restore with offline/restore.sh (docs/ONPREM-INSTALL.md)."
+    try:
+        with open(BACKUP_STATUS, encoding="utf-8") as f:
+            st = json.load(f)
+    except FileNotFoundError:
+        if get_settings().demo_mode:
+            return _row("platform", name, OFF, "no scheduled backups in demo mode")
+        return _row("platform", name, WARN, "no scheduled backup service is running",
+                    "Start it with `docker compose up -d` (service `backup`), or back up by hand with "
+                    "offline/backup.sh.")
+    except (OSError, ValueError) as e:
+        return _row("platform", name, WARN, f"cannot read the backup status: {e}"[:200], hint)
+    if st.get("disabled"):
+        if st.get("error"):
+            return _row("platform", name, FAIL, st["error"][:200], "Set MAMBA_BACKUP_TIME=HH:MM in .env.")
+        return _row("platform", name, OFF, "scheduled backups are off (MAMBA_BACKUP_TIME=off)")
+    if st.get("scheduled"):
+        return _row("platform", name, WARN, f"none yet; the first runs daily at {st.get('time', '?')}", hint,
+                    next=st.get("next"))
+    try:
+        at = datetime.fromisoformat(str(st.get("at", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return _row("platform", name, WARN, "the backup status has no time", hint)
+    age = datetime.now(UTC) - at
+    if not st.get("ok"):
+        return _row("platform", name, FAIL, f"last backup failed {_ago(age)}: {st.get('error', '')}"[:300], hint,
+                    last_run=at.isoformat(), next=st.get("next"))
+    detail = f"last backup {_ago(age)}, {st.get('size_mb', '?')} MB in {st.get('dir', 'backups/')}"
+    if age > timedelta(hours=36):
+        return _row("platform", name, WARN, detail + ", later than expected", hint, last_run=at.isoformat())
+    return _row("platform", name, OK, detail + f"; keeps {st.get('keep', '?')}", last_run=at.isoformat(),
+                next=st.get("next"))
+
+
 # ----------------------------------------------------------------- sources -- #
 async def check_sources() -> list[dict[str, Any]]:
     from app.models import JobRun, WatcherJob
@@ -247,7 +288,7 @@ async def collect() -> dict[str, Any]:
         _guard("knowledge", "Search model", check_search_model()), _guard("sources", "Sources", check_sources()))
     for p in parts:
         rows += p
-    for r in (check_demo(), check_disk()):
+    for r in (check_demo(), check_disk(), check_backup()):
         if r:
             rows.append(r)
     worst = max((RANK[r["status"]] for r in rows), default=0)

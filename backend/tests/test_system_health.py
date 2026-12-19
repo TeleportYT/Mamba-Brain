@@ -156,3 +156,44 @@ def test_unseal_loop_reads_the_key_openbao_init_writes():
     assert "KEYS=/keys/init.txt" in loop and "KEYS=/keys/init.txt" in init
     assert re.search(r"/Unseal Key 1/", loop) and re.search(r"/Unseal Key 1/", init)
     assert '"sealed": true' in loop and "operator unseal" in loop
+
+
+def test_backup_row_reads_the_backup_services_status(tmp_path, monkeypatch):
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    f = tmp_path / "backup.json"
+    monkeypatch.setattr(system, "BACKUP_STATUS", str(f))
+    assert system.check_backup()["status"] == "off"  # demo mode, no backup service
+    f.write_text(json.dumps({"scheduled": True, "next": "2026-12-20T01:30:00Z", "keep": 7, "time": "03:30"}))
+    assert system.check_backup()["status"] == "warn"
+    now = datetime.now(UTC)
+    ok = {"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "ok": True, "error": "", "dir": "backups/mamba-auto-x",
+          "size_mb": 42, "took_s": 9, "next": "", "keep": 7, "time": "03:30"}
+    f.write_text(json.dumps(ok))
+    r = system.check_backup()
+    assert r["status"] == "ok" and "42 MB" in r["detail"]
+    f.write_text(json.dumps(ok | {"at": (now - timedelta(hours=40)).strftime("%Y-%m-%dT%H:%M:%SZ")}))
+    assert system.check_backup()["status"] == "warn"
+    f.write_text(json.dumps(ok | {"ok": False, "error": "database dump failed: x"}))
+    r = system.check_backup()
+    assert r["status"] == "fail" and "database dump failed" in r["detail"]
+    f.write_text(json.dumps({"disabled": True, "time": "off"}))
+    assert system.check_backup()["status"] == "off"
+
+
+def test_backup_service_is_wired_and_restore_takes_scheduled_backups():
+    import yaml
+
+    dc = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    b = dc["services"]["backup"]
+    assert b["image"] == dc["services"]["postgres"]["image"]  # no extra image to import
+    mounts = " ".join(b["volumes"])
+    for v in ("bao-data", "bao-keys", "approle", "pg-secret", "backup-status:/status", "./backups:/backups"):
+        assert v in mounts
+    assert "backup-status:/run/mamba-backup:ro" in dc["x-backend-volumes"]
+    assert "backup-status" in dc["volumes"]
+    restore = (ROOT / "offline" / "restore.sh").read_text()
+    assert "vol-pg-data.tgz" in restore and "pg_restore" in restore
+    loop = (ROOT / "offline" / "backup-loop.sh").read_text()
+    assert "mamba-auto-" in loop and "chmod 644" in loop

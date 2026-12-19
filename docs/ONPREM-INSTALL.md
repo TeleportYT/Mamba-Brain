@@ -191,6 +191,20 @@ else (no answers, no fabric data) should leave.
   `offline/bao-put.sh integrations/<name> ...`, then reload. See `integrations/README.md`.
 * Team skills: `skills/<name>/SKILL.md`.
 
+## Backups
+
+The `backup` service takes a backup every day at `MAMBA_BACKUP_TIME` (local time, default `03:30`) into
+`backups/mamba-auto-<date>/` in the install folder, and keeps the newest `MAMBA_BACKUP_KEEP` (default 7).
+It never stops Mamba: the database is saved as a dump, plus OpenBao, its unseal material, AppRole, the database
+secret, `.env` and `tls/`. The Health page shows the last backup (OK, late after 36 h, or the error).
+`MAMBA_BACKUP_TIME=off` turns it off. Backups you take by hand with `offline/backup.sh` (`backups/mamba-*`)
+are never pruned.
+
+Each backup holds the OpenBao unseal key and root token: the folders are admin-only. Copy them off the host
+on a schedule (for example to the backup share), because a backup on the same disk does not survive a
+lost disk. `offline/restore.sh backups/<dir>` restores either kind; for a scheduled one it loads the
+database dump into a fresh database.
+
 ## Upgrades and recovery
 
 Next release: `offline/backup.sh`, then the same steps 1 to 3 with the new bundle and
