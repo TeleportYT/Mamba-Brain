@@ -69,10 +69,14 @@ async def record_reads(kind: str, sites: list[str], errors: dict[str, str], *, o
 async def sources(session: AsyncSession) -> list[dict[str, Any]]:
     rows = (await session.exec(select(SourceRead).order_by(SourceRead.kind, SourceRead.site))).all()
     order = {"aci": 0, "avi": 1, "grafana": 2}
+    per_kind: dict[str, int] = {}
+    for r in rows:
+        per_kind[r.kind] = per_kind.get(r.kind, 0) + 1
     out = []
     for r in sorted(rows, key=lambda r: (order.get(r.kind, 9), r.site)):
+        named = per_kind[r.kind] > 1 and r.site  # one Avi or one Grafana: just "Avi", not "Avi main"
         out.append({"key": r.key, "kind": r.kind, "site": r.site,
-                    "label": KIND_LABEL.get(r.kind, r.kind) + (f" {r.site}" if r.site else ""),
+                    "label": KIND_LABEL.get(r.kind, r.kind) + (f" {r.site}" if named else ""),
                     "state": r.state, "error": r.error,
                     "last_ok_at": _iso(r.last_ok_at), "last_try_at": _iso(r.last_try_at),
                     "failing_since": _iso(r.failing_since)})

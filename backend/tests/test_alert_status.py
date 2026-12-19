@@ -125,3 +125,15 @@ def test_window_matching():
     assert not alert_status.window_matches(MaintenanceWindow(site="AVI-DC2"), a)
     assert not alert_status.window_matches(MaintenanceWindow(source="aci"), a)
     assert not alert_status.window_matches(MaintenanceWindow(), a)  # no scope never matches everything
+
+
+def test_suggestions_count_per_category_and_filter():
+    with TestClient(app) as c:
+        h = _login(c)
+        body = c.get("/api/suggestions", headers=h).json()
+        assert sum(body["by_category"].values()) == body["total"]
+        if body["by_category"]:
+            cat = next(iter(body["by_category"]))
+            one = c.get("/api/suggestions", headers=h, params={"category": cat, "limit": 1000}).json()
+            assert {s["category"] for s in one["suggestions"]} == {cat}
+            assert len(one["suggestions"]) == body["by_category"][cat]

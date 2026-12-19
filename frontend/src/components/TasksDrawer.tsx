@@ -5,7 +5,7 @@ import { Bot, ChevronDown, ChevronRight, Loader2, User } from "lucide-react";
 import { api, subscribeLive, type TaskRow } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { timeAgo } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 const STATUS: Record<string, string> = { open: "info", running: "warning", done: "info" };
 
@@ -47,7 +47,7 @@ export function TasksDrawer({ open, onOpenChange }: { open: boolean; onOpenChang
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium" dir="auto">{t.title}</p>
                     <p className="font-mono text-[10px] text-muted">
-                      #{t.id} · {t.assignee} · by {t.created_by} · {timeAgo(t.created_at)}{t.suggestion_id ? ` · from suggestion #${t.suggestion_id}` : ""}
+                      #{t.id} · {t.assignee} · by {t.created_by} · <Ago iso={t.created_at} />{t.suggestion_id ? ` · from suggestion #${t.suggestion_id}` : ""}
                     </p>
                   </div>
                   <Badge severity={STATUS[t.status] ?? "info"}>

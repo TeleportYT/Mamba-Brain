@@ -351,12 +351,16 @@ async def grafana_webhook(request: Request):
 
 # ---------------------------------------------------------- suggestions --- #
 @router.get("/suggestions")
-async def suggestions(status: SuggestionStatus | None = None, limit: int = 200,
+async def suggestions(status: SuggestionStatus | None = None, limit: int = 200, category: str = "",
                       _: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
     from sqlalchemy import case
 
-    cond = (Suggestion.status == status) if status else Suggestion.status.in_(  # type: ignore[attr-defined]
+    open_cond = (Suggestion.status == status) if status else Suggestion.status.in_(  # type: ignore[attr-defined]
         [SuggestionStatus.open, SuggestionStatus.investigating, SuggestionStatus.assigned])
+    # per category over ALL open findings (U3): the panel groups "Single-member pools: 30" even past the page
+    by_cat = dict((await session.exec(select(Suggestion.category, func.count()).where(open_cond)
+                                      .group_by(Suggestion.category))).all())
+    cond = (open_cond & (Suggestion.category == category)) if category else open_cond
     limit = max(1, min(limit, 1000))
     insight_first = case((Suggestion.category.like("insight_%"), 0), else_=1)  # type: ignore[attr-defined]
     rows = (await session.exec(select(Suggestion).where(cond).order_by(  # type: ignore
@@ -365,7 +369,7 @@ async def suggestions(status: SuggestionStatus | None = None, limit: int = 200,
                                       .group_by(Suggestion.severity))).all())
     last = (await session.exec(select(AuditRun).order_by(AuditRun.id.desc()))).first()  # type: ignore
     return {"suggestions": rows, "total": sum(by_sev.values()), "by_severity": {str(k): v for k, v in by_sev.items()},
-            "last_run": last.model_dump(exclude={"snapshot"}) if last else None}
+            "by_category": by_cat, "last_run": last.model_dump(exclude={"snapshot"}) if last else None}
 
 
 class SuggestionAction(BaseModel):

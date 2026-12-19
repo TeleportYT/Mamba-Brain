@@ -11,7 +11,8 @@ import { KnowledgeAtlas } from "@/components/KnowledgeAtlas";
 import { bestGrouping, itemsAt, keyPath as atlasPath, matches, meaningClusters, splitCrowded, type GroupBy } from "@/lib/atlas";
 import { LearnedPanel } from "@/components/LearnedPanel";
 import { textDir } from "@/lib/bidi";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 const PIPELINE = [
   { step: "plan", label: "Plan", short: "reads intent", hint: "reads the question, checks its premise, picks what to look at" },
@@ -373,7 +374,7 @@ function ConnectorRow({ c }: { c: Conn }) {
         <div className="wrap-break-word text-[14px]">{c.name}</div>
         <div className="wrap-break-word text-[12.5px] text-muted">{c.host}</div>
       </div>
-      <span className="shrink-0 font-mono text-[11.5px] text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
+      <span className="shrink-0 font-mono text-[11.5px] text-muted">{c.last_run ? <Ago iso={c.last_run} /> : "on demand"}</span>
     </div>
   );
 }
@@ -403,7 +404,7 @@ function IntegrationRow({ it, sites, mcp }: { it: Integration; sites: Conn[]; mc
           {mcpNote && <div className={cn("wrap-break-word text-[12px]", mcp?.status === "error" ? "text-crit" : "text-muted")}>{mcpNote}</div>}
         </div>
         <span className="shrink-0 text-end font-mono text-[11.5px] text-muted">
-          {!it.enabled ? "off" : one?.last_run ? timeAgo(one.last_run) : `${it.tools.length} tool${it.tools.length === 1 ? "" : "s"}`}
+          {!it.enabled ? "off" : one?.last_run ? <Ago iso={one.last_run} /> : `${it.tools.length} tool${it.tools.length === 1 ? "" : "s"}`}
         </span>
       </div>
       {sites.length > 1 && (
@@ -412,7 +413,7 @@ function IntegrationRow({ it, sites, mcp }: { it: Integration; sites: Conn[]; mc
             <div key={c.name} className="flex items-center gap-2 text-[12.5px]" title={c.status || ""}>
               <Dot state={connState(c)} />
               <span className="min-w-0 flex-1 wrap-break-word"><b className="font-semibold">{c.name.replace(/^APIC /, "")}</b> <span className="font-mono text-muted">{c.host}</span></span>
-              <span className="font-mono text-muted">{c.last_run ? timeAgo(c.last_run) : "on demand"}</span>
+              <span className="font-mono text-muted">{c.last_run ? <Ago iso={c.last_run} /> : "on demand"}</span>
             </div>
           ))}
         </div>
@@ -504,7 +505,7 @@ function DocCard({ d, path, onClose }: { d: BrainDoc; path: string[]; onClose: (
           {[d.source, path.join(" / ")].filter(Boolean).join(" · ")}
         </div>
         <div className="mt-0.5 text-[12.5px] text-muted">
-          {d.doc_type.toUpperCase()} · {d.chunks} passage{d.chunks === 1 ? "" : "s"}{d.language ? ` · ${d.language}` : ""}{d.indexed_at ? ` · learned ${timeAgo(d.indexed_at)}` : ""}
+          {d.doc_type.toUpperCase()} · {d.chunks} passage{d.chunks === 1 ? "" : "s"}{d.language ? ` · ${d.language}` : ""}{d.indexed_at ? <> · learned <Ago iso={d.indexed_at} /></> : ""}
         </div>
         {d.error && <p className="mt-1 wrap-break-word font-mono text-[11px] text-crit">{d.error}</p>}
       </div>

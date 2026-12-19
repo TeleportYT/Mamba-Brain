@@ -4,9 +4,10 @@ import { CheckCircle2, CircleAlert, KeyRound, Pin, Trash2, X, XCircle } from "lu
 import { api, type BrowseResult, type CertInfo, type SourceCheck, type SourceIn, type SourceKind, type SourceRow, type SourcesOverview } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { errText, Field, input, KIND, plural } from "./common";
 import { FolderPicker, type Choice } from "./FolderPicker";
+import { Ago } from "@/components/ui/ago";
 
 type Tls = "ca" | "pin" | "off";
 const TLS: Record<Tls, string> = {
@@ -293,7 +294,7 @@ export function CheckResult({ c, kind }: { c: SourceCheck; kind: SourceKind }) {
       <p className={cn("flex flex-wrap items-center gap-1.5 font-medium", tone)}>
         <Icon size={14} />
         {c.status === "fail" ? "Could not read it" : `Would read ${plural(c.files, unit)}${c.truncated ? " or more (stopped counting)" : ""}`}
-        <span className="font-normal text-muted">· checked {timeAgo(c.at)}</span>
+        <span className="font-normal text-muted">· checked <Ago iso={c.at} /></span>
       </p>
       {c.error && <p className="text-crit wrap-break-word">{c.error}</p>}
       {!!c.unreadable_folders && <p className="text-major">{plural(c.unreadable_folders, "folder")} could not be listed (permissions?). Files under them are kept as they are.</p>}

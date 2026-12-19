@@ -6,8 +6,10 @@ import {
 } from "@/lib/api";
 import { textDir } from "@/lib/bidi";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { errText, Field, input, plural } from "./common";
+import { toastError } from "@/lib/toast";
+import { Ago } from "@/components/ui/ago";
 
 const TEXT_EXT = new Set([".md", ".txt", ".yaml", ".yml", ".json", ".csv", ".sh", ".py", ".ps1", ".cfg", ".conf", ".ini",
   ".toml", ".xml", ".j2", ".jinja", ".tf", ".sql", ".log", ".rst"]);
@@ -385,7 +387,7 @@ function ImportQueue({ canDecide, onChanged }: { canDecide: boolean; onChanged: 
                       {conf && <span>{conf}</span>}
                       {applies.length > 0 && <span>applies to {applies.join(", ")}</span>}
                       {file && <span className="font-mono">{file}</span>}
-                      <span>by {f.submitted_by} {timeAgo(f.created_at)}</span>
+                      <span>by {f.submitted_by} <Ago iso={f.created_at} /></span>
                       {f.reviewed_by && <span>decided by {f.reviewed_by}</span>}
                     </p>
                   </div>
@@ -435,7 +437,7 @@ function ImportedSkillItem({ s, status, decidable, busy, on, toggle, onDecide }:
   const [open, setOpen] = useState(false);
   const [full, setFull] = useState<ImportedSkillRow | null>(null);
   const [file, setFile] = useState("SKILL.md");
-  useEffect(() => { if (open && !full) api.importedSkill(s.id).then(setFull).catch(() => {}); }, [open, full, s.id]);
+  useEffect(() => { if (open && !full) api.importedSkill(s.id).then(setFull).catch(toastError("Could not load this skill")); }, [open, full, s.id]);
   const text = file === "SKILL.md" ? (full ?? s).body : full?.file_texts?.[file] ?? "";
   return (
     <li className={cn("border-t border-edge first:border-t-0", on && "bg-accent/5")}>
@@ -449,7 +451,7 @@ function ImportedSkillItem({ s, status, decidable, busy, on, toggle, onDecide }:
             <button type="button" onClick={() => setOpen(!open)} className="font-mono text-[13px] font-medium hover:underline">{s.name}</button>
             <span className="text-[12px] text-muted">{plural(s.files.length + 1, "file")}</span>
             <span className="text-[12px] text-muted">
-              {status === "pending" ? `by ${s.uploaded_by} ${timeAgo(s.created_at)}` : `${status === "approved" ? "approved" : "turned down"} by ${s.decided_by || "?"} ${timeAgo(s.decided_at)}`}
+              {status === "pending" ? <>by {s.uploaded_by} <Ago iso={s.created_at} /></> : <>{status === "approved" ? "approved" : "turned down"} by {s.decided_by || "?"} <Ago iso={s.decided_at} /></>}
             </span>
           </p>
           <p className="text-[12.5px] text-text/80 wrap-break-word" dir={textDir(s.description)}>{s.description}</p>

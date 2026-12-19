@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, Loader2, ShieldAlert } from "lucide-react";
 import { api, subscribeLive, type ChangeReviewRow } from "@/lib/api";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { timeAgo } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 // risk -> badge colour
 const RISK: Record<string, string> = { high: "critical", medium: "major", low: "info", info: "info" };
@@ -93,7 +93,7 @@ export function ChangeReviewDrawer({ open, onOpenChange }: { open: boolean; onOp
                   <div className="min-w-0 flex-1">
                     <p className="wrap-break-word text-sm font-medium" dir="auto">{r.title}</p>
                     <p className="font-mono text-[10px] text-muted">
-                      #{r.id}{r.ticket ? ` · ${r.ticket}` : ""} · by {r.created_by} · {timeAgo(r.created_at)}
+                      #{r.id}{r.ticket ? ` · ${r.ticket}` : ""} · by {r.created_by} · <Ago iso={r.created_at} />
                       {r.planned_at ? ` · planned ${new Date(r.planned_at.endsWith("Z") || r.planned_at.includes("+") ? r.planned_at : r.planned_at + "Z").toLocaleString()}` : ""}
                       {typeof r.findings === "number" ? ` · ${r.findings} finding(s)` : ""}
                     </p>

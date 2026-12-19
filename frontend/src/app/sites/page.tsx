@@ -10,7 +10,8 @@ import { AppHeader } from "@/components/AppHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 /** The API answers errors as {"detail": "..."}: show just the sentence. */
 function errText(e: unknown) {
@@ -46,7 +47,7 @@ function TestBadge({ t }: { t: SiteTest | null }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5 text-[12.5px]", tone)} title={t.at}>
       <Icon size={13} />{t.status === "fail" ? "Failed" : t.status === "warn" ? "Works, not verified" : "Works"}
-      <span className="text-muted">· {timeAgo(t.at)}</span>
+      <span className="text-muted">· <Ago iso={t.at} /></span>
     </span>
   );
 }

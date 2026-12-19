@@ -4,7 +4,7 @@ import { useCanEdit } from "@/lib/role";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { api, subscribeLive, type KnowledgeGapRow } from "@/lib/api";
 import { KIND } from "@/components/LearnedPanel";
-import { timeAgo } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 const WHY: Record<string, string> = {
   unverifiable: "couldn't verify",
@@ -66,7 +66,7 @@ export function KnowledgeGaps({ isAdmin }: { isAdmin: boolean }) {
               <span className="text-major">asked {g.times}×</span>
               <span>by {g.asked_by.slice(0, 3).join(", ")}{g.askers > 3 ? ` +${g.askers - 3}` : ""}</span>
               <span>·</span>
-              <span>{WHY[g.reason] ?? g.reason} last {timeAgo(g.last_seen)}</span>
+              <span>{WHY[g.reason] ?? g.reason} last <Ago iso={g.last_seen} /></span>
               {g.status === "open" && (
                 <span className="ms-auto flex gap-2">
                   {isAdmin && <button onClick={() => api.dismissGap(g.id).then(load)}
