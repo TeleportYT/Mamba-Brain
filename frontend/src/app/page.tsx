@@ -128,6 +128,17 @@ export default function MissionControl() {
     void refresh();
   }
 
+  function onInvestigate(a: Alert) {
+    const src = a.source === "aci" ? "APIC" : a.source === "avi" ? "Avi" : a.source === "grafana" ? "Grafana" : a.source;
+    const lines = [
+      `Investigate this ${a.severity} alert from ${src} and tell me what is wrong and what to check next:`,
+      `"${a.title}"`,
+      a.detail && a.detail !== a.title ? a.detail : "",
+      a.object_dn ? `Object: ${a.object_dn}` : "",
+    ].filter(Boolean);
+    dock.current?.ask(lines.join("\n"));
+  }
+
   const isAdmin = user?.role === "admin";
 
   return (
@@ -136,7 +147,8 @@ export default function MissionControl() {
 
       <section className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[minmax(300px,1fr)_minmax(420px,1.45fr)_minmax(300px,1fr)] max-lg:[&>*]:min-h-[70vh]">
         <CriticalEnvPanel alerts={alerts} counts={counts} incidents={incidents} totals={alertTotals} feed={alertFeed}
-                          sources={sources} maintenance={maintenance} me={user?.display_name || user?.username || ""} onChanged={() => void refresh()} />
+                          sources={sources} maintenance={maintenance} me={user?.display_name || user?.username || ""}
+                          onChanged={() => void refresh()} onInvestigate={onInvestigate} />
         {/* the chat bar is pinned at the bottom; only the area above it scrolls on small screens */}
         <div className="flex min-h-0 min-w-0 flex-col gap-4">
           <div className={chatOpen ? "flex shrink-0 flex-col" : "flex min-h-0 flex-1 flex-col overflow-y-auto"}>

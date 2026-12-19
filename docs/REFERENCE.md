@@ -328,6 +328,16 @@ a login, put `username` and `password` in OpenBao `secret/mamba/smtp`. Admins ca
 it at `GET /api/digest/preview` and send one now with `POST /api/digest/send`. It also appears as the
 `environment_digest` job in the Jobs drawer. The preflight probes the relay's port.
 
+## Critical-alert email
+
+Separately from the daily digest, The Watcher can email the team the moment a critical alert is *verified*
+(the same gate the Critical environment panel uses, so flaps and unconfirmed observations never mail). It uses
+the same Exchange relay and login as the digest. It is **off until `MAMBA_ALERT_EMAIL_TO` is set** and
+`MAMBA_SMTP_HOST` is configured. `MAMBA_ALERT_EMAIL_FROM` falls back to `MAMBA_DIGEST_FROM`. By default only
+`critical` alerts mail; set `MAMBA_ALERT_EMAIL_MIN_SEVERITY=major` to include major ones too. One email is sent
+per verification (an alert that clears and re-raises re-earns verification and mails again); a relay failure is
+logged and never interrupts the poll.
+
 ## Large fabrics: what reaches the model and the APICs
 
 **Indexed, not pasted.** Documents and approved team knowledge are chunked and embedded once (bge-m3 in

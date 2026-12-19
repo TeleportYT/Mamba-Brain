@@ -118,6 +118,12 @@ export function AppHeader({ page, user, status, onOpen }: {
                 <div className="text-[12px] capitalize text-muted">{user?.role ?? ""} · read-only access to systems</div>
               </div>
               <div className="my-1 border-t border-edge" />
+              <Link href="/health" role="menuitem" onClick={() => setMenu(false)}
+                    className="flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-[12px] text-muted hover:bg-panel hover:text-text">
+                <span>Version</span>
+                <span className="font-mono tabular-nums text-text/80">{health?.version ?? "…"}</span>
+              </Link>
+              <div className="my-1 border-t border-edge" />
               <button type="button" role="menuitem"
                       className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-start text-[13px] text-text/85 hover:bg-panel hover:text-text"
                       onClick={async () => { await api.logout().catch(() => {}); setToken(null); router.replace("/login"); }}>

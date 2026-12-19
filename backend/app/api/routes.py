@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -113,7 +114,8 @@ async def mcp_token(user: Principal = Depends(current_user), session: AsyncSessi
 @router.get("/health")
 async def health():
     s = get_settings()
-    return {"ok": True, "demo_mode": s.demo_mode, "llm": f"{s.llm_provider}:{s.llm_model}", "embedder": s.embedder}
+    return {"ok": True, "version": os.environ.get("MAMBA_APP_VERSION", "dev"), "demo_mode": s.demo_mode,
+            "llm": f"{s.llm_provider}:{s.llm_model}", "embedder": s.embedder}
 
 
 # --------------------------------------------------------------- alerts --- #
@@ -428,7 +430,8 @@ async def brain_status(_: Principal = Depends(current_user), session: AsyncSessi
     return {"feedback_7d": {k: fb[k] for k in ("rated", "up", "down", "satisfaction")},
             "running_jobs": sorted(running), "jobs": jobs, "mcp_clients": clients, "indexed_docs": docs,
             "docs_by_type": by_type, "pending_memory": pending, "pending_review": review,
-            "llm": f"{s.llm_provider}:{s.llm_model}", "embedder": s.embedder, "demo_mode": s.demo_mode}
+            "version": os.environ.get("MAMBA_APP_VERSION", "dev"), "llm": f"{s.llm_provider}:{s.llm_model}",
+            "embedder": s.embedder, "demo_mode": s.demo_mode}
 
 
 class ChatIn(BaseModel):

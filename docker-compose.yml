@@ -108,6 +108,9 @@ x-backend-env: &backend-env
   MAMBA_SMTP_HOST: ${MAMBA_SMTP_HOST:-}
   MAMBA_SMTP_PORT: ${MAMBA_SMTP_PORT:-25}
   MAMBA_SMTP_STARTTLS: ${MAMBA_SMTP_STARTTLS:-auto}
+  MAMBA_ALERT_EMAIL_TO: ${MAMBA_ALERT_EMAIL_TO:-}
+  MAMBA_ALERT_EMAIL_FROM: ${MAMBA_ALERT_EMAIL_FROM:-}
+  MAMBA_ALERT_EMAIL_MIN_SEVERITY: ${MAMBA_ALERT_EMAIL_MIN_SEVERITY:-critical}
   MAMBA_NIGHTLY_AUDIT_CRON: ${MAMBA_NIGHTLY_AUDIT_CRON:-0 2 * * *}
   # Tuning (documented in docs/REFERENCE.md). Before 0.3.2 these were read from .env by nothing:
   # compose only passes what is listed here, so a setting missing from this list is silently ignored.

@@ -23,6 +23,7 @@ from app.config import get_settings
 from app.connectors.aci_apic import ApicClient, ApicFabric, site_key
 from app.connectors.avi_lb import AviClient
 from app.connectors.grafana import GrafanaAlert, GrafanaClient
+from app.engine import alert_email
 from app.events import get_bus
 from app.models import Alert, AlertEvent, AlertSource, AlertState, Severity
 
@@ -160,6 +161,7 @@ async def ingest(session: AsyncSession, source: AlertSource, observations: list[
             if a.state == AlertState.verified:
                 stats["verified"] += 1
                 await _emit("alert.verified", a)
+                alert_email.notify(a)
             elif a.state == AlertState.suppressed:
                 stats["suppressed"] += 1
                 await _emit("alert.suppressed", a)
