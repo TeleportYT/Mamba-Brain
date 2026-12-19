@@ -1,0 +1,15 @@
+{
+  "comment": "Paraphrased and cross-language queries (Hebrew question -> English page, English question -> Hebrew page) over the demo corpus (sample_docs + tests/fixtures/knowledge-pack). Few words are shared with the page, so this set measures the meaning half of search. CI runs it with the real bge-m3 model (docling job) and with the hash embedder, and writes both scores to the job summary.",
+  "top": 3,
+  "queries": [
+    {"q": "users complain one web application is slow and some backend servers fail their health checks", "expect": "RB-LB-03"},
+    {"q": "packet loss because a cable between a leaf and a spine keeps going up and down", "expect": "RB-NET-02"},
+    {"q": "DNS based global load balancing reports a remote location as unavailable", "expect": "avi/07-gslb-troubleshooting.md"},
+    {"q": "how does the data centre fabric exchange routes with the WAN", "expect": "aci/03-l3out.md"},
+    {"q": "שרתים בפול נפלו והאפליקציה איטית", "expect": "RB-LB-03"},
+    {"q": "שגיאות בממשק של ליף והקישור מתנתק כל הזמן", "expect": "RB-NET-02"},
+    {"q": "איך הפבריק מתחבר לנתבים חיצוניים", "expect": "aci/03-l3out.md"},
+    {"q": "which team owns the certificate of the payments site", "expect": "הערות-צוות-Mamba"},
+    {"q": "do changes to contracts need a maintenance window and a rollback plan", "expect": "הערות-צוות-Mamba"}
+  ]
+}
