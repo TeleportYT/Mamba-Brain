@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { BadgeCheck, CalendarClock, ChevronDown, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
+import { BadgeCheck, CalendarClock, ChevronDown, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck, Sparkles } from "lucide-react";
 import { SevCounts, SevPill, sevKey, sevSurface, sevTotals, sevVar, type Sev } from "@/components/ui/severity";
 import type { Alert, Incident, IncidentTrigger, MaintenanceRow, SourceReadRow, Totals } from "@/lib/api";
 import { AckControls, MaintenanceDialog, SourceStrip, TakenLine } from "@/components/AlertTaken";
@@ -39,9 +39,10 @@ function buildRows(alerts: Alert[], incidents: Incident[]): Row[] {
 
 const taken = (a: Alert) => !!(a.ack || a.maintenance);
 
-export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed = FEED_LOADING, sources = [], maintenance = [], me = "", onChanged = () => {} }: {
+export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed = FEED_LOADING, sources = [], maintenance = [], me = "", onChanged = () => {}, onInvestigate }: {
   alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[]; totals?: Totals; feed?: Feed;
   sources?: SourceReadRow[]; maintenance?: MaintenanceRow[]; me?: string; onChanged?: () => void;
+  onInvestigate?: (a: Alert) => void;
 }) {
   const [filter, setFilter] = useState<Sev | null>(null);
   const [showTaken, setShowTaken] = useState(false);
@@ -92,8 +93,8 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed 
           </div>
         )}
         {rows.map((r) => r.kind === "alert"
-          ? <AlertCard key={`a${r.alert.id}`} a={r.alert} me={me} onChanged={onChanged} onMaintenance={planMw} />
-          : <IncidentGroup key={`i${r.members[0].id}`} inc={r.inc} members={r.members} me={me} onChanged={onChanged} onMaintenance={planMw} />)}
+          ? <AlertCard key={`a${r.alert.id}`} a={r.alert} me={me} onChanged={onChanged} onMaintenance={planMw} onInvestigate={onInvestigate} />
+          : <IncidentGroup key={`i${r.members[0].id}`} inc={r.inc} members={r.members} me={me} onChanged={onChanged} onMaintenance={planMw} onInvestigate={onInvestigate} />)}
         {quiet.length > 0 && (
           <div className="pt-1">
             <button type="button" onClick={() => setShowTaken(!showTaken)} aria-expanded={showTaken}
@@ -103,7 +104,7 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed 
             </button>
             {showTaken && (
               <div className="space-y-2 opacity-75">
-                {quiet.map((a) => <AlertCard key={`q${a.id}`} a={a} me={me} onChanged={onChanged} onMaintenance={planMw} />)}
+                {quiet.map((a) => <AlertCard key={`q${a.id}`} a={a} me={me} onChanged={onChanged} onMaintenance={planMw} onInvestigate={onInvestigate} />)}
               </div>
             )}
           </div>
@@ -115,7 +116,7 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed 
   );
 }
 
-type Actions = { me: string; onChanged: () => void; onMaintenance: (p: { source?: string; site?: string; match?: string }) => void };
+type Actions = { me: string; onChanged: () => void; onMaintenance: (p: { source?: string; site?: string; match?: string }) => void; onInvestigate?: (a: Alert) => void };
 
 function IncidentGroup({ inc, members, ...act }: { inc: Incident; members: Alert[] } & Actions) {
   const [open, setOpen] = useState(false);
@@ -175,7 +176,7 @@ function objectKey(a: Alert): string {
   return m ? m[0] : a.object_dn.split("/").pop() ?? a.object_dn;
 }
 
-function AlertCard({ a, nested = false, me, onChanged, onMaintenance }: { a: Alert; nested?: boolean } & Actions) {
+function AlertCard({ a, nested = false, me, onChanged, onMaintenance, onInvestigate }: { a: Alert; nested?: boolean } & Actions) {
   const [open, setOpen] = useState(false);
   const S = SRC[a.source] ?? SRC.aci;
   const src = S.label === "ACI" ? "APIC" : S.label[0] + S.label.slice(1).toLowerCase();
@@ -212,6 +213,13 @@ function AlertCard({ a, nested = false, me, onChanged, onMaintenance }: { a: Ale
           )}
           {seen && <SeenBeforeLine s={seen} />}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {onInvestigate && (
+              <button type="button" className="inline-flex items-center gap-1 text-[11.5px] text-accent hover:text-text"
+                      title="Ask The Watcher to look into this alert against live data (read-only)"
+                      onClick={() => onInvestigate(a)}>
+                <Sparkles size={12} />Investigate
+              </button>
+            )}
             <AckControls a={a} me={me} onChanged={onChanged} />
             {!a.maintenance && (
               <button type="button" className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-text"

@@ -216,6 +216,12 @@ class Settings(BaseSettings):
     smtp_host: str = ""  # the Exchange relay / receive connector
     smtp_port: int = 25
     smtp_starttls: str = "auto"  # auto (if offered) | always | never; login, if any: OpenBao secret/mamba/smtp
+
+    # Email the moment a critical alert is verified, via the same Exchange relay as the digest.
+    # Off until alert_email_to is set. Sender falls back to digest_from.
+    alert_email_to: str = ""  # internal recipients, comma/semicolon-separated; empty = off
+    alert_email_from: str = ""  # e.g. the-watcher@corp.local; empty = use digest_from
+    alert_email_min_severity: str = "critical"  # critical | major: the lowest severity that triggers an email
     critical_poll_seconds: int = 120
     smb_index_minutes: int = 15
     nightly_audit_cron: str = "0 2 * * *"
