@@ -25,17 +25,40 @@ const PAGES = [
 const SIZES = [[1366, 768], [1680, 1000]];
 
 mkdirSync(OUT, { recursive: true });
+
+// What the server sent (JavaScript off) next to what the client first rendered: the lines only one of them has.
+async function hydrationDiff(path, client) {
+  const ctx = await browser.newContext({ javaScriptEnabled: false, ignoreHTTPSErrors: true });
+  const p = await ctx.newPage();
+  await p.goto(`${BASE}${path}`);
+  const server = await p.evaluate(() => document.body.innerText);
+  await ctx.close();
+  const lines = (t) => new Set(t.split("\n").map((x) => x.trim()).filter(Boolean));
+  const [a, b] = [lines(server), lines(client)];
+  const only = (x, y) => [...x].filter((l) => !y.has(l)).slice(0, 8).map((l) => JSON.stringify(l.slice(0, 80))).join(", ");
+  return `hydration mismatch. server only: [${only(a, b)}]; client only: [${only(b, a)}]`;
+}
 const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 const problems = [];
 for (const [w, h] of SIZES) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, ignoreHTTPSErrors: true });
+  // On a hydration mismatch (React #418/#423/#425) keep the text the client rendered, to compare with the server's
+  await ctx.addInitScript(() => {
+    window.addEventListener("error", (e) => {
+      if (/#4(18|23|25)/.test(String(e.message)) && !window.__hydText) window.__hydText = document.body.innerText;
+    });
+  });
   const page = await ctx.newPage();
   let where = "login";
+  const hydration = new Set();
   page.on("console", (m) => {
     // the browser also logs a failed request as a console error: those are reported once, below
     if (m.type() === "error" && !/Failed to load resource/.test(m.text())) problems.push(`${w}px ${where}: console: ${m.text()}`);
   });
-  page.on("pageerror", (e) => problems.push(`${w}px ${where}: page error: ${e.message}`));
+  page.on("pageerror", (e) => {
+    problems.push(`${w}px ${where}: page error: ${e.message}`);
+    if (/#4(18|23|25)/.test(e.message)) hydration.add(where);
+  });
   page.on("response", (r) => {
     const u = new URL(r.url());
     if (u.pathname.startsWith("/api/") && r.status() >= 500) problems.push(`${w}px ${where}: ${r.status()} ${u.pathname}`);
@@ -70,6 +93,7 @@ for (const [w, h] of SIZES) {
     if (s.chars < minChars) problems.push(`${w}px ${path}: only ${s.chars} characters rendered`);
     for (const t of s.toasts) problems.push(`${w}px ${path}: error toast: ${t}`);
     await page.screenshot({ path: `${OUT}/${path === "/" ? "home" : path.slice(1)}-${w}.png` });
+    if (hydration.has(path)) problems.push(`${w}px ${path}: ${await hydrationDiff(path, await page.evaluate(() => window.__hydText || ""))}`);
   }
   await ctx.close();
 }
