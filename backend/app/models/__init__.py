@@ -559,3 +559,15 @@ class SanitizeTerm(SQLModel, table=True):
     action: str = "mask"  # mask | keep
     created_by: str = ""
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class IncidentSnapshot(SQLModel, table=True):
+    """The latest incident correlation, computed by the worker (handoff F14 / M2). The API only reads it, so a
+    dashboard poll never crawls APIC or Avi from the web process. One row (id 1), replaced on every pass."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    computed_at: datetime = Field(default_factory=utcnow)
+    alert_key: str = ""  # hash of the verified alert ids the pass saw: differs = the alerts changed since
+    incidents: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    duration_ms: int = 0
+    error: str = ""

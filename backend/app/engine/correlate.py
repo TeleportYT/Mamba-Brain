@@ -237,9 +237,15 @@ async def correlate(session: AsyncSession, apic: ApicFabric | None = None,
             await avi.aclose()
 
 
-# ---------------------------------------------------------------- shared, cached pass for the dashboard --- #
+# ------------------------------------------------- the worker's stored pass, read by the API and MCP --- #
+# The worker recomputes incidents after the critical pollers (every MAMBA_CORRELATION_REFRESH_S) and stores them;
+# /api/incidents, the MCP tool and The Watcher only read that row. A changed set of verified alerts makes the stored
+# pass stale: callers still get it at once (flagged stale) and the worker is asked to recompute. Only when no
+# worker is alive (tests, a stopped worker, the very first start) does a caller run one shared live pass itself.
 _cache: dict[str, Any] = {"at": 0.0, "key": None, "result": None}
 _running: asyncio.Task | None = None
+_nudged = {"at": 0.0}
+SNAPSHOT_ID = 1
 
 
 async def _verified_key(session: AsyncSession) -> tuple:
@@ -247,11 +253,89 @@ async def _verified_key(session: AsyncSession) -> tuple:
     return tuple(sorted(rows))
 
 
+def _key_hash(key: tuple) -> str:
+    import hashlib
+
+    return hashlib.sha256(",".join(map(str, key)).encode()).hexdigest()[:32]
+
+
+def _from_rows(rows: list[dict]) -> list[Incident]:
+    return [Incident(alerts=r.get("alerts") or [], anchors=r.get("anchors") or [], started=r.get("started", ""),
+                     triggers=r.get("triggers") or []) for r in rows]
+
+
+async def _worker_alive() -> bool:
+    from app.events import get_bus
+
+    return bool((await get_bus().get_state("worker")).get("worker"))
+
+
+async def _nudge_worker() -> None:
+    """Ask the worker for a fresh pass (at most every 30 s, however many tabs poll)."""
+    if time.monotonic() - _nudged["at"] < 30:
+        return
+    _nudged["at"] = time.monotonic()
+    try:
+        import json
+
+        from app.events import get_bus
+
+        r = await get_bus()._r()
+        if r is not None:
+            await r.rpush("mamba:commands", json.dumps({"run": "incidents", "by": "dashboard"}))
+    except Exception as exc:
+        log.debug("could not ask the worker for a correlation pass: %s", exc)
+
+
+async def store(session: AsyncSession, incidents: list[Incident], key: tuple, ms: int = 0, error: str = "") -> None:
+    from app.models import IncidentSnapshot
+
+    row = await session.get(IncidentSnapshot, SNAPSHOT_ID) or IncidentSnapshot(id=SNAPSHOT_ID)
+    row.computed_at = datetime.now(UTC)
+    row.alert_key = _key_hash(key)
+    row.incidents = [{**i.__dict__} for i in incidents]
+    row.duration_ms, row.error = ms, error[:500]
+    session.add(row)
+    await session.commit()
+
+
+async def refresh(session: AsyncSession) -> tuple[list[Incident], int]:
+    """The worker's pass: correlate live and store the result. Returns (incidents, milliseconds)."""
+    key = await _verified_key(session)
+    t0 = time.perf_counter()
+    result = await correlate(session)
+    ms = int((time.perf_counter() - t0) * 1000)
+    await store(session, result, key, ms)
+    _cache.update(at=time.monotonic(), key=key, result=result)
+    return result, ms
+
+
+async def snapshot(session: AsyncSession) -> dict[str, Any] | None:
+    """The stored pass as the API shows it: when it was computed and whether the alerts changed since."""
+    from app.models import IncidentSnapshot
+
+    row = await session.get(IncidentSnapshot, SNAPSHOT_ID)
+    if row is None:
+        return None
+    key = await _verified_key(session)
+    return {"computed_at": _aware(row.computed_at).isoformat(), "stale": row.alert_key != _key_hash(key),
+            "duration_ms": row.duration_ms, "incidents": _from_rows(row.incidents or [])}
+
+
 async def cached(session: AsyncSession) -> tuple[list[Incident], bool]:
-    """Incidents for the dashboard and MCP: one live pass shared by every caller for `correlation_cache_s`,
-    recomputed early when the set of verified alerts changes. A pass that takes longer than
-    `correlation_timeout_s` keeps running in the background; meanwhile callers get the last result.
-    Returns (incidents, stale)."""
+    """Incidents for the dashboard, MCP and The Watcher. Returns (incidents, stale)."""
+    snap = await snapshot(session)
+    if snap is not None and (not snap["stale"] or await _worker_alive()):
+        if snap["stale"]:
+            await _nudge_worker()
+        return snap["incidents"], snap["stale"]
+    return await _live_cached(session)
+
+
+async def _live_cached(session: AsyncSession) -> tuple[list[Incident], bool]:
+    """No worker to ask: one live pass shared by every caller for `correlation_cache_s`, recomputed early when the
+    set of verified alerts changes. A pass that takes longer than `correlation_timeout_s` keeps running in the
+    background; meanwhile callers get the last result (stale)."""
     global _running
     s = get_settings()
     key = await _verified_key(session)
@@ -274,10 +358,13 @@ async def _compute(key: tuple) -> list[Incident]:
     from app.db import session_scope
 
     async with session_scope() as session:
+        t0 = time.perf_counter()
         result = await correlate(session)
+        await store(session, result, key, int((time.perf_counter() - t0) * 1000))
     _cache.update(at=time.monotonic(), key=key, result=result)
     return result
 
 
 def reset_cache() -> None:
     _cache.update(at=0.0, key=None, result=None)
+    _nudged["at"] = 0.0

@@ -286,8 +286,12 @@ async def test_incidents_cached_single_pass_and_stale_on_timeout(monkeypatch):
     monkeypatch.setattr(corr, "correlate", slow)
     monkeypatch.setattr(corr.get_settings(), "correlation_timeout_s", 0.05)
     from app.db import session_scope
+    from app.models import IncidentSnapshot
 
     async with session_scope() as s:
+        if row := await s.get(IncidentSnapshot, corr.SNAPSHOT_ID):  # no stored pass: the live path is under test
+            await s.delete(row)
+            await s.commit()
         r1, r2 = await asyncio.gather(corr.cached(s), corr.cached(s))  # both time out on one shared pass
         assert r1 == ([], True) and r2 == ([], True) and calls["n"] == 1
         gate.set()

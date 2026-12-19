@@ -50,6 +50,8 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         "aci_critical": (poll, every),
         "avi_critical": (poll, every),
         "grafana_critical": (poll, every + " (+ webhook)"),
+        "incidents": (IntervalTrigger(seconds=s.correlation_refresh_s or s.critical_poll_seconds),
+                      _every(s.correlation_refresh_s or s.critical_poll_seconds) + " (+ when alerts change)"),
         "smb_index": (IntervalTrigger(minutes=s.smb_index_minutes), f"every {s.smb_index_minutes} min"),
         "nightly_audit": (CronTrigger.from_crontab(s.nightly_audit_cron, timezone=s.tz),
                           f"cron '{s.nightly_audit_cron}' {s.tz}"),
@@ -132,6 +134,12 @@ async def _command_loop() -> None:
             log.exception("bad command %r", item)
 
 
+async def _warm_alerts() -> None:
+    """Poll once so the UI has data immediately, then correlate what the polls found."""
+    await asyncio.gather(*(run_job(j, trigger="startup") for j in ("aci_critical", "avi_critical", "grafana_critical")))
+    await run_job("incidents", trigger="startup")
+
+
 async def _warm_kb_and_audit() -> None:
     from sqlmodel import select
 
@@ -169,8 +177,7 @@ async def main() -> None:
     sched.start()
     log.info("scheduler started: %s", labels)
     # warm start: index docs and poll once so the UI has data immediately
-    for job_id in ("aci_critical", "avi_critical", "grafana_critical"):
-        spawn(run_job(job_id, trigger="startup"))
+    spawn(_warm_alerts())
     spawn(_warm_kb_and_audit())
     spawn(_command_loop())
     while True:

@@ -268,10 +268,29 @@ async def proactive_insights() -> str:
     return describe_findings(r, "insight") + f" Based on {plural(res['samples'], 'metric sample')}."
 
 
+async def incidents() -> str:
+    """Correlate open alerts into incidents here in the worker and store the result (handoff F14): the dashboard,
+    MCP and The Watcher read the stored pass instead of crawling APIC and Avi from the web process."""
+    from app.engine import correlate
+
+    r = rec()
+    async with session_scope() as s:
+        with r.timed("Correlate verified alerts", "shared nodes, objects, pools; APIC changes before each") as st:
+            result, ms = await correlate.refresh(s)
+            st["count"] = len(result)
+    linked = sum(1 for i in result if i.correlated)
+    r.stats.update(incidents=len(result), correlated=linked, ms=ms)
+    if not result:
+        return "No verified alerts open."
+    return (f"{plural(len(result), 'incident')} from the open alerts, {linked} linked "
+            f"(shared object or a change before it).")
+
+
 JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
     "aci_critical": (aci_critical, "ACI critical/major faults poller"),
     "avi_critical": (avi_critical, "Avi VS down/degraded poller"),
     "grafana_critical": (grafana_critical, "Grafana active alerts reconcile"),
+    "incidents": (incidents, "Incident correlation: which open alerts are one problem, and likely triggers"),
     "smb_index": (smb_index, "Document sync: shares, folders and Confluence on the Sources page (SHA-256)"),
     "nightly_audit": (nightly_audit, "Nightly infrastructure & drift audit"),
     "proactive_insights": (proactive_insights, "Proactive insights: recurring, trends, capacity, unplanned changes"),

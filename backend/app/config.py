@@ -203,6 +203,8 @@ class Settings(BaseSettings):
     # IPs in the fabric per pass. Keeps a busy controller from stalling the web process (handoff F14).
     correlation_cache_s: int = 90
     correlation_timeout_s: float = 15.0
+    # worker recomputes incidents this often (seconds); 0 = with the critical pollers (critical_poll_seconds)
+    correlation_refresh_s: int = 0
     correlation_max_endpoint_lookups: int = 200
 
     # Environment digest email via the on-prem Exchange SMTP relay. Off until digest_times is set.

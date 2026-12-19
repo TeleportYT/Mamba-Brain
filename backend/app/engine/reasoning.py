@@ -875,9 +875,9 @@ class Reasoner:
         return [self._add("live", f"Change review ({change[:60]})", change_review.render(imp), system="mamba")]
 
     async def add_incidents(self) -> list[Evidence]:
-        from app.engine.correlate import correlate
+        from app.engine.correlate import cached
 
-        incidents = await correlate(self.session, self.apic, self.avi)
+        incidents, _stale = await cached(self.session)  # the worker's stored pass (F14), live only without a worker
         if not incidents:
             return [self._add("live", "Correlated incidents", "no verified alerts open", system="mamba")]
         lines = []
