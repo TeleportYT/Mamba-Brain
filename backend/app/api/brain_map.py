@@ -123,12 +123,13 @@ def _connectors() -> list[dict[str, Any]]:
     from app.connectors.aci_apic import configured_sites
 
     s = get_settings()
-    host = lambda u: urlparse(u).hostname or u  # noqa: E731  (host only: no paths or credentials)
+    host = lambda u: (urlparse(u).hostname or u) if u else "not configured"  # noqa: E731  (host only, no credentials)
     out = [{"kind": "aci", "name": f"APIC {name}", "host": host(url), "job": "aci_critical"}
            for name, url in configured_sites()]
     out.append({"kind": "avi", "name": "Avi Controller", "host": host(s.avi_url), "job": "avi_critical"})
     out.append({"kind": "grafana", "name": "Grafana", "host": host(s.grafana_url), "job": ""})
-    out.append({"kind": "smb", "name": f"Docs share {s.smb_share}", "host": s.smb_server, "job": "smb_index"})
+    out.append({"kind": "smb", "name": f"Docs share {s.smb_share}", "host": s.smb_server or "not configured",
+                "job": "smb_index"})
     return out
 
 

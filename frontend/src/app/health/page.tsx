@@ -7,7 +7,8 @@ import { api, getToken, type BrainStatus, type HealthRow, type HealthStatus, typ
 import { AppHeader } from "@/components/AppHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 const GROUPS: { key: HealthRow["group"]; title: string; blurb: string }[] = [
   { key: "platform", title: "Platform", blurb: "The parts Mamba runs on." },
@@ -71,7 +72,7 @@ export default function HealthPage() {
             <Link href="/" className="text-muted transition-colors hover:text-text">Mission Control</Link>
             <ChevronRight size={13} className="text-muted" />
             <span>Health</span>
-            {h && <span className="ms-auto text-muted">Version {h.version} · checked {timeAgo(h.checked_at)}</span>}
+            {h && <span className="ms-auto text-muted">Version {h.version} · checked <Ago iso={h.checked_at} /></span>}
             <button type="button" onClick={() => void load()} title="Check again" className="text-muted hover:text-text"><RefreshCw size={14} /></button>
           </div>
 
@@ -119,7 +120,7 @@ export default function HealthPage() {
                     <CardTitle>Full self-check</CardTitle>
                     <p className="text-[12.5px] text-muted">
                       Signs in to every system with its read-only login, proves each login cannot write, and asks the AI API a question.
-                      Takes up to a minute. {h.selfcheck ? `Last run ${timeAgo(h.selfcheck.finished_at)} by ${h.selfcheck.by}.` : "Not run yet."}
+                      Takes up to a minute. {h.selfcheck ? <>Last run <Ago iso={h.selfcheck.finished_at} /> by {h.selfcheck.by}.</> : "Not run yet."}
                     </p>
                   </div>
                   {admin && (

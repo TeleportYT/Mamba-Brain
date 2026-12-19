@@ -4,8 +4,10 @@ import { Check, ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { api, type ReviewItem, type ReviewList, type SourceRow } from "@/lib/api";
 import { textDir } from "@/lib/bidi";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { errText, input, plural } from "./common";
+import { toastError } from "@/lib/toast";
+import { Ago } from "@/components/ui/ago";
 
 type Status = "pending" | "approved" | "rejected";
 
@@ -115,7 +117,7 @@ function Row({ i, status, selected, canDecide, open, busy, onSelect, onOpen, onD
   onSelect: () => void; onOpen: () => void; onDecide: (d: "approve" | "reject") => void;
 }) {
   const [full, setFull] = useState<ReviewItem | null>(null);
-  useEffect(() => { if (open && !full) api.reviewItem(i.id).then(setFull).catch(() => {}); }, [open, full, i.id]);
+  useEffect(() => { if (open && !full) api.reviewItem(i.id).then(setFull).catch(toastError("Could not load this item")); }, [open, full, i.id]);
   const folder = i.rel.includes("/") ? i.rel.slice(0, i.rel.lastIndexOf("/")) : "";
   return (
     <li className={cn("border-t border-edge first:border-t-0", selected && "bg-accent/5")}>
@@ -132,7 +134,7 @@ function Row({ i, status, selected, canDecide, open, busy, onSelect, onOpen, onD
             {i.pages > 0 && <span>{plural(i.pages, "page")}</span>}
             {folder && <span className="font-mono wrap-break-word">{folder}/</span>}
             {i.size_bytes != null && <span>{fmtSize(i.size_bytes)}</span>}
-            <span>{status === "pending" ? `seen ${timeAgo(i.first_seen)}` : `${status} by ${i.decided_by || "?"} ${timeAgo(i.decided_at)}`}</span>
+            <span>{status === "pending" ? <>seen <Ago iso={i.first_seen} /></> : <>{status} by {i.decided_by || "?"} <Ago iso={i.decided_at} /></>}</span>
             {i.note && <span className="italic">“{i.note}”</span>}
           </p>
         </div>
@@ -146,7 +148,7 @@ function Row({ i, status, selected, canDecide, open, busy, onSelect, onOpen, onD
       {open && (
         <div className="space-y-2 border-t border-edge bg-bg px-3 py-2.5 text-[12.5px]" style={{ paddingInlineStart: canDecide ? 60 : 36 }}>
           <p className="break-all font-mono text-[11.5px] text-muted">{i.path}</p>
-          {full?.learned_version && <p className="text-text/80">The version approved before ({timeAgo(full.learned_version.indexed_at)}) stays in use until this one is decided.</p>}
+          {full?.learned_version && <p className="text-text/80">The version approved before (<Ago iso={full.learned_version.indexed_at} />) stays in use until this one is decided.</p>}
           <Preview text={(full ?? i).preview} />
           <p className="text-[11.5px] text-muted">The first part of the text as The Watcher would read it, with passwords and keys blanked. {i.sections > 0 && `${plural(i.sections, "section")} in all.`}</p>
         </div>

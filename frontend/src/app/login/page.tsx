@@ -13,7 +13,9 @@ export default function LoginPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [demo, setDemo] = useState(false);
-  useEffect(() => { api.health().then((h) => setDemo(!!h.demo_mode)).catch(() => {}); }, []);
+  const [down, setDown] = useState(false);
+  // the health check also tells us when the server can't be reached: say so before anyone types a password
+  useEffect(() => { api.health().then((h) => { setDemo(!!h.demo_mode); setDown(false); }).catch(() => setDown(true)); }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -49,13 +51,19 @@ export default function LoginPage() {
             <code> docker compose up -d</code>.
           </p>
         )}
+        {down && (
+          <p role="status" className="rounded-md border border-warn/40 bg-warn/10 p-2 text-xs text-text">
+            The Mamba server is not answering, so sign-in will fail. Check that the stack is up
+            (<code>docker compose ps</code>) and try again in a minute.
+          </p>
+        )}
         <input value={u} onChange={(e) => setU(e.target.value)} placeholder="username (CORP\\user or UPN)" autoComplete="username"
                className="h-9 w-full rounded-md border border-edge bg-bg px-3 text-sm outline-none focus:border-accent" />
         <input value={p} onChange={(e) => setP(e.target.value)} type="password" placeholder="password" autoComplete="current-password"
                className="h-9 w-full rounded-md border border-edge bg-bg px-3 text-sm outline-none focus:border-accent" />
         {err && <p className="text-xs text-crit">{err}</p>}
         <Button className="w-full" disabled={busy || !u || !p}><Lock size={12} />Sign in</Button>
-        <p className="text-center text-[10px] text-muted">Demo mode: any username, password <code>mamba</code>; usernames starting with &quot;admin&quot; get the admin role.</p>
+        {demo && <p className="text-center text-[10px] text-muted">Demo mode: any username, password <code>mamba</code>; usernames starting with &quot;admin&quot; get the admin role.</p>}
       </form>
     </main>
   );

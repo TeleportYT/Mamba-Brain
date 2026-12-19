@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, ApiError, type TeamSchedule, type TeamScheduleIn } from "@/lib/api";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { JobRuns } from "@/components/JobRuns";
+import { Ago } from "@/components/ui/ago";
 
 type When = "every" | "daily" | "cron";
 const DAYS: [string, string][] = [["0-4", "Sun–Thu"], ["*", "Every day"], ["0-6", "Sun–Sat"], ["1-5", "Mon–Fri"]];
@@ -60,7 +61,7 @@ export function TeamSchedules({ isAdmin, tick }: { isAdmin: boolean; tick: numbe
               <span className="ml-auto font-mono text-[10px] text-muted">{s.schedule}</span>
             </div>
             <div className="mt-1 grid grid-cols-3 gap-2 font-mono text-[10px] text-muted">
-              <span>last: {timeAgo(s.last_run)}</span>
+              <span>last: <Ago iso={s.last_run} /></span>
               <span>next: {s.next_run ? new Date(s.next_run).toLocaleString() : "—"}</span>
               <span className={cn("wrap-break-word", s.last_attention && "text-crit")} title={s.last_status}>{s.last_status || "—"}</span>
             </div>

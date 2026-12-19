@@ -163,6 +163,12 @@ for l in apic:DC1 apic:DC2 avi grafana ai-api; do
   grep -Eq "PASS +$l +DNS, TCP [0-9]+ and TLS" "$OUT/preflight.txt" || { echo "preflight probe failed for $l"; exit 1; }
 done
 
+if [[ -n "${E2E_UI_SMOKE_DIR:-}" ]]; then  # a folder with playwright installed (see ci.yml)
+  echo "==> UI smoke: every page at 1366x768 and 1680x1000, no console errors, no failed API calls"
+  cp ci/ui-smoke.mjs "$E2E_UI_SMOKE_DIR/"
+  (cd "$E2E_UI_SMOKE_DIR" && BASE="https://localhost:$HTTPS_PORT" OUT="$OUT" node ui-smoke.mjs)
+fi
+
 echo "==> read-only proof: the simulator must have seen zero write attempts"
 STATS=$(curl -sS -k --noproxy '*' https://127.0.0.1:8443/sim/stats)
 echo "$STATS" | tee "$OUT/sim-stats.json"

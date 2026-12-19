@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -49,7 +50,7 @@ class Settings(BaseSettings):
 
     # LLM (OpenAI-compatible, served on-prem by vLLM / Ollama / llama.cpp / TGI)
     llm_provider: str = "stub"  # openai_compat | stub
-    llm_base_url: str = "https://ai.dc.local/v1"
+    llm_base_url: str = ""
     llm_model: str = "z-ai/glm-5.3-flash"
     # Optional second model for short background jobs (premise extraction, summaries). On a LiteLLM
     # proxy both are just its model aliases, e.g. MAMBA_LLM_MODEL=glm, MAMBA_LLM_FAST_MODEL=qwen.
@@ -108,7 +109,7 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
 
     # Infrastructure endpoints
-    apic_url: str = "https://apic.dc.local"
+    apic_url: str = ""
     # Several APIC clusters (ACI sites): "DC1=https://apic-dc1.dc.local,DC2=https://apic-dc2.dc.local".
     # Empty = the single apic_url, reported as site apic_site_name.
     apic_sites: str = ""
@@ -120,7 +121,7 @@ class Settings(BaseSettings):
     apic_max_concurrent: int = 3
     apic_cache_s: float = 20.0
     apic_verify_tls: bool = True
-    avi_url: str = "https://avi-controller.dc.local"
+    avi_url: str = ""
     avi_api_version: str = "22.1.6"
     avi_tenant: str = "*"
     avi_verify_tls: bool = True
@@ -147,9 +148,9 @@ class Settings(BaseSettings):
     # Skills: folders of <name>/SKILL.md instruction packs The Watcher can load (see app/skills.py). Comma list;
     # the first folder wins when two hold the same skill name.
     skills_dirs: str = "/app/skills.d,/knowledge-pack/skills"
-    grafana_url: str = "https://grafana.dc.local"
+    grafana_url: str = ""
     grafana_verify_tls: bool = True
-    smb_server: str = "fileserver.dc.local"
+    smb_server: str = ""
     smb_share: str = "NetEng"
     smb_paths: str = "Standards,HLD,Runbooks"
     # The offline vendor/standards knowledge pack (Mamba-Knowledge repo), shipped in the bundle and mounted
@@ -179,15 +180,15 @@ class Settings(BaseSettings):
     live_versions_ttl_s: int = 1800
 
     # Active Directory
-    ldap_url: str = "ldaps://dc01.corp.local:636"
-    ldap_base_dn: str = "DC=corp,DC=local"
-    ldap_user_domain: str = "CORP"
+    ldap_url: str = ""
+    ldap_base_dn: str = ""
+    ldap_user_domain: str = ""
     # Optional: bind as sam@<suffix> (UPN) instead of DOMAIN\\sam, e.g. "corp.local".
     ldap_upn_suffix: str = ""
     # Access levels by AD group. Each takes one or more groups separated by ';' (a CN or a full DN).
     # Highest level wins; anyone in none of them is refused. More rules can be added on the Access page.
-    ldap_admin_group: str = "Mamba-Admins"
-    ldap_engineer_group: str = "Mamba-Engineers"
+    ldap_admin_group: str = ""
+    ldap_engineer_group: str = ""
     ldap_viewer_group: str = ""
     jwt_ttl_minutes: int = 12 * 60
 
@@ -203,6 +204,8 @@ class Settings(BaseSettings):
     # IPs in the fabric per pass. Keeps a busy controller from stalling the web process (handoff F14).
     correlation_cache_s: int = 90
     correlation_timeout_s: float = 15.0
+    # worker recomputes incidents this often (seconds); 0 = with the critical pollers (critical_poll_seconds)
+    correlation_refresh_s: int = 0
     correlation_max_endpoint_lookups: int = 200
 
     # Environment digest email via the on-prem Exchange SMTP relay. Off until digest_times is set.
@@ -314,6 +317,9 @@ class SecretStore:
         self.ttl_s = ttl_s
         self._client = None
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._lock = threading.RLock()
+        self._refreshing: set[str] = set()
+        self._missing: dict[str, tuple[float, Exception]] = {}
 
     @property
     def available(self) -> bool:
@@ -322,7 +328,7 @@ class SecretStore:
     def _login(self):
         import hvac
 
-        client = hvac.Client(url=self.addr)
+        client = hvac.Client(url=self.addr, timeout=5)  # a down vault must not stall a caller for 30 s
         role_id = (self.approle_dir / "role_id").read_text().strip()
         secret_id = (self.approle_dir / "secret_id").read_text().strip()
         client.auth.approle.login(role_id=role_id, secret_id=secret_id)
@@ -330,19 +336,69 @@ class SecretStore:
         return client
 
     def read(self, name: str) -> dict[str, Any]:
+        """Cached. A stale entry is returned at once and refreshed in a background thread, so callers on the
+        event loop only wait for OpenBao the first time a secret is read (see `aread` and `warm`)."""
         now = time.time()
         hit = self._cache.get(name)
         if hit and now - hit[0] < self.ttl_s:
             return hit[1]
         if not self.available:
             return {}
-        client = self._client if self._client and self._client.is_authenticated() else self._login()
-        resp = client.secrets.kv.v2.read_secret_version(
-            path=f"{self.PREFIX}/{name}", mount_point=self.MOUNT, raise_on_deleted_version=True
-        )
+        if hit:
+            self._refresh_later(name)
+            return hit[1]
+        miss = self._missing.get(name)
+        if miss and now - miss[0] < self.ttl_s:
+            raise miss[1]  # nothing stored there a moment ago (InvalidPath): don't ask OpenBao again yet
+        return self._fetch(name)
+
+    def _fetch(self, name: str) -> dict[str, Any]:
+        with self._lock:  # one login at a time across threads
+            client = self._client if self._client and self._client.is_authenticated() else self._login()
+        try:
+            resp = client.secrets.kv.v2.read_secret_version(
+                path=f"{self.PREFIX}/{name}", mount_point=self.MOUNT, raise_on_deleted_version=True
+            )
+        except Exception as exc:
+            if type(exc).__name__ == "InvalidPath":
+                self._missing[name] = (time.time(), exc)
+            raise
         data = resp["data"]["data"]
-        self._cache[name] = (now, data)
+        self._cache[name] = (time.time(), data)
+        self._missing.pop(name, None)
         return data
+
+    def _refresh_later(self, name: str) -> None:
+        with self._lock:
+            if name in self._refreshing:
+                return
+            self._refreshing.add(name)
+
+        def run() -> None:
+            try:
+                self._fetch(name)
+            except Exception as exc:  # vault sealed or down: keep serving the last value, Health shows why
+                log.warning("OpenBao refresh of %s failed: %s", name, type(exc).__name__)
+            finally:
+                with self._lock:
+                    self._refreshing.discard(name)
+
+        threading.Thread(target=run, name=f"bao-refresh-{name}", daemon=True).start()
+
+    async def aread(self, name: str) -> dict[str, Any]:
+        """`read` for async code: a cache miss waits for OpenBao in a thread, never on the event loop."""
+        hit, miss = self._cache.get(name), self._missing.get(name)
+        if hit or not self.available or (miss and time.time() - miss[0] < self.ttl_s):
+            return self.read(name)
+        return await asyncio.to_thread(self.read, name)
+
+    async def warm(self, names: list[str]) -> None:
+        """Read these into the cache off the event loop (startup), ignoring paths that hold nothing."""
+        for n in dict.fromkeys(names):
+            try:
+                await self.aread(n)
+            except Exception as exc:  # InvalidPath = nothing stored there (remembered for ttl_s)
+                log.debug("OpenBao warm %s: %s", n, type(exc).__name__)
 
     def write(self, name: str, data: dict[str, Any]) -> None:
         """Only secret/mamba/sites/* is writable by the backend's policy (Sites page logins)."""
@@ -354,6 +410,7 @@ class SecretStore:
         client.secrets.kv.v2.create_or_update_secret(path=f"{self.PREFIX}/{name}", secret=data,
                                                      mount_point=self.MOUNT)
         self._cache.pop(name, None)
+        self._missing.pop(name, None)
 
     def get(self, name: str, key: str, default: Any = None) -> Any:
         try:

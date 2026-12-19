@@ -1,11 +1,13 @@
 "use client";
 import { useState } from "react";
-import { BadgeCheck, ChevronDown, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
+import { BadgeCheck, CalendarClock, ChevronDown, GitCommitVertical, History, Link2, Network, Scale, Activity, ShieldCheck } from "lucide-react";
 import { SevCounts, SevPill, sevKey, sevSurface, sevTotals, sevVar, type Sev } from "@/components/ui/severity";
-import type { Alert, Incident, IncidentTrigger, Totals } from "@/lib/api";
+import type { Alert, Incident, IncidentTrigger, MaintenanceRow, SourceReadRow, Totals } from "@/lib/api";
+import { AckControls, MaintenanceDialog, SourceStrip, TakenLine } from "@/components/AlertTaken";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { FEED_LOADING, FeedNotice, type Feed } from "@/components/ui/feed";
+import { Ago } from "@/components/ui/ago";
 
 const SRC = {
   aci: { icon: Network, label: "ACI" },
@@ -35,9 +37,22 @@ function buildRows(alerts: Alert[], incidents: Incident[]): Row[] {
   return rows.sort((x, y) => x.rank - y.rank || (x.kind === "incident" ? 0 : 1) - (y.kind === "incident" ? 0 : 1) || y.at.localeCompare(x.at));
 }
 
-export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed = FEED_LOADING }: { alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[]; totals?: Totals; feed?: Feed }) {
+const taken = (a: Alert) => !!(a.ack || a.maintenance);
+
+export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed = FEED_LOADING, sources = [], maintenance = [], me = "", onChanged = () => {} }: {
+  alerts: Alert[]; counts: Record<string, number>; incidents?: Incident[]; totals?: Totals; feed?: Feed;
+  sources?: SourceReadRow[]; maintenance?: MaintenanceRow[]; me?: string; onChanged?: () => void;
+}) {
   const [filter, setFilter] = useState<Sev | null>(null);
-  const all = buildRows(alerts, incidents);
+  const [showTaken, setShowTaken] = useState(false);
+  const [mwOpen, setMwOpen] = useState(false);
+  const [mwPreset, setMwPreset] = useState<{ source?: string; site?: string; match?: string } | null>(null);
+  // N2: alerts the team already took (acknowledged / in maintenance) are listed apart, greyed
+  const quiet = alerts.filter(taken);
+  const all = buildRows(alerts.filter((a) => !taken(a)), incidents);
+  const unread = sources.filter((s) => s.state === "failing");
+  const activeMw = maintenance.filter((w) => w.state === "active").length;
+  const planMw = (preset: { source?: string; site?: string; match?: string } | null) => { setMwPreset(preset); setMwOpen(true); };
   const rows = filter ? all.filter((r) => (r.kind === "alert" ? [r.alert] : r.members).some((a) => sevKey(a.severity) === filter)) : all;
   const bySev = sevTotals(alerts.map((a) => a.severity), totals?.bySev);
   const more = (totals?.total ?? 0) > alerts.length;
@@ -53,26 +68,56 @@ export function CriticalEnvPanel({ alerts, counts, incidents = [], totals, feed 
             <span title="Flapping alerts suppressed before they reach this list">{counts.suppressed ?? 0} flaps suppressed</span>
           </span>
         </div>
+        <div className="flex w-full items-start gap-3">
+          <SourceStrip rows={sources} />
+          <button type="button" onClick={() => planMw(null)} className="ms-auto inline-flex shrink-0 items-center gap-1 text-[12px] text-muted hover:text-text"
+                  title="Planned work: its alerts are shown greyed instead of as new criticals">
+            <CalendarClock size={12} />{activeMw > 0 ? `Maintenance (${activeMw} active)` : "Maintenance"}
+          </button>
+        </div>
         <SevCounts counts={bySev} active={filter} onToggle={setFilter} />
       </CardHeader>
       <CardContent className="flex-1 space-y-2 overflow-y-auto">
         <FeedNotice feed={feed} what="alerts" hasRows={all.length > 0} />
         {all.length === 0 && feed.state === "ok" && (
           <div className="flex flex-col items-center gap-2 py-16 text-center text-muted">
-            <ShieldCheck className="text-ok" />
-            <p className="text-xs">No verified critical alerts.</p>
+            <ShieldCheck className={unread.length ? "text-muted" : "text-ok"} />
+            <p className="text-xs">{quiet.length ? "No new verified critical alerts." : "No verified critical alerts."}</p>
+            {unread.length > 0 && (
+              <p className="max-w-[34ch] text-[12px] text-crit">
+                Not an all clear for {unread.map((s) => s.label).join(", ")}: {unread.length === 1 ? "it was" : "they were"} not read.
+              </p>
+            )}
             <p className="text-[11px]">{counts.pending ?? 0} pending verification</p>
           </div>
         )}
         {rows.map((r) => r.kind === "alert"
-          ? <AlertCard key={`a${r.alert.id}`} a={r.alert} />
-          : <IncidentGroup key={`i${r.members[0].id}`} inc={r.inc} members={r.members} />)}
+          ? <AlertCard key={`a${r.alert.id}`} a={r.alert} me={me} onChanged={onChanged} onMaintenance={planMw} />
+          : <IncidentGroup key={`i${r.members[0].id}`} inc={r.inc} members={r.members} me={me} onChanged={onChanged} onMaintenance={planMw} />)}
+        {quiet.length > 0 && (
+          <div className="pt-1">
+            <button type="button" onClick={() => setShowTaken(!showTaken)} aria-expanded={showTaken}
+                    className="flex w-full items-center gap-1.5 py-1 text-[12px] text-muted hover:text-text">
+              <ChevronDown size={13} className={cn("transition-transform", showTaken && "rotate-180")} />
+              Already taken: {quiet.length} acknowledged or in maintenance
+            </button>
+            {showTaken && (
+              <div className="space-y-2 opacity-75">
+                {quiet.map((a) => <AlertCard key={`q${a.id}`} a={a} me={me} onChanged={onChanged} onMaintenance={planMw} />)}
+              </div>
+            )}
+          </div>
+        )}
       </CardContent>
+      <MaintenanceDialog open={mwOpen} onOpenChange={setMwOpen} windows={maintenance} preset={mwPreset} onChanged={onChanged}
+                         sites={[...new Set(sources.filter((s) => s.site && s.kind !== "grafana").map((s) => s.site))]} />
     </Card>
   );
 }
 
-function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
+type Actions = { me: string; onChanged: () => void; onMaintenance: (p: { source?: string; site?: string; match?: string }) => void };
+
+function IncidentGroup({ inc, members, ...act }: { inc: Incident; members: Alert[] } & Actions) {
   const [open, setOpen] = useState(false);
   const top = members[0].severity;
   return (
@@ -81,7 +126,7 @@ function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
               className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2.5 text-start">
         <Link2 size={13} className="text-muted" />
         <span className="text-[13.5px] font-semibold">Linked incident</span>
-        <span className="text-[12px] text-muted">{members.length} alert{members.length === 1 ? "" : "s"} · {timeAgo(inc.started)}</span>
+        <span className="text-[12px] text-muted">{members.length} alert{members.length === 1 ? "" : "s"} · <Ago iso={inc.started} /></span>
         <span className="ms-auto flex shrink-0 items-center gap-1.5">
           <SevPill severity={top} />
           <ChevronDown size={14} className={cn("text-muted transition-transform", open && "rotate-180")} />
@@ -100,7 +145,7 @@ function IncidentGroup({ inc, members }: { inc: Incident; members: Alert[] }) {
         </div>
       )}
       <div className="space-y-1.5 px-2 pb-2">
-        {members.map((a) => <AlertCard key={a.id} a={a} nested />)}
+        {members.map((a) => <AlertCard key={a.id} a={a} nested {...act} />)}
       </div>
     </div>
   );
@@ -124,7 +169,13 @@ function TriggerLine({ t }: { t: IncidentTrigger }) {
   );
 }
 
-function AlertCard({ a, nested = false }: { a: Alert; nested?: boolean }) {
+/** The node of a DN ("node-201") or the object itself, so a maintenance window covers the right thing. */
+function objectKey(a: Alert): string {
+  const m = /node-\d+/.exec(a.object_dn);
+  return m ? m[0] : a.object_dn.split("/").pop() ?? a.object_dn;
+}
+
+function AlertCard({ a, nested = false, me, onChanged, onMaintenance }: { a: Alert; nested?: boolean } & Actions) {
   const [open, setOpen] = useState(false);
   const S = SRC[a.source] ?? SRC.aci;
   const src = S.label === "ACI" ? "APIC" : S.label[0] + S.label.slice(1).toLowerCase();
@@ -141,12 +192,14 @@ function AlertCard({ a, nested = false }: { a: Alert; nested?: boolean }) {
             : <SevPill severity={a.severity} />}
         </span>
         <span className="mt-1 flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted">
-          <S.icon size={12} />{src}<span>·</span><span title={`first seen ${a.first_seen}`}>{timeAgo(a.first_seen)}</span>
+          <S.icon size={12} />{src}<span>·</span><span title={`first seen ${a.first_seen}`}><Ago iso={a.first_seen} /></span>
           {seen && <><span>·</span><History size={11} /><span title="Seen this before">seen {seen.times}×</span></>}
+          {a.ack && <><span>·</span><span title={`Acknowledged by ${a.ack.by}`}>owned by {a.ack.owner}</span></>}
           <span className="ms-auto inline-flex items-center gap-0.5 text-[11.5px]">
             {open ? "Less" : "Details"}<ChevronDown size={13} className={cn("transition-transform", open && "rotate-180")} />
           </span>
         </span>
+        {(a.ack || a.maintenance) && <span className="block"><TakenLine a={a} /></span>}
       </button>
       {open && (
         <div className="space-y-1.5 border-t border-edge/70 ps-4 pe-3 pt-2 pb-3">
@@ -158,8 +211,18 @@ function AlertCard({ a, nested = false }: { a: Alert; nested?: boolean }) {
             </p>
           )}
           {seen && <SeenBeforeLine s={seen} />}
-          <a href={`/tac?source=alert&ref=${a.id}`} className="inline-block text-[11.5px] text-muted hover:text-text"
-             title="Make a sanitized report of this alert for vendor support">Make a TAC report</a>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <AckControls a={a} me={me} onChanged={onChanged} />
+            {!a.maintenance && (
+              <button type="button" className="inline-flex items-center gap-1 text-[11.5px] text-muted hover:text-text"
+                      title="Planned work on this object: plan a maintenance window for it"
+                      onClick={() => onMaintenance({ source: a.source, site: String(a.raw?.site ?? ""), match: objectKey(a) })}>
+                <CalendarClock size={12} />Maintenance…
+              </button>
+            )}
+            <a href={`/tac?source=alert&ref=${a.id}`} className="inline-block text-[11.5px] text-muted hover:text-text"
+               title="Make a sanitized report of this alert for vendor support">Make a TAC report</a>
+          </div>
         </div>
       )}
     </div>
@@ -173,7 +236,7 @@ function SeenBeforeLine({ s }: { s: NonNullable<Alert["seen_before"]>[number] })
     <p className="flex items-start gap-1 rounded border border-edge-2 bg-panel px-2 py-1 text-[11.5px] leading-snug text-text/75"
        title={`${s.why}\n${s.title} on ${s.object_dn}\nlast cleared ${s.resolved_at} after ${s.duration_min} min\n${s.fixes.join("\n")}`}>
       <History size={11} className="mt-px shrink-0" />
-      <span className="">Seen before {s.times}× · last {timeAgo(s.resolved_at)} · {fix}</span>
+      <span className="">Seen before {s.times}× · last <Ago iso={s.resolved_at} /> · {fix}</span>
     </p>
   );
 }

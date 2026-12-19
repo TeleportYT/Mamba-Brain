@@ -66,7 +66,7 @@ jobs:
           B="$PWD/dist/mamba-brain-$V-offline"; D="$RUNNER_TEMP/mamba"
           sudo "$B/install.sh" --dir "$D"                    # first run: loads images, creates .env, stops
           grep -qx "MAMBA_VERSION=$V" "$D/.env" || { echo "install.sh did not set MAMBA_VERSION=$V"; exit 1; }
-          printf 'MAMBA_HOSTNAME=mamba.lab\nMAMBA_HTTPS_PORT=9443\nMAMBA_HTTP_PORT=9080\n' | sudo tee -a "$D/.env" >/dev/null
+          printf 'MAMBA_HOSTNAME=mamba.lab\nMAMBA_HTTPS_PORT=9443\nMAMBA_HTTP_PORT=9080\nMAMBA_DEMO_MODE=true\n' | sudo tee -a "$D/.env" >/dev/null
           # --force: the example hostnames in .env.example don't resolve here, so the preflight fails as expected
           sudo "$B/install.sh" --dir "$D" --force
           curl -skf https://127.0.0.1:9443/api/health

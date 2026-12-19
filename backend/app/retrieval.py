@@ -68,6 +68,9 @@ async def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--set", default="demo", help="demo | pack | path/to/set.json")
     ap.add_argument("--index", action="append", default=[], metavar="DIR",
                     help="index this folder first (repeatable); a folder with SHA256SUMS.txt is read as a pack")
+    ap.add_argument("--min", type=int, default=None, metavar="N",
+                    help="pass when at least N queries find their document (default: all of them)")
+    ap.add_argument("--summary", metavar="FILE", help="append a one-line score to this Markdown file (CI summary)")
     a = ap.parse_args(argv)
     spec = load(a.set)
     await init_db()
@@ -82,9 +85,19 @@ async def main(argv: list[str] | None = None) -> int:
         res = await run(spec, s)
     for r in res:
         print(f"{'PASS' if r.ok else 'FAIL'}  rank {r.rank or '-':>2} {r.via:<8}  {r.query}  ->  {r.expect}")
+    from app.ingestion.embedder import get_embedder
+
+    used = get_embedder().name
+    if get_settings().embedder != "hash" and used == "hash":
+        print(f"\nbge-m3 was configured but did not load (fell back to the hash embedder): not a {a.set} score")
+        return 2
     passed = sum(r.ok for r in res)
-    print(f"\n{passed}/{len(res)} queries found their document in the top {spec.get('top', 3)}")
-    return 0 if passed == len(res) else 1
+    need = len(res) if a.min is None else a.min
+    print(f"\n{passed}/{len(res)} queries found their document in the top {spec.get('top', 3)} (need {need})")
+    if a.summary:
+        with open(a.summary, "a", encoding="utf-8") as f:
+            f.write(f"| {a.set} | {used} | {passed}/{len(res)} | {need} |\n")
+    return 0 if passed >= need else 1
 
 
 if __name__ == "__main__":

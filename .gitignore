@@ -27,3 +27,6 @@ models/*
 *.tsbuildinfo
 /llm-auth/*
 !/llm-auth/README.md
+# Redis dumps from local dev runs (M10)
+dump.rdb
+backups/

@@ -70,6 +70,27 @@ jobs:
           du -sh /tmp/docling-models
           HF_HUB_OFFLINE=1 MAMBA_DOCLING_MODELS=/tmp/docling-models pytest -q tests/test_docling.py tests/test_parsers.py -rs
           HF_HUB_OFFLINE=1 MAMBA_DOCLING_MODELS=/tmp/docling-models python -m app.ingestion.docling_parser --status
+      - uses: actions/cache@v4
+        with: { path: /tmp/bge-m3, key: bge-m3-v1 }
+      - name: download bge-m3 (the same files build-bundle.sh ships in models/bge-m3)
+        run: |
+          [ -f /tmp/bge-m3/config.json ] || python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download("BAAI/bge-m3", local_dir="/tmp/bge-m3",
+                            allow_patterns=["*.json", "*.txt", "*.model", "pytorch_model.bin", "*.safetensors",
+                                            "1_Pooling/*", "sentencepiece*"],
+                            ignore_patterns=["onnx/*", "imgs/*", "colbert_linear.pt", "sparse_linear.pt"])
+          PY
+      - name: retrieval score with the real bge-m3 model (and the hash embedder for comparison)
+        env: { HF_HUB_OFFLINE: "1", MAMBA_DEMO_MODE: "true", MAMBA_EMBEDDER_PATH: /tmp/bge-m3 }
+        run: |
+          S="$GITHUB_STEP_SUMMARY"
+          printf '### Retrieval golden sets (top 3)\n\n| set | embedder | found | needed |\n|---|---|---|---|\n' >> "$S"
+          IDX="--index sample_docs --index tests/fixtures/knowledge-pack"
+          run() { rm -f /tmp/rt.db; MAMBA_DATABASE_URL=sqlite+aiosqlite:////tmp/rt.db python -m app.retrieval $IDX --summary "$S" "$@"; }
+          MAMBA_EMBEDDER=hash run --set semantic --min 0
+          MAMBA_EMBEDDER=bge-m3 run --set demo
+          MAMBA_EMBEDDER=bge-m3 run --set semantic --min 8   # first real score 9/9 (hash: 5/9)
 
   # Real Active Directory login (LDAPS and StartTLS, nested groups) against a Samba AD DC.
   ad-login:
@@ -139,8 +160,12 @@ jobs:
         run: |
           docker compose -f docker-compose.yml build backend frontend
           docker compose -f docker-compose.yml config --images | grep -v '^mamba-brain/' | xargs -n1 docker pull -q
-      - name: end-to-end
-        run: ci/e2e.sh
+      - name: browser for the UI smoke test
+        run: |
+          mkdir -p /tmp/ui-smoke && cd /tmp/ui-smoke && npm init -y >/dev/null
+          npm i --no-audit --no-fund playwright@1 >/dev/null && npx playwright install --with-deps chromium >/dev/null
+      - name: end-to-end (with the UI smoke test)
+        run: E2E_UI_SMOKE_DIR=/tmp/ui-smoke ci/e2e.sh
       - name: end-to-end, production-sized fabric (10k EPGs, 5k faults, 400 leaves)
         run: E2E_OUT=ci/out/large SIM_APIC_SCALE=large ci/e2e.sh
       - if: always()

@@ -6,7 +6,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { KindBadge, SOURCE } from "@/components/LearnedPanel";
-import { timeAgo } from "@/lib/utils";
+import { Ago } from "@/components/ui/ago";
 
 export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boolean; onOpenChange: (b: boolean) => void; isAdmin: boolean }) {
   const [items, setItems] = useState<MemoryProposal[]>([]);
@@ -33,7 +33,7 @@ export function MemoryReviewModal({ open, onOpenChange, isAdmin }: { open: boole
               <div className="mb-2 flex items-center gap-2 text-[11px] text-muted">
                 <span className="font-mono text-text/80">{p.submitted_by}</span>
                 <span>· {p.source_client || "client"}</span>
-                <span>· {timeAgo(p.created_at)}</span>
+                <span>· <Ago iso={p.created_at} /></span>
                 <span className="ml-auto flex flex-wrap justify-end gap-1">
                   {p.tags.filter((t) => t.startsWith("kind:")).map((t) => <KindBadge key={t} kind={t.slice(5)} />)}
                   {p.tags.filter((t) => t.startsWith("source:")).map((t) => (

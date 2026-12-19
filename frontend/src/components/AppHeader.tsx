@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  BookOpen, CalendarClock, ClipboardList, GitPullRequestArrow, Inbox, Laptop, LogOut, User as UserIcon,
+  BookOpen, CalendarClock, ChevronDown, ClipboardList, GitPullRequestArrow, HeartPulse, Inbox, KeyRound, Laptop, LogOut, Server, User as UserIcon,
 } from "lucide-react";
 import { api, setToken, type BrainStatus, type SystemHealth, type User } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -83,8 +83,7 @@ export function AppHeader({ page, user, status, onOpen }: {
         <PageTab label="Brain" active={page === "brain"} onClick={() => router.push("/brain")} />
         <PageTab label="Sources" active={page === "sources"} count={status?.pending_review || undefined} onClick={() => router.push("/sources")} />
         <PageTab label="TAC reports" active={page === "tac"} onClick={() => router.push("/tac")} />
-        <PageTab label="Sites" active={page === "sites"} onClick={() => router.push("/sites")} />
-        <PageTab label="Access" active={page === "access"} onClick={() => router.push("/access")} />
+        <AdminMenu page={page} go={(href) => router.push(href)} />
       </nav>
 
       {/* panels that open over the page: what you do */}
@@ -129,6 +128,49 @@ export function AppHeader({ page, user, status, onOpen }: {
         </div>
       </div>
     </header>
+  );
+}
+
+const ADMIN = [
+  { page: "sites", href: "/sites", icon: Server, label: "Sites", hint: "APIC fabrics and Avi controllers" },
+  { page: "access", href: "/access", icon: KeyRound, label: "Access", hint: "Who can see, ask and change" },
+  { page: "health", href: "/health", icon: HeartPulse, label: "Health", hint: "Every part of Mamba, live" },
+] as const;
+
+/** U1: the set-up pages under one labelled menu instead of loose icons and tabs. */
+function AdminMenu({ page, go }: { page: string; go: (href: string) => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as HTMLElement).closest("[data-admin-menu]")) setOpen(false);
+    };
+    window.addEventListener("mousedown", close); window.addEventListener("keydown", close);
+    return () => { window.removeEventListener("mousedown", close); window.removeEventListener("keydown", close); };
+  }, [open]);
+  const here = ADMIN.find((a) => a.page === page);
+  return (
+    <div className="relative flex" data-admin-menu>
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}
+              aria-current={here ? "page" : undefined}
+              className={cn("relative flex items-center gap-1 px-2.5 text-[13.5px] transition-colors", here ? "text-text" : "text-muted hover:text-text")}>
+        Admin{here ? <span className="text-muted">: {here.label}</span> : null}
+        <ChevronDown size={13} className={cn("transition-transform", open && "rotate-180")} />
+        <span className={cn("absolute inset-x-2 -bottom-px h-0.5 rounded-full", here ? "bg-accent" : "bg-transparent")} />
+      </button>
+      {open && (
+        <div role="menu" className="absolute start-0 top-[calc(100%+4px)] z-50 w-64 rounded-md border border-edge-2 bg-panel-2 p-1 shadow-lg shadow-black/40">
+          {ADMIN.map((a) => (
+            <button key={a.page} type="button" role="menuitem" onClick={() => { setOpen(false); go(a.href); }}
+                    className={cn("flex w-full items-start gap-2.5 rounded px-2.5 py-2 text-start hover:bg-panel",
+                                  a.page === page ? "text-text" : "text-text/85")}>
+              <a.icon size={15} className="mt-0.5 shrink-0 text-muted" />
+              <span><span className="block text-[13px]">{a.label}</span><span className="block text-[12px] text-muted">{a.hint}</span></span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

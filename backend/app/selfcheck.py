@@ -160,6 +160,8 @@ async def check_llm():
     llm = get_llm()
     if llm.provider == "stub":
         return WARN, "MAMBA_LLM_PROVIDER=stub: answers are placeholders", {}
+    if not get_settings().llm_base_url:
+        return FAIL, "not configured: set MAMBA_LLM_BASE_URL (the LiteLLM proxy, with /v1) in .env", {}
     h = await llm.health()
     if not h["ok"]:
         return FAIL, f"server up but model '{llm.model}' not served; served: {h['models']}", h
@@ -275,6 +277,8 @@ async def check_grafana(g=None):
     s = get_settings()
     if s.demo_mode and g is None:
         return SKIP, "demo mode (fixtures)", {}
+    if g is None and not s.grafana_url:
+        return SKIP, "not configured (MAMBA_GRAFANA_URL is empty)", {}
     g = g or GrafanaClient.from_settings()
     try:
         alerts = await g.active_alerts()
@@ -398,6 +402,10 @@ async def check_ldap(user: str | None):
     s = get_settings()
     if s.effective_auth_mode == "demo":
         return WARN, "MAMBA_AUTH_MODE=demo: anyone can log in with the demo password", {}
+    if not s.ldap_url:
+        return FAIL, "not configured: set MAMBA_LDAP_URL (ldaps://<dc>:636) in .env, nobody can sign in", {}
+    if not (s.ldap_admin_group or "").strip():
+        return FAIL, "MAMBA_LDAP_ADMIN_GROUP is empty: nobody can be an admin (use an existing AD group)", {}
     ca = s.tls_verify()
     srv = Server(s.ldap_url, use_ssl=s.ldap_url.startswith("ldaps"), connect_timeout=5,
                  tls=Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=ca if isinstance(ca, str) else None))

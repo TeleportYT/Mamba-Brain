@@ -87,3 +87,48 @@ async def test_digest_lists_related_alerts_and_triggers(monkeypatch):
         r = await digest.run(s, deliver=False)
     assert "התראות קשורות ושינויים שאולי גרמו להן" in r["text"]
     assert "שינוי אפשרי: netops-dana modification uni/infra/hpaths-101_eth1_49" in r["text"]
+
+
+async def test_api_reads_the_workers_stored_pass_and_never_crawls(monkeypatch):
+    """M2 / handoff F14: with a worker alive, /api/incidents, MCP and The Watcher read the stored pass. A changed
+    alert set serves the stored pass flagged stale and asks the worker for a new one; nothing crawls live."""
+    from app.db import session_scope
+    from app.engine import correlate as corr
+    from app.jobs import incidents as incidents_job
+    from app.models import Alert, AlertSource, AlertState, Severity
+
+    corr.reset_cache()
+    async with session_scope() as s:
+        result, _ms = await corr.refresh(s)  # what the worker's job does
+        snap = await corr.snapshot(s)
+        assert snap is not None and not snap["stale"] and len(snap["incidents"]) == len(result)
+
+    async def no_crawl(*a, **k):
+        raise AssertionError("the web process must not crawl APIC/Avi")
+
+    nudges = []
+
+    async def nudge():
+        nudges.append(1)
+
+    async def alive():
+        return True
+
+    monkeypatch.setattr(corr, "correlate", no_crawl)
+    monkeypatch.setattr(corr, "_worker_alive", alive)
+    monkeypatch.setattr(corr, "_nudge_worker", nudge)
+    async with session_scope() as s:
+        got, stale = await corr.cached(s)
+        assert not stale and [i.anchors for i in got] == [i.anchors for i in result] and not nudges
+        a = Alert(fingerprint="m2-new", source=AlertSource.aci, severity=Severity.critical,
+                  state=AlertState.verified, title="new fault", object_dn="topology/pod-1/node-999/sys")
+        s.add(a)
+        await s.commit()
+        got, stale = await corr.cached(s)  # alerts changed: stored pass, flagged stale, worker asked
+        assert stale and len(got) == len(result) and nudges == [1]
+        await s.delete(a)
+        await s.commit()
+    monkeypatch.undo()
+    summary = await incidents_job()
+    assert "incident" in summary or "No verified alerts" in summary
+    corr.reset_cache()

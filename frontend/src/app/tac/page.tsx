@@ -11,9 +11,10 @@ import {
 } from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { useCanEdit, useRole, VIEWER_NOTE } from "@/lib/role";
 import { errText, input } from "@/components/sources/common";
+import { Ago } from "@/components/ui/ago";
 
 const SOURCES: { id: TacSource; label: string; hint: string; ref?: string }[] = [
   { id: "paste", label: "Paste text", hint: "Any report, answer, log excerpt or output." },
@@ -103,7 +104,7 @@ function TacPage() {
                       <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
                         <StatusPill s={r.status} />
                         {r.leak_count > 0 && <span className="text-crit">{r.leak_count} to fix</span>}
-                        <span>#{r.id}</span><span>{timeAgo(r.created_at)}</span>
+                        <span>#{r.id}</span><span><Ago iso={r.created_at} /></span>
                         {r.case_number && <span className="font-mono">{r.case_number}</span>}
                       </span>
                     </button>
@@ -253,7 +254,7 @@ function ReportView({ id, me, fourEyes, onChanged }: { id: number; me: User | nu
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold leading-snug" dir="auto">{r.safe_title || r.title}</h2>
             <p className="mt-0.5 text-[12px] text-muted" dir="auto">
-              On-prem title: {r.title} · #{r.id} by {r.created_by} {timeAgo(r.created_at)}
+              On-prem title: {r.title} · #{r.id} by {r.created_by} <Ago iso={r.created_at} />
               {r.style === "tac_case" && " · written up as a TAC case"}
             </p>
           </div>
@@ -267,7 +268,7 @@ function ReportView({ id, me, fourEyes, onChanged }: { id: number; me: User | nu
           <span className="text-muted">{r.masked} names and addresses masked</span>
           {r.secrets > 0 && <span className="text-muted">{r.secrets} secret{r.secrets > 1 ? "s" : ""} blanked</span>}
           {r.edited && <span className="text-major">Edited by hand</span>}
-          {r.approved_by && <span className="text-muted">Approved by {r.approved_by} {timeAgo(r.approved_at)}</span>}
+          {r.approved_by && <span className="text-muted">Approved by {r.approved_by} <Ago iso={r.approved_at} /></span>}
           {r.exports > 0 && <span className="text-muted">Downloaded {r.exports}× (last by {r.exported_by})</span>}
         </div>
         {canEdit && (
@@ -519,7 +520,7 @@ function RulesDialog({ onClose }: { onClose: () => void }) {
                     <li key={x.id} className="flex items-center gap-3 px-3 py-1.5">
                       <span className="font-mono" dir="auto">{x.text}</span>
                       <span className="text-muted">{x.action === "mask" ? `mask as ${x.kind}` : "never mask"}</span>
-                      <span className="ms-auto text-[12px] text-muted">{x.created_by} · {timeAgo(x.created_at)}</span>
+                      <span className="ms-auto text-[12px] text-muted">{x.created_by} · <Ago iso={x.created_at} /></span>
                       {admin && (
                         <button type="button" className="text-[12px] text-muted hover:text-crit"
                                 onClick={async () => { await api.removeTacTerm(x.id).catch((e) => setErr(errText(e))); await load(); }}>Remove</button>
