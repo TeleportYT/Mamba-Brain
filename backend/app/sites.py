@@ -190,6 +190,12 @@ async def _refresher(interval: float) -> None:
             await claude_import.refresh_skills()
         except Exception as exc:
             log.info("imported skills refresh failed: %s", exc)
+        try:  # the names the team confirmed on the network map, for search and answers in this process
+            from app.engine import topology
+
+            await topology.refresh_terms()
+        except Exception as exc:
+            log.info("network map refresh failed: %s", exc)
         await asyncio.sleep(interval)
 
 

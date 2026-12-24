@@ -450,6 +450,27 @@ has learned, by kind and source, who taught it, who approved it and **how many a
 unused or stale knowledge stands out. An admin takes an item out with `POST /api/knowledge/{id}/retire`, giving
 a reason that is kept for the record. Its tools grow the same way: new systems are added as integrations (above).
 
+## Network map
+
+The **Networks** page shows which sites, networks, VRFs and subnets The Watcher believes exist and what sits
+inside what. The `network_map` job looks every `MAMBA_NETWORK_MAP_MINUTES` (60), or at once with **Look again**.
+
+- **From APIC** (signed GETs only: `fvTenant`, `fvCtx`, `fvBD`, `fvRsCtx`, `fvSubnet`): each cluster is a site, a
+  tenant is a network, then its VRFs, and its bridge domains as subnets. `infra` and `mgmt` are left out. A site that
+  can't be read keeps what it had.
+- **From the learned documents**: folder labels, the glossary, table rows with site / VRF / subnet / VLAN columns,
+  device configs and names in the text. The knowledge pack is skipped, because its example names are not yours.
+- **From the model**: it reads `MAMBA_NETWORK_MAP_READ_PASSAGES` (20) new passages per run for names the patterns
+  miss. Only names that are really in the passage count. 0 turns this off.
+
+Admins say what is right: confirm, change the kind, move (drag, or **Move to**), rename, add other names and a note,
+merge two names of one thing, or mark something as not real. All of it is audited, and later looks never undo it.
+**Undo our changes** goes back to the guess. Everyone else can look.
+
+What it changes in the answers: confirmed sites, networks and VRFs join the glossary (so questions and searches by
+any of their names work, and TAC reports mask them), the prompt names the confirmed sites and networks, and the
+`network_map` tool (`get_network_map` over MCP) answers from the map, including what the team ruled out.
+
 ## Feedback on answers
 
 Every answer in the chat has a thumbs up and a thumbs down. A thumbs down can say why (wrong fact, missing

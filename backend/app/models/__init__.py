@@ -612,3 +612,36 @@ class MaintenanceWindow(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     cancelled: bool = False
 
+
+
+class TopoItem(SQLModel, table=True):
+    """One thing on the network map (Networks page): a site, a network, a VRF or a subnet The Watcher believes
+    exists, where it sits, and what the team said about it. See app/engine/topology.py."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    key: str = Field(index=True, unique=True)  # where it was found; never changes when the team edits the item
+    kind: str = Field(index=True)  # site | network | vrf | subnet
+    name: str = Field(index=True)
+    aliases: list[str] = Field(default_factory=list, sa_column=Column(JSON))
+    note: str = Field(default="", sa_column=Column(Text))
+    parent_id: int | None = Field(default=None, index=True)
+    state: str = Field(default="guess", index=True)  # guess | confirmed | rejected | merged
+    merged_into: int | None = None
+    origin: str = "docs"  # apic | docs | team
+    fixed: list[str] = Field(default_factory=list, sa_column=Column(JSON))  # fields a person set: kind, name, parent
+    guess: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # {kind, name, parent (a key)}
+    evidence: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    evidence_count: int = 0
+    detail: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # subnets, vlan, dn
+    seen: bool = True  # found by the last look
+    updated_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class TopoReading(SQLModel, table=True):
+    """What the model found in one passage for the network map, so each passage is read once."""
+
+    chunk_id: int = Field(primary_key=True)
+    claims: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
+    at: datetime = Field(default_factory=utcnow)

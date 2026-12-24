@@ -279,6 +279,10 @@ class ApicClient:
     async def bridge_domains(self) -> list[dict]:
         return _attrs(await self._class("fvBD"), "fvBD")
 
+    async def networks(self) -> dict[str, list[dict]]:
+        """Tenants, VRFs, bridge domains, the VRF of each bridge domain and the subnets (for the network map)."""
+        return {k: _attrs(await self._class(k), k) for k in ("fvTenant", "fvCtx", "fvBD", "fvRsCtx", "fvSubnet")}
+
     async def contracts(self) -> list[Contract]:
         raw = await self._class("vzBrCP", **{"rsp-subtree": "full", "rsp-subtree-class": "vzSubj,vzRsSubjFiltAtt"})
         out: dict[str, Contract] = {}
