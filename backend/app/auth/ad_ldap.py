@@ -2,13 +2,15 @@
 
 * The user's own credentials are used for the bind; Mamba never stores them.
 * Group mapping uses LDAP_MATCHING_RULE_IN_CHAIN so nested AD groups work.
-* Three access levels, each granted by one or more AD groups (highest level wins):
+* Three access levels, each granted by one or more AD groups or to a single user (highest level wins):
     viewer   -> MAMBA_LDAP_VIEWER_GROUP   (empty by default: no viewer level)
     engineer -> MAMBA_LDAP_ENGINEER_GROUP (default Mamba-Engineers)
     admin    -> MAMBA_LDAP_ADMIN_GROUP    (default Mamba-Admins)
   Each setting takes several groups separated by ';', as a CN ("NOC-Leads") or a full DN.
-  Admins can add more group -> level rules on the Access page (table accessrule); the .env groups
-  stay as the bootstrap and cannot be removed from the UI. Anyone in none of the groups is refused.
+  Admins can add more group -> level and user -> level rules on the Access page (table accessrule); the
+  .env groups stay as the bootstrap and cannot be removed from the UI. Anyone no rule covers is refused.
+* A rule picked in the directory finder carries the object's GUID and matches on that alone, so it survives
+  a rename or a move, and a new account that reuses an old user name does not inherit its access.
 * The level is read at login and carried in the session; a change applies at the next login.
 """
 
@@ -51,7 +53,7 @@ LEVELS: list[dict] = [
      "can": ["Everything an engineer can",
              "Approve or reject memory and knowledge",
              "Manage jobs, schedules, integrations and the digest",
-             "Manage access: group rules, PC tokens, audit log"]},
+             "Manage access: group and user permissions, PC tokens, audit log"]},
 ]
 
 
@@ -91,10 +93,39 @@ def env_rules() -> list[tuple[str, str]]:
     return out
 
 
-def best_role(matched: list[str], rules: list[tuple[str, str]]) -> str | None:
-    keys = {group_key(m) for m in matched}
-    roles = [r for g, r in rules if group_key(g) in keys and r in RANK]
-    return max(roles, key=RANK.__getitem__) if roles else None
+@dataclass(frozen=True)
+class Rule:
+    """One "who -> level" rule, as sign-in evaluates it."""
+
+    name: str  # group: CN or DN; user: sign-in name
+    role: str
+    kind: str = "group"  # group | user
+    object_id: str = ""  # objectGUID, when known
+    label: str = ""
+
+    @property
+    def shown(self) -> str:
+        """How the person's own access page names what gave them the level."""
+        return f"Personal permission ({self.name})" if self.kind == "user" else self.label or self.name
+
+
+def user_key(value: str) -> str:
+    """'CORP\\Dana', 'dana@corp.local' and 'dana' are the same sign-in name."""
+    return clean_group(value).split("\\")[-1].split("@")[0].strip().lower()
+
+
+def covering(rules: list[Rule], *, sam: str, user_id: str, group_keys: set[str], group_ids: set[str]) -> list[Rule]:
+    """The rules that apply to this person. A rule with an object id matches on the id alone."""
+    def covers(r: Rule) -> bool:
+        if r.kind == "user":
+            return r.object_id == user_id if r.object_id else user_key(r.name) == sam.lower()
+        return r.object_id in group_ids if r.object_id else group_key(r.name) in group_keys
+
+    return [r for r in rules if r.role in RANK and covers(r)]
+
+
+def highest(rules: list[Rule]) -> str | None:
+    return max((r.role for r in rules), key=RANK.__getitem__, default=None)
 
 
 @dataclass
@@ -168,18 +199,17 @@ def bind_name(username: str) -> str:
     return f"{s.ldap_user_domain}\\{sam}"
 
 
-def _ldap_authenticate_sync(username: str, password: str,
-                            extra_rules: list[tuple[str, str]] | None = None) -> Principal:
+def connect(username: str, password: str, *, receive_timeout: int | None = None):
+    """A directory connection bound as this account, always inside verified TLS. The caller unbinds it."""
     import ssl
 
-    from ldap3 import SIMPLE, SUBTREE, Connection, Server, Tls
+    from ldap3 import SIMPLE, Connection, Server, Tls
 
     s = get_settings()
     if not password:
         raise AuthError("empty password")  # prevents anonymous/unauthenticated bind
     if not s.ldap_url:
         raise AuthError("Active Directory is not configured on this server (MAMBA_LDAP_URL is empty in .env)")
-    sam = username.split("\\")[-1].split("@")[0]
     ca = s.tls_verify()
     tls = Tls(validate=ssl.CERT_REQUIRED, version=ssl.PROTOCOL_TLS_CLIENT,
               ca_certs_file=ca if isinstance(ca, str) else None)
@@ -188,7 +218,7 @@ def _ldap_authenticate_sync(username: str, password: str,
     # Simple bind, always inside TLS (LDAPS, or StartTLS on ldap://). NTLM is not used: it needs MD4,
     # which current OpenSSL builds (including this image's) no longer provide.
     conn = Connection(server, user=bind_name(username), password=password, authentication=SIMPLE,
-                      read_only=True, raise_exceptions=False)
+                      read_only=True, raise_exceptions=False, receive_timeout=receive_timeout)
     try:
         conn.open()
         if not ldaps and not conn.start_tls():
@@ -200,45 +230,67 @@ def _ldap_authenticate_sync(username: str, password: str,
         raise AuthError(f"cannot reach the directory over TLS ({_tls_hint(exc)})") from exc
     if not conn.bind():
         raise AuthError("invalid credentials")
+    return conn
+
+
+def guid_of(entry) -> str:
+    """objectGUID as text ('' if the directory did not return it)."""
+    import uuid
+
+    raw = entry.objectGUID.raw_values if "objectGUID" in entry else []
+    return str(uuid.UUID(bytes_le=raw[0])) if raw and len(raw[0]) == 16 else ""
+
+
+def _ldap_authenticate_sync(username: str, password: str, extra_rules: list[Rule] | None = None) -> Principal:
+    from ldap3 import SUBTREE
+
+    s = get_settings()
+    sam = username.split("\\")[-1].split("@")[0]
+    conn = connect(username, password)
     try:
         conn.search(s.ldap_base_dn, f"(&(objectClass=user)(sAMAccountName={_escape(sam)}))", SUBTREE,
-                    attributes=["distinguishedName", "displayName"])
+                    attributes=["distinguishedName", "displayName", "objectGUID"])
         if not conn.entries:
             raise AuthError("user not found")
         entry = conn.entries[0]
-        user_dn = str(entry.distinguishedName)
-        display = str(entry.displayName) if "displayName" in entry else sam
-        rules = [(clean_group(g), r) for g, r in env_rules() + list(extra_rules or [])]
+        user_dn, user_guid = str(entry.distinguishedName), guid_of(entry)
+        display = str(entry.displayName.value or sam) if "displayName" in entry else sam
+        rules = [Rule(clean_group(g), r) for g, r in env_rules()] + list(extra_rules or [])
         # Every group the user is in, nested included (LDAP_MATCHING_RULE_IN_CHAIN), in one query. They are
         # matched here rather than in the LDAP filter, so a configured name may differ from AD in case, DN
         # spacing or invisible direction marks (common with Hebrew names) and still match.
         conn.search(s.ldap_base_dn,
                     f"(&(objectClass=group)(member:1.2.840.113556.1.4.1941:={_escape(user_dn)}))",
-                    SUBTREE, attributes=["cn", "sAMAccountName"])
+                    SUBTREE, attributes=["cn", "sAMAccountName", "objectGUID"])
         found = [(str(e.cn.value or ""), str(e.entry_dn), str(e.sAMAccountName.value or "")) for e in conn.entries]
+        found_ids = {guid_of(e) for e in conn.entries} - {""}
     finally:
         conn.unbind()
     # a group is known by its CN (the name in AD Users and Computers), its pre-Windows-2000 name or its DN
     found_keys = {group_key(v) for row in found for v in row if v}
-    groups = [g for g in dict.fromkeys(g for g, _ in rules) if group_key(g) in found_keys]
-    role = best_role(groups, rules)
+
+    granted = covering(rules, sam=sam, user_id=user_guid, group_keys=found_keys, group_ids=found_ids)
+    role = highest(granted)
     if role is None:
         # Stays in the on-prem log: what AD returned, to compare with MAMBA_LDAP_*_GROUP.
         log.warning("login refused for %s: in %d groups under %s, none configured. AD groups: %s; configured: %s",
-                    sam, len(found), s.ldap_base_dn, [cn for cn, _, _ in found][:50], [g for g, _ in rules])
+                    sam, len(found), s.ldap_base_dn, [cn for cn, _, _ in found][:50],
+                    [r.name for r in rules if r.kind == "group"])
         raise AuthError("not a member of a Mamba AD group")
-    return Principal(username=sam.lower(), display_name=display, role=role, groups=tuple(groups))
+    return Principal(username=sam.lower(), display_name=display, role=role,
+                     groups=tuple(dict.fromkeys(r.shown for r in granted)))
 
 
-async def db_rules() -> list[tuple[str, str]]:
-    """Group -> level rules admins added on the Access page."""
+async def db_rules() -> list[Rule]:
+    """The group and user rules admins added on the Access page."""
     from sqlmodel import select
 
     from app.db import session_scope
     from app.models import AccessRule
 
     async with session_scope() as session:
-        return [(r.group, r.role) for r in (await session.exec(select(AccessRule))).all()]
+        rows = (await session.exec(select(AccessRule))).all()
+    return [Rule(r.group, r.role, r.kind, r.object_id, r.label) for r in rows]
 
 
 async def authenticate(username: str, password: str) -> Principal:

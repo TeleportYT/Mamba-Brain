@@ -9,6 +9,7 @@
 #   offline/bao-put.sh avi       username=mamba-ro password=-
 #   offline/bao-put.sh grafana   token=-                       (or: username=mamba-ro password=-)
 #   offline/bao-put.sh llm       api_key=-
+#   offline/bao-put.sh ldap      username=mamba-ro password=-   (optional: Access page finder without a password)
 #
 # key=-      asks for the value (not echoed, not in shell history). Use it for every password and token.
 # key=@file  reads the value from a file on the host (e.g. a PEM private key).
@@ -17,7 +18,7 @@
 # root token that openbao-init keeps in its private volume, and revokes it when done. Values are never printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ $# -lt 2 || "$1" == -h || "$1" == --help ]]; then sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
+if [[ $# -lt 2 || "$1" == -h || "$1" == --help ]]; then sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2; fi
 NAME="${1#secret/}"; NAME="${NAME#mamba/}"; shift
 [[ "$NAME" =~ ^[A-Za-z0-9_./-]+$ ]] || { echo "bad secret name: $NAME" >&2; exit 2; }
 
