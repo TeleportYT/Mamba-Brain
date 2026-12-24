@@ -418,9 +418,10 @@ async def check_ldap(user: str | None):
         return PASS, f"TLS connection to {s.ldap_url} OK (pass --ldap-user to test a login + group mapping)", {}
     import getpass
 
-    from app.auth.ad_ldap import _ldap_authenticate_sync
+    from app.auth.ad_ldap import _ldap_authenticate_sync, db_rules
 
-    p = await asyncio.to_thread(_ldap_authenticate_sync, user, getpass.getpass(f"AD password for {user}: "))
+    p = await asyncio.to_thread(_ldap_authenticate_sync, user, getpass.getpass(f"AD password for {user}: "),
+                                await db_rules())
     return PASS, f"login OK as {p.username}, role={p.role}", {}
 
 

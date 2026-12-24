@@ -68,9 +68,9 @@ async def login(body: LoginIn, response: Response, session: AsyncSession = Depen
         await audit(session, body.username, "login.failed", detail={"reason": str(exc)})
         # Tell people which step failed (internal tool; the reasons name no group or account).
         reason = str(exc)
-        msg = {"not a member of a Mamba AD group": "Signed in to AD, but you are in none of the groups that give "
-               "access (MAMBA_LDAP_*_GROUP or the Access page). An admin can check the backend log for the groups "
-               "AD returned.",
+        msg = {"not a member of a Mamba AD group": "Signed in to AD, but neither you nor any of your groups has "
+               "access (MAMBA_LDAP_*_GROUP or the Access page). An admin can add you on the Access page, or check "
+               "the backend log for the groups AD returned.",
                "user not found": "AD accepted the password but the user is not under MAMBA_LDAP_BASE_DN.",
                "invalid credentials": "AD rejected the username or password.",
                "empty password": "Enter your password."}.get(reason, f"Sign-in failed: {reason}.")

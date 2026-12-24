@@ -7,13 +7,20 @@ export type Severity = "critical" | "major" | "minor" | "warning" | "info";
 export type Role = "viewer" | "engineer" | "admin";
 export interface User { username: string; display_name: string; role: Role; scope?: string; groups?: string[] }
 export interface AccessLevel { role: Role; label: string; summary: string; can: string[] }
-export interface AccessRule { id: number | null; group: string; role: Role; source: "config" | "page"; note: string; created_by: string; created_at: string | null }
+export type AccessKind = "group" | "user";
+export interface AccessRule { id: number | null; kind: AccessKind; group: string; label: string; role: Role; source: "config" | "page"; note: string; created_by: string; created_at: string | null }
 export interface AccessToken { id: number; ref: string; username: string; role: string; issued_at: string; expires_at: string; last_used_at: string | null; revoked_at: string | null; revoked_by: string; state: "active" | "expired" | "revoked" }
 export interface AccessUser { username: string; display_name: string; role: Role; groups: string[]; last_login: string | null; logins: number }
-export interface AccessEvent { at: string; actor: string; action: string; target: string; detail: { role?: string; groups?: string[]; reason?: string; group?: string } }
+export interface AccessEvent { at: string; actor: string; action: string; target: string; detail: { role?: string; groups?: string[]; reason?: string; group?: string; kind?: AccessKind; label?: string } }
+/** One group or person found in AD. */
+export interface DirectoryHit {
+  kind: AccessKind; name: string; account: string; dn: string; place: string; object_id: string; description: string;
+  mail?: string; disabled?: boolean; unusable?: boolean;
+}
+export interface NewAccessRule { kind: AccessKind; group: string; role: Role; note: string; label?: string; object_id?: string }
 export interface AccessOverview {
   me: User; levels: AccessLevel[]; rules: AccessRule[];
-  directory: { mode: "demo" | "ad"; host: string; base_dn: string; session_hours: number };
+  directory: { mode: "demo" | "ad"; host: string; base_dn: string; session_hours: number; finder?: "demo" | "off" | "account" | "password" };
   my_tokens: AccessToken[]; users?: AccessUser[]; tokens?: AccessToken[]; events?: AccessEvent[];
 }
 export type SiteKind = "apic" | "avi";
@@ -263,8 +270,10 @@ export const api = {
   health: () => req<{ ok: boolean; version?: string; demo_mode: boolean }>("/api/health"),
   me: () => req<User>("/api/auth/me"),
   access: () => req<AccessOverview>("/api/access"),
-  addAccessRule: (group: string, role: Role, note = "") =>
-    req<{ id: number }>("/api/access/rules", { method: "POST", body: JSON.stringify({ group, role, note }) }),
+  addAccessRule: (rule: NewAccessRule) =>
+    req<{ id: number }>("/api/access/rules", { method: "POST", body: JSON.stringify(rule) }),
+  findInDirectory: (q: string, kind: "all" | AccessKind, password = "") =>
+    req<{ results: DirectoryHit[]; more: boolean }>("/api/access/directory/search", { method: "POST", body: JSON.stringify({ q, kind, password }) }),
   removeAccessRule: (id: number) => req<unknown>(`/api/access/rules/${id}`, { method: "DELETE" }),
   revokeToken: (id: number) => req<unknown>(`/api/access/tokens/${id}/revoke`, { method: "POST" }),
   sites: () => req<SitesOverview>("/api/sites"),

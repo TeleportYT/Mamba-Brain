@@ -82,10 +82,15 @@ class User(SQLModel, table=True):
 
 
 class AccessRule(SQLModel, table=True):
-    """An extra AD group -> access level rule added by an admin (the .env groups are the bootstrap)."""
+    """An AD group or a single AD user -> access level, added by an admin (the .env groups are the bootstrap)."""
+
+    __table_args__ = (UniqueConstraint("kind", "group", name="uq_accessrule_kind_group"),)
 
     id: int | None = Field(default=None, primary_key=True)
-    group: str = Field(index=True, unique=True)  # CN or full DN
+    kind: str = "group"  # group | user
+    group: str = Field(index=True)  # group: CN or full DN; user: sign-in name (sAMAccountName, lower case)
+    label: str = ""  # the directory's own name for it, when it was picked in the finder
+    object_id: str = ""  # AD objectGUID when picked in the finder: survives renames and moves
     role: str  # viewer | engineer | admin
     note: str = ""
     created_by: str = ""
