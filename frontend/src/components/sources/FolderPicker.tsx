@@ -180,7 +180,7 @@ function Summary({ value, mode }: { value: Choice; mode: "all" | "some" }) {
   return (
     <p className="text-[12.5px] text-text/80">
       {mode === "all" ? "Reads everything" : <>Reads <b className="font-medium">{value.include.join(", ")}</b></>}
-      {value.exclude.length ? <>, except <b className="font-medium">{value.exclude.join(", ")}</b></> : null}.
+      {value.exclude.length ? <>, except <b className="font-medium">{value.exclude.slice(0, 6).join(", ")}{value.exclude.length > 6 && ` and ${value.exclude.length - 6} more`}</b></> : null}.
     </p>
   );
 }

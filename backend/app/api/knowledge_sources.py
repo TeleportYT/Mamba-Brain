@@ -35,6 +35,7 @@ HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$")
 SHARE_RE = re.compile(r"^[^\\/:*?\"<>|\x00-\x1f]{1,80}$")
 SPACE_RE = re.compile(r"^[A-Za-z0-9_~-]{1,255}$")
 MAX_FOLDERS = 200
+MAX_SKIPPED = 2000  # forgetting adds entries here, file by file if need be, so it is roomier than the chosen folders
 
 
 class SourceIn(BaseModel):
@@ -151,8 +152,10 @@ def _validate(kind: str, name: str, server: str, share: str, include: list[str],
             exc = sorted({ks.clean_rel(x) for x in exclude} - {""})
     except ValueError as e:
         raise HTTPException(422, str(e)) from None
-    if len(inc) + len(exc) > MAX_FOLDERS:
+    if len(inc) > MAX_FOLDERS:
         raise HTTPException(422, f"at most {MAX_FOLDERS} folders: choose parent folders instead")
+    if len(exc) > MAX_SKIPPED:
+        raise HTTPException(422, f"at most {MAX_SKIPPED} skipped entries: skip parent folders instead")
     return server, share, inc, exc, opts
 
 
@@ -416,6 +419,22 @@ def _rel_of(r: KnowledgeSource, path: str) -> str:
     return path[len(p):].replace("\\", "/") if len(path) >= len(p) else path
 
 
+def _norm(r: KnowledgeSource, rel: str) -> str:
+    return rel.casefold() if r.kind == "smb" else rel  # Windows shares compare names without case
+
+
+def _covered(rel: str, entries: set[str]) -> bool:
+    """True when `rel` is one of the entries or lies under one of them."""
+    return rel in entries or any(rel[:i] in entries for i, ch in enumerate(rel) if ch == "/")
+
+
+def _outermost(r: KnowledgeSource, entries: list[str]) -> list[str]:
+    """The entries without duplicates and without anything a listed parent folder already covers."""
+    by_key = {_norm(r, e): e for e in entries}
+    keys = set(by_key)
+    return sorted(e for k, e in by_key.items() if "/" not in k or not _covered(k.rsplit("/", 1)[0], keys))
+
+
 @router.post("/sources/{sid}/forget")
 async def forget(sid: int, body: ForgetIn, admin: Principal = Depends(require_admin),
                  session: AsyncSession = Depends(get_session)):
@@ -435,32 +454,77 @@ async def forget(sid: int, body: ForgetIn, admin: Principal = Depends(require_ad
         raise HTTPException(422, "nothing to forget")
     if r.kind == "confluence" and any(not x.isdigit() for x in items):
         raise HTTPException(422, "Confluence pages are forgotten by page id")
-    fold = r.kind == "smb"
+    # a skipped parent folder covers everything under it: keep the list short instead of piling up entries
+    merged = _outermost(r, [*(r.exclude or []), *items])
+    if len(merged) > MAX_SKIPPED:
+        raise HTTPException(422, f"at most {MAX_SKIPPED} skipped entries: forget a parent folder instead")
+    wanted = {_norm(r, i) for i in items}
 
-    def hit(rel: str) -> bool:
-        a = rel.casefold() if fold else rel
-        return any(a == (i.casefold() if fold else i) or a.startswith((i.casefold() if fold else i) + "/")
-                   for i in items)
+    def hit(path: str) -> bool:
+        return _covered(_norm(r, _rel_of(r, path)), wanted)
 
-    docs = [d for d in (await session.exec(select(Document))).all() if ks.owns(r, d.path) and hit(_rel_of(r, d.path))]
-    for d in docs:
-        await session.exec(delete(DocChunk).where(DocChunk.document_id == d.id))  # type: ignore[arg-type]
-        await session.delete(d)
+    docs = (await session.exec(select(Document.id, Document.path))).all()
+    ids = [i for i, path in docs if ks.owns(r, path) and hit(path)]
+    for n in range(0, len(ids), 500):  # a whole share can be thousands of documents
+        part = ids[n:n + 500]
+        await session.exec(delete(DocChunk).where(DocChunk.document_id.in_(part)))  # type: ignore[attr-defined]
+        await session.exec(delete(Document).where(Document.id.in_(part)))  # type: ignore[union-attr]
     queued = [q for q in (await session.exec(select(DocReview).where(DocReview.source_id == sid))).all()
-              if hit(_rel_of(r, q.path))]
+              if hit(q.path)]
     for q in queued:
         await session.delete(q)
-    exclude = sorted(set(r.exclude or []) | set(items))
-    if len(exclude) + len(r.include or []) > MAX_FOLDERS:
-        raise HTTPException(422, f"at most {MAX_FOLDERS} skipped entries: skip a parent folder instead")
-    r.exclude = exclude
+    r.exclude = merged
     r.updated_by, r.updated_at = admin.username, datetime.now(UTC)
     session.add(r)
     await session.commit()
-    await audit(session, admin.username, "source.forgot", r.name, items=items[:50], documents=len(docs),
+    await audit(session, admin.username, "source.forgot", r.name, items=items[:50], documents=len(ids),
                 note=body.note.strip()[:300])
-    await get_bus().publish("doc.forgotten", {"source": r.name, "count": len(docs)})
-    return {"forgotten": len(docs), "dropped_from_queue": len(queued), "skipped": items}
+    await get_bus().publish("doc.forgotten", {"source": r.name, "count": len(ids)})
+    return {"forgotten": len(ids), "dropped_from_queue": len(queued), "skipped": items}
+
+
+@router.get("/sources/{sid}/learned")
+async def learned_folder(sid: int, path: str = "", q: str = "", limit: int = 500,
+                         _: Principal = Depends(current_user), session: AsyncSession = Depends(get_session)):
+    """One level of what was learned from this source, for the folder tree: the sub-folders of `path` with the
+    number of learned documents anywhere under each, and the documents directly in it. With `q`, every folder at
+    any depth whose name matches, and every document whose name or title matches. Read from the index, so it shows
+    what is remembered even if the share is unreachable or the file is gone."""
+    r = await _get(session, sid)
+    try:
+        at = ks.clean_rel(path)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    base, needle = _norm(r, at) + "/" if at else "", q.strip().casefold()
+    limit = max(1, min(limit, 1000))
+    cols = select(Document.id, Document.path, Document.title, Document.indexed_at, Document.error)
+    folders: dict[str, dict] = {}
+    files = []
+    total = 0
+    for did, dpath, title, indexed_at, error in (await session.exec(cols)).all():
+        if not ks.owns(r, dpath):
+            continue
+        rel = _rel_of(r, dpath)
+        if needle:
+            parts = rel.split("/") if r.kind != "confluence" else [rel]
+            hits = ["/".join(parts[:n]) for n in range(1, len(parts)) if needle in parts[n - 1].casefold()]
+            direct = needle in parts[-1].casefold() or needle in (title or "").casefold()
+        elif _norm(r, rel).startswith(base):
+            rest = rel[len(base):]
+            hits = [rel[:len(base)] + rest.split("/", 1)[0]] if "/" in rest else []
+            direct = not hits
+        else:
+            continue
+        total += 1 if hits or direct else 0
+        for f in hits:
+            row = folders.setdefault(_norm(r, f), {"name": f.rsplit("/", 1)[-1], "path": f, "documents": 0})
+            row["documents"] += 1
+        if direct:
+            files.append({"id": did, "rel": rel, "title": title, "indexed_at": _iso(indexed_at), "error": error})
+    files.sort(key=lambda d: (d["rel"] if r.kind != "confluence" else d["title"] or "").casefold())
+    found = sorted(folders.values(), key=lambda f: f["path"].casefold())
+    return {"path": at, "total": total, "folders": found[:limit], "more_folders": max(0, len(found) - limit),
+            "files": files[:limit], "more_files": max(0, len(files) - limit)}
 
 
 @router.get("/sources/{sid}/documents")
