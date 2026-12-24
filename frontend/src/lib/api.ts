@@ -86,6 +86,22 @@ export interface SourceDocs {
 export interface SitesOverview { sites: SiteRow[]; can_edit: boolean; kinds: SiteKind[]; tls_modes: TlsMode[]; env_seeded: boolean; demo: boolean }
 export interface SiteIn { kind?: SiteKind; name?: string; url?: string; enabled?: boolean; tls_mode?: TlsMode; tls_cert_pem?: string; options?: Record<string, string>; note?: string }
 export interface SiteLoginIn { username: string; password?: string; cert_name?: string; private_key_pem?: string }
+export type TopoKind = "site" | "network" | "vrf" | "subnet";
+export interface TopoRow {
+  id: number; kind: TopoKind; name: string; aliases: string[]; note: string; parent_id: number | null;
+  state: "guess" | "confirmed" | "rejected" | "merged"; origin: "apic" | "docs" | "team"; fixed: ("kind" | "name" | "parent")[];
+  seen: boolean; evidence_count: number; updated_by: string; subnets: string[]; vlan: string;
+  path: { id: number; name: string; kind: TopoKind }[]; inside?: number; merged_into?: string;
+}
+export interface TopoEvidence { from: "apic" | "docs"; site?: string; what?: string; where?: string; how?: string; title?: string; chunk_id?: number | null; quote?: string }
+export interface TopoItem extends TopoRow {
+  evidence: TopoEvidence[]; guess: { kind: TopoKind; name: string; parent: string } | null; updated_at: string; below: number;
+}
+export interface TopoOverview {
+  items: TopoRow[]; counts: Partial<Record<TopoKind, number>>; to_check: Partial<Record<TopoKind, number>>; loose_subnets: number;
+  ruled_out: number; last_run: string | null; last_status: string; can_edit: boolean;
+}
+export interface TopoIn { kind?: TopoKind; name?: string; parent_id?: number | null; aliases?: string[]; note?: string }
 export interface Alert {
   id: number; fingerprint: string; source: "aci" | "avi" | "grafana"; severity: Severity; state: string;
   title: string; detail: string; object_dn: string; first_seen: string; last_seen: string;
@@ -267,6 +283,18 @@ export const api = {
     req<{ id: number }>("/api/access/rules", { method: "POST", body: JSON.stringify({ group, role, note }) }),
   removeAccessRule: (id: number) => req<unknown>(`/api/access/rules/${id}`, { method: "DELETE" }),
   revokeToken: (id: number) => req<unknown>(`/api/access/tokens/${id}/revoke`, { method: "POST" }),
+  topology: () => req<TopoOverview>("/api/topology"),
+  topoItems: (p: { parent?: number; loose?: boolean; state?: "live" | "rejected"; q?: string; offset?: number }) =>
+    req<{ items: TopoRow[]; total: number }>(`/api/topology/items?${new URLSearchParams(
+      Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
+  topoItem: (id: number) => req<TopoItem>(`/api/topology/${id}`),
+  addTopo: (body: TopoIn) => req<TopoItem>("/api/topology", { method: "POST", body: JSON.stringify(body) }),
+  editTopo: (id: number, body: TopoIn) => req<TopoItem>(`/api/topology/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  bulkTopo: (ids: number[], action: "confirm" | "reject" | "restore" | "move", opts: { parent_id?: number | null; inside?: boolean } = {}) =>
+    req<{ changed: number }>("/api/topology/bulk", { method: "POST", body: JSON.stringify({ ids, action, ...opts }) }),
+  mergeTopo: (id: number, into: number) => req<TopoItem>(`/api/topology/${id}/merge`, { method: "POST", body: JSON.stringify({ into }) }),
+  resetTopo: (id: number) => req<TopoItem>(`/api/topology/${id}/reset`, { method: "POST" }),
+  removeTopo: (id: number) => req<unknown>(`/api/topology/${id}`, { method: "DELETE" }),
   sites: () => req<SitesOverview>("/api/sites"),
   addSite: (body: SiteIn) => req<SiteRow>("/api/sites", { method: "POST", body: JSON.stringify(body) }),
   updateSite: (id: number, body: SiteIn) => req<SiteRow>(`/api/sites/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
