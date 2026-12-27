@@ -193,3 +193,5 @@ ComposeQuiet cp backend:/tmp/contract.json ./contract.json | Out-Null
 Write-Host ""
 Write-Host "Done. UI: https://<MAMBA_HOSTNAME>/   Reports: $Dir\selfcheck.json, $Dir\contract.json"
 Write-Host "Next: load the read-only credentials with offline\bao-put.ps1 (docs/ONPREM-INSTALL.md), then check the Health page."
+Write-Host "Then check the whole system (safe to share: pass/fail, counts and timings; docs/SYSTEM-CHECK.md):"
+Write-Host "  docker compose exec backend python -m app.syscheck --ldap-user 'CORP\you'"

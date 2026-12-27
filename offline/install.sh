@@ -105,3 +105,5 @@ echo "Done. UI: https://<MAMBA_HOSTNAME>/   Reports: $DEST/selfcheck.json, $DEST
 echo "Next: load the read-only credentials with offline/bao-put.sh (docs/ONPREM-INSTALL.md step 6), then re-run:"
 echo "  docker compose exec backend python -m app.selfcheck --ldap-user 'CORP\\you'"
 echo "  docker compose exec backend python -m app.contract"
+echo "Then check the whole system (safe to share: pass/fail, counts and timings; docs/SYSTEM-CHECK.md):"
+echo "  docker compose exec backend python -m app.syscheck --ldap-user 'CORP\\you'"

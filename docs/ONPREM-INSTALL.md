@@ -163,8 +163,18 @@ docker compose exec backend python -m app.retrieval --set pack        # knowledg
 | contract | every row PASS; empty-field warnings tell what a real system returns differently from the simulator |
 | retrieval | pass count close to the CI result (pack: 51 of 55) |
 
-The reports print only pass/fail, counts and timings, so they may be read out of the closed network. Nothing
-else (no answers, no fabric data) should leave.
+The contract report holds only pass/fail, counts and timings, so it may be read out of the closed network. The
+self-check names real systems in its details: keep it on-site. Nothing else (no answers, no fabric data) should leave.
+
+**After every install or upgrade**, one command covers the self-check, the contract test, the Health page, the
+scheduled jobs, permissions, the Networks page and forgotten folders, in one report that is safe to share:
+
+```bash
+docker compose exec backend python -m app.syscheck --ldap-user 'CORP\you'
+```
+
+[SYSTEM-CHECK.md](SYSTEM-CHECK.md) has a prompt that makes an AI assistant run it and explain the result, a prompt
+for The Watcher, and a short click-through list.
 
 ## 9. First login
 

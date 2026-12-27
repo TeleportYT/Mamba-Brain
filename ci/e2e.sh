@@ -118,6 +118,14 @@ for x in x_netbox x_f5 x_panos x_fortigate x_infoblox x_ise x_prometheus x_servi
 done
 ! grep -Eq "EPG_|uni/|tn-|10\.0\." "$OUT/contract.txt"
 
+echo "==> system check (one report for the whole system; must name nothing real)"
+"${DC[@]}" exec -T backend python -m app.syscheck | tee "$OUT/syscheck.txt"
+grep -q " 0 fail" "$OUT/syscheck.txt"
+for x in health self-check contract jobs access networks knowledge; do
+  grep -qx "$x" "$OUT/syscheck.txt" || { echo "system check has no '$x' part"; exit 1; }
+done
+! grep -Eq "DC1|DC2|EPG_|uni/|tn-|10\.0\.|localhost|https?:" "$OUT/syscheck.txt"
+
 echo "==> Sites page: seeded from .env, each site tested, a login written to OpenBao from the page"
 SIM_CREDS=$("${DC[@]}" exec -T sim cat /sim-data/creds.json)
 python3 - "$HTTPS_PORT" "$TOKEN" "$SIM_CREDS" <<'PY' | tee "$OUT/sites.txt"
