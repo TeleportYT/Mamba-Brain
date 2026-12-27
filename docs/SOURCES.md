@@ -26,9 +26,14 @@ A folder that fails to list (permissions, DFS hiccup) never makes the brain forg
 
 ## Forgetting files or folders it already learned
 
-Sources → **Details** on a source → find the document (search box) or folder → **Forget**. Its passages are
-removed at once and it is added to the source's **Skipped** list, so later syncs leave it out. The file itself is
-never touched. To read it again, remove it from *Skipped* in **Edit**.
+Sources → **Choose what to forget** (or **Details**) on a source shows everything remembered from it as a folder tree
+with counts. Tick any number of folders and documents, at any depth (or **Select all**, or search for a name and
+**Select all matches**), then **Forget selected**. This also works for material learned before the Sources page
+existed, and when the share is unreachable, because the tree is read from what The Watcher remembers.
+
+The passages are removed at once and each ticked entry is added to the source's **Skipped** list, so later syncs
+leave it out. The files themselves are never touched. To read something again, remove it from *Skipped* in **Edit**.
+Forgetting a folder replaces any single files skipped earlier under it.
 
 Something already approved can also be stopped from **Approved → Stop using**. Knowledge the team taught by hand
 (Brain → Learned) is retired there, not here.

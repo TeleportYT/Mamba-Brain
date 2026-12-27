@@ -79,9 +79,10 @@ export interface ReviewList {
   items: ReviewItem[]; total: number; totals: { pending: number; approved: number; rejected: number };
   by_source: { source_id: number | null; source: string; pending: number }[];
 }
-export interface SourceDocs {
-  total: number; folders: { folder: string; documents: number }[];
-  documents: { id: number; rel: string; title: string; doc_type: string; chunks: number; indexed_at: string; error: string }[];
+export interface LearnedFolder { name: string; path: string; documents: number }
+export interface LearnedFile { id: number; rel: string; title: string; indexed_at: string; error: string }
+export interface LearnedLevel {
+  path: string; total: number; folders: LearnedFolder[]; more_folders: number; files: LearnedFile[]; more_files: number;
 }
 export interface SitesOverview { sites: SiteRow[]; can_edit: boolean; kinds: SiteKind[]; tls_modes: TlsMode[]; env_seeded: boolean; demo: boolean }
 export interface SiteIn { kind?: SiteKind; name?: string; url?: string; enabled?: boolean; tls_mode?: TlsMode; tls_cert_pem?: string; options?: Record<string, string>; note?: string }
@@ -283,7 +284,8 @@ export const api = {
   browseSource: (id: number, path = "") => req<BrowseResult>(`/api/sources/${id}/browse`, { method: "POST", body: JSON.stringify({ path }) }),
   checkSource: (id: number) => req<SourceCheck>(`/api/sources/${id}/check`, { method: "POST" }),
   syncSources: () => req<{ runs_in: string }>("/api/sources/sync", { method: "POST" }),
-  sourceDocs: (id: number, q = "") => req<SourceDocs>(`/api/sources/${id}/documents${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  learnedFolder: (id: number, path = "", q = "") =>
+    req<LearnedLevel>(`/api/sources/${id}/learned?path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}`),
   forget: (id: number, items: string[], note = "") =>
     req<{ forgotten: number; dropped_from_queue: number }>(`/api/sources/${id}/forget`, { method: "POST", body: JSON.stringify({ items, note }) }),
   reviewList: (status = "pending", sourceId?: number | null, q = "") =>

@@ -207,7 +207,7 @@ export function SourceDialog({ kind, source, overview, onClose, onSaved }: {
             <section className="space-y-1.5">
               <p className="text-[13px] font-semibold">Skipped</p>
               <p className="text-[12px] text-muted">{kind === "confluence" ? "Pages" : "Files and folders"} The Watcher leaves out, including what was forgotten. Remove one to read it again (then Save).</p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
                 {choice.exclude.map((x) => (
                   <span key={x} className="inline-flex items-center gap-1 rounded border border-edge-2 bg-panel-2 px-1.5 py-px font-mono text-[12px] wrap-break-word">
                     {kind === "confluence" ? `page ${x}` : x}

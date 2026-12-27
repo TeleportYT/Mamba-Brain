@@ -2,15 +2,15 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronRight, CircleAlert, Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
-import { api, getToken, type BrainStatus, type SourceDocs, type SourceKind, type SourceRow, type SourcesOverview, type User } from "@/lib/api";
+import { ChevronRight, CircleAlert, Pencil, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { api, getToken, type BrainStatus, type SourceKind, type SourceRow, type SourcesOverview, type User } from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { textDir } from "@/lib/bidi";
 import { errText, KIND, plural } from "@/components/sources/common";
 import { CheckResult, SourceDialog } from "@/components/sources/SourceDialog";
+import { LearnedTree } from "@/components/sources/LearnedTree";
 import { ReviewQueue } from "@/components/sources/ReviewQueue";
 import { ClaudeImport } from "@/components/sources/ClaudeImport";
 import { Ago } from "@/components/ui/ago";
@@ -187,7 +187,7 @@ function Reads({ s }: { s: SourceRow }) {
   return (
     <div className="space-y-1">
       {s.include.length ? <Chips items={s.include} /> : <span className="text-[12.5px]">Everything</span>}
-      {s.exclude.length > 0 && <p className="text-[12px] text-muted">except {s.exclude.join(", ")}</p>}
+      {s.exclude.length > 0 && <p className="text-[12px] text-muted wrap-break-word">except {s.exclude.slice(0, 6).join(", ")}{s.exclude.length > 6 && ` and ${s.exclude.length - 6} more`}</p>}
     </div>
   );
 }
@@ -223,6 +223,9 @@ function SourceRowView({ s, admin, open, onToggle, onEdit, onChanged }: { s: Sou
           <button type="button" onClick={onToggle} className="text-left hover:underline">
             {plural(c.documents ?? 0, s.kind === "confluence" ? "page" : "document")}
           </button>
+          {admin && !!c.documents && !open && (
+            <button type="button" onClick={onToggle} className="block text-left text-[12px] text-accent hover:underline">Choose what to forget</button>
+          )}
           {!!c.failed && <span className="block text-major">{c.failed} could not be read</span>}
           {s.last_check && s.last_check.status !== "ok" && (
             <span className="flex items-center gap-1 text-major"><CircleAlert size={12} />last check: {s.last_check.status === "fail" ? "failed" : "warning"}</span>
@@ -252,87 +255,9 @@ function SourceRowView({ s, admin, open, onToggle, onEdit, onChanged }: { s: Sou
 }
 
 function Details({ s, admin, onChanged }: { s: SourceRow; admin: boolean; onChanged: () => void }) {
-  const [docs, setDocs] = useState<SourceDocs | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [confirm, setConfirm] = useState<{ item: string; label: string } | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const load = useCallback(() => api.sourceDocs(s.id, q.trim()).then(setDocs).catch((e) => setErr(errText(e))), [s.id, q]);
-  useEffect(() => { const t = setTimeout(() => void load(), 200); return () => clearTimeout(t); }, [load]);
-  const conf = s.kind === "confluence";
-
-  const forget = async () => {
-    if (!confirm) return;
-    setBusy(true); setMsg(null);
-    try {
-      const r = await api.forget(s.id, [confirm.item]);
-      setMsg(`Forgot ${plural(r.forgotten, conf ? "page" : "document")} from ${confirm.label}. It is skipped from now on (undo under Edit, “Skipped”).`);
-      setConfirm(null); await load(); onChanged();
-    } catch (e) { setMsg(errText(e)); }
-    finally { setBusy(false); }
-  };
-
-  const ForgetBtn = ({ item, label }: { item: string; label: string }) => admin ? (
-    <button type="button" onClick={() => { setConfirm({ item, label }); setMsg(null); }}
-            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 text-[12px] text-muted hover:bg-crit/10 hover:text-crit"
-            title={`Forget ${label} and skip it from now on`}><Trash2 size={12} />Forget</button>
-  ) : null;
-
   return (
     <div className="grid gap-4 min-[1100px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="text-[12.5px] font-semibold">Learned from here{docs ? ` (${docs.total.toLocaleString()})` : ""}</p>
-          <span className="flex-1" />
-          <div className="relative w-64">
-            <Search size={13} className="pointer-events-none absolute start-2 top-2 text-muted" />
-            <input className="h-7 w-full rounded-md border border-edge bg-bg ps-7 pe-2 text-[12.5px] outline-none focus:border-accent"
-                   value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a document" />
-          </div>
-        </div>
-        {confirm && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-crit/30 bg-crit/5 px-3 py-2 text-[12.5px]">
-            <span className="min-w-0 flex-1 wrap-break-word">Forget <b className="font-medium">{confirm.label}</b>? Its passages are removed from The Watcher now, and it is skipped in every later sync. The file itself is not touched.</span>
-            <Button size="sm" variant="outline" onClick={() => setConfirm(null)}>Keep</Button>
-            <Button size="sm" className="bg-crit text-white hover:bg-crit/90" onClick={forget} disabled={busy}>Forget</Button>
-          </div>
-        )}
-        {msg && <p className="text-[12.5px] text-text/80">{msg}</p>}
-        {err && <p className="text-[12.5px] text-crit">{err}</p>}
-        {!docs && !err && <p className="text-[12.5px] text-muted">Loading…</p>}
-        {docs && docs.total === 0 && <p className="text-[12.5px] text-muted">Nothing learned from this source yet.</p>}
-        {docs && docs.total > 0 && (
-          <>
-            {!conf && !q.trim() && (
-              <table className="w-full text-[12.5px]">
-                <thead className="text-left text-[11.5px] text-muted"><tr><th className="py-1 font-medium">Folder</th><th className="w-24 py-1 text-right font-medium">Documents</th><th className="w-20" /></tr></thead>
-                <tbody>
-                  {docs.folders.slice(0, 20).map((f) => (
-                    <tr key={f.folder} className="border-t border-edge">
-                      <td className="py-1 font-mono text-[12px] wrap-break-word">{f.folder}</td>
-                      <td className="py-1 text-right tabular-nums">{f.documents}</td>
-                      <td className="py-1 text-right">{f.folder !== "/" && <ForgetBtn item={f.folder} label={`the folder ${f.folder}`} />}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            <p className="pt-1 text-[11.5px] text-muted">{q.trim() ? `${plural(docs.documents.length, "match", "matches")}` : "Most recent"}</p>
-            <ul className="divide-y divide-edge text-[12.5px]">
-              {docs.documents.slice(0, q.trim() ? 100 : 10).map((d) => (
-                <li key={d.id} className="flex items-start gap-2 py-1">
-                  <span className="min-w-0 flex-1 wrap-break-word" dir={textDir(d.title)}>{d.title || d.rel}
-                    <span className="text-muted" dir="ltr"> · {conf ? `page ${d.rel}` : d.rel}</span>
-                    {d.error && <span className="block text-major">{d.error}</span>}</span>
-                  <span className="shrink-0 text-muted"><Ago iso={d.indexed_at} /></span>
-                  <ForgetBtn item={d.rel} label={d.title || d.rel} />
-                </li>
-              ))}
-            </ul>
-          </>
-        )}
-      </div>
+      <LearnedTree s={s} admin={admin} onChanged={onChanged} />
       <div className="space-y-2">
         <p className="text-[12.5px] font-semibold">Last check</p>
         {s.last_check ? <CheckResult c={s.last_check} kind={s.kind} /> : <p className="text-[12.5px] text-muted">Not checked since the last change. Admins: Edit, then “Check what it would read”.</p>}

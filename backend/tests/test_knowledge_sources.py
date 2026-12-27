@@ -416,6 +416,67 @@ def test_sources_api_end_to_end(tree, monkeypatch):
     asyncio.run(_cleanup(prefix))
 
 
+def test_forget_whole_folders_of_an_old_share():
+    """A share scanned before approval and forget existed: its documents have no review entry. The tree shows them
+    folder by folder, and several folders at any depth go in one call."""
+    import asyncio
+
+    from app.main import app
+
+    base = "\\\\FS.corp.local\\NetEng\\"
+    paths = ["readme.md", "Old\\a.md", "Old\\2019\\Q1\\b.md", "Old\\2019\\c.md", "older\\d.md", "Guides\\e.md",
+             "Guides\\Drafts\\f.md", "guides\\drafts\\g.md"]
+
+    async def learn():
+        async with session_scope() as s:
+            for p in paths:
+                d = Document(path=base + p, sha256="x", doc_type="md", title=p)
+                s.add(d)
+                await s.flush()
+                s.add(DocChunk(document_id=d.id, ordinal=0, text=p, meta={}, embedding=[0.0] * get_settings().embedding_dim))
+            await s.commit()
+
+    async def passages():
+        async with session_scope() as s:
+            return {c.text for c in (await s.exec(select(DocChunk).where(DocChunk.text.in_(paths)))).all()}  # type: ignore
+
+    with TestClient(app) as c:
+        admin = _login(c, "admin")
+        asyncio.run(learn())
+        sid = c.post("/api/sources", json={"name": "Old share", "kind": "smb", "server": "fs.corp.local", "share": "neteng",
+                                           "exclude": ["Old/2019", "Other"]}, headers=admin).json()["id"]
+        try:
+            def tree(**params):
+                return c.get(f"/api/sources/{sid}/learned", params=params, headers=admin).json()
+
+            top = tree()
+            assert [(f["path"], f["documents"]) for f in top["folders"]] == [("Guides", 3), ("Old", 3), ("older", 1)]
+            assert [f["rel"] for f in top["files"]] == ["readme.md"] and top["total"] == 8
+            sub = tree(path="guides")  # Windows names: case does not matter
+            assert [(f["name"], f["documents"]) for f in sub["folders"]] == [("Drafts", 2)]
+            assert [f["rel"] for f in sub["files"]] == ["Guides/e.md"]
+            found = tree(q="201")
+            assert [(f["path"], f["documents"]) for f in found["folders"]] == [("Old/2019", 2)]
+            assert tree(q="e.md")["total"] == 2 and tree(path="Guides", limit=1)["more_files"] == 0
+            assert c.get(f"/api/sources/{sid}/learned", params={"path": "../x"}, headers=admin).status_code == 422
+
+            r = c.post(f"/api/sources/{sid}/forget", json={"items": ["Old", "Guides/Drafts"]}, headers=admin).json()
+            assert r["forgotten"] == 5
+            assert asyncio.run(passages()) == {"readme.md", "older\\d.md", "Guides\\e.md"}  # "older" is not under "Old"
+            row = next(s for s in c.get("/api/sources", headers=admin).json()["sources"] if s["id"] == sid)
+            assert row["exclude"] == ["Guides/Drafts", "Old", "Other"]  # Old/2019 is covered by Old
+            # more single files than the old 200-entry limit still go through
+            many = [f"Guides/x{i}.md" for i in range(300)]
+            assert c.post(f"/api/sources/{sid}/forget", json={"items": many}, headers=admin).status_code == 200
+            r = c.post(f"/api/sources/{sid}/forget", json={"items": ["Guides"]}, headers=admin).json()
+            assert r["forgotten"] == 1
+            row = next(s for s in c.get("/api/sources", headers=admin).json()["sources"] if s["id"] == sid)
+            assert row["exclude"] == ["Guides", "Old", "Other"]
+        finally:
+            c.delete(f"/api/sources/{sid}", headers=admin)
+            asyncio.run(_cleanup(base))
+
+
 def test_smb_and_confluence_validation():
     from app.main import app
 
