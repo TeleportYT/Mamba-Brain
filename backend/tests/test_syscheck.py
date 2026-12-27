@@ -99,6 +99,12 @@ async def test_ad_sign_in_and_finder(monkeypatch):
     got = {x.check: x for x in await syscheck.access_lines("CORP\\dana", "pw")}
     assert got["AD sign-in"].status == syscheck.PASS and got["AD sign-in"].note == "level: admin"
     assert got["directory finder finds you"].count == 1
+    monkeypatch.setattr(ad_ldap, "env_rules", lambda: [])  # nobody could sign in with AD: a real FAIL there
+    assert (await syscheck.access_lines(None, ""))[0].status == syscheck.FAIL
+    monkeypatch.undo()
+    monkeypatch.setattr(ad_ldap, "env_rules", lambda: [])  # demo sign-in needs no groups
+    assert (await syscheck.access_lines(None, ""))[0].status == syscheck.SKIP
+    monkeypatch.setattr(directory, "mode", mode)
 
     def refuse(u, p, r):
         raise AuthError("dana is not in CN=Real Group,DC=corp")

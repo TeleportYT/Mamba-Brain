@@ -96,7 +96,7 @@ async def contract_lines(alias: Aliases) -> list[Line]:
     for r in await contract.run():
         system = _system(r.system, alias)
         # an integration's endpoint names come from the site's own files: number them too
-        check = alias(f"{system} read", r.check) if system.startswith("integration") else r.check
+        check = alias(f"{system} read", r.check).rpartition(" ")[2] if system.startswith("integration") else r.check
         note = "" if r.status == PASS else reason(r.note)
         if r.empty_fields and r.status != PASS and not system.startswith("integration"):
             note = "always empty: " + ", ".join(k for k, n in r.empty_fields.items() if n == r.count)
@@ -134,7 +134,8 @@ async def access_lines(user: str | None, password: str) -> list[Line]:
     from app.auth.ad_ldap import _ldap_authenticate_sync, db_rules, env_rules, user_key
 
     rules, mode = await db_rules(), await directory.mode()
-    out = [Line("access", "group permissions from .env", PASS if env_rules() else FAIL, len(env_rules())),
+    out = [Line("access", "group permissions from .env",
+                PASS if env_rules() else SKIP if mode == "demo" else FAIL, len(env_rules())),
            Line("access", "group permissions from the Access page", PASS, sum(r.kind == "group" for r in rules)),
            Line("access", "single-user permissions", PASS, sum(r.kind == "user" for r in rules)),
            Line("access", "directory finder", {"demo": SKIP, "off": FAIL}.get(mode, PASS),
