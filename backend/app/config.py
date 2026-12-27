@@ -232,6 +232,10 @@ class Settings(BaseSettings):
     flap_max_transitions: int = 3
     cert_expiry_warn_days: int = 45
 
+    # Network map (Networks page): sites, networks, VRFs and subnets found on APIC and in the learned documents.
+    network_map_minutes: int = 60
+    network_map_read_passages: int = 20  # passages the model reads for names per run (0 = patterns only)
+
     # Proactive insights (hourly): The Watcher notices problems nobody asked about.
     insights_minutes: int = 60
     insight_recurring_count: int = 3  # an alert raised this many times ...

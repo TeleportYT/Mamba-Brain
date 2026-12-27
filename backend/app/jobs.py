@@ -326,6 +326,19 @@ async def incidents() -> str:
             f"(shared object or a change before it).")
 
 
+async def network_map() -> str:
+    from app.engine import topology
+
+    r = rec()
+    async with session_scope() as s:
+        res = await topology.discover(s)
+    r.stats.update(res)
+    return (f"{plural(res['items'], 'item')} on the network map ({res['new']} new, {res['gone']} no longer found): "
+            f"{plural(res['site'], 'site')}, {plural(res['network'], 'network')}, {plural(res['vrf'], 'VRF')}, "
+            f"{plural(res['subnet'], 'subnet')}."
+            + (" Not read: " + ", ".join(res["unread"]) + "." if res["unread"] else ""))
+
+
 JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
     "aci_critical": (aci_critical, "ACI critical/major faults poller"),
     "avi_critical": (avi_critical, "Avi VS down/degraded poller"),
@@ -334,6 +347,7 @@ JOBS: dict[str, tuple[Callable[[], Awaitable[str]], str]] = {
     "smb_index": (smb_index, "Document sync: shares, folders and Confluence on the Sources page (SHA-256)"),
     "nightly_audit": (nightly_audit, "Nightly infrastructure & drift audit"),
     "proactive_insights": (proactive_insights, "Proactive insights: recurring, trends, capacity, unplanned changes"),
+    "network_map": (network_map, "Network map: sites, networks, VRFs and subnets on APIC and in the documents"),
     "environment_digest": (environment_digest, "Hebrew environment digest email (Exchange relay)"),
 }
 

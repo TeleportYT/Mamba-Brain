@@ -56,6 +56,7 @@ def build_scheduler() -> tuple[AsyncIOScheduler, dict[str, str]]:
         "nightly_audit": (CronTrigger.from_crontab(s.nightly_audit_cron, timezone=s.tz),
                           f"cron '{s.nightly_audit_cron}' {s.tz}"),
         "proactive_insights": (IntervalTrigger(minutes=s.insights_minutes), f"every {s.insights_minutes} min"),
+        "network_map": (IntervalTrigger(minutes=s.network_map_minutes), f"every {s.network_map_minutes} min"),
     }
     if s.digest_times.strip():
         from apscheduler.triggers.combining import OrTrigger
@@ -152,6 +153,7 @@ async def _warm_kb_and_audit() -> None:
             await gaps.seed_demo(s)
 
     await run_job("smb_index", trigger="startup")
+    await run_job("network_map", trigger="startup")
     async with session_scope() as s:
         has_run = (await s.exec(select(AuditRun).where(AuditRun.status == "ok"))).first()
     if not has_run:  # first boot: don't leave the Suggestions panel empty until 02:00

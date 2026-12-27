@@ -138,6 +138,16 @@ async def get_correlated_incidents() -> list[dict]:
     return [{**i.__dict__, "correlated": i.correlated} for i in incidents]
 
 
+@mcp.tool(annotations=RO)
+async def get_network_map(name: str = "", kind: str = "", inside: str = "") -> str:
+    """The team's map of sites, networks, VRFs and subnets: what sits inside what, and what a person confirmed,
+    corrected or ruled out. Filter by `name` (or a subnet/IP), `kind` (site, network, vrf, subnet) or `inside`."""
+    from app.engine import topology
+
+    async with session_scope() as s:
+        return await topology.describe(s, name, kind, inside)
+
+
 def _site_errors(apic: ApicFabric) -> list[dict]:
     return [{"site": k, "error": v} for k, v in apic.errors.items()]
 

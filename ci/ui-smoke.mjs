@@ -16,6 +16,7 @@ const PAGES = [
   // path, text that must appear once the page has its data, minimum visible characters
   ["/", /critical/i, 400],
   ["/brain", /knowledge|brain/i, 200],
+  ["/networks", /what the watcher believes/i, 200],
   ["/sources", /source/i, 200],
   ["/sites", /site/i, 200],
   ["/access", /access/i, 150],

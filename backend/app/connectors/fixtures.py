@@ -106,6 +106,15 @@ def _apic_base(request: httpx.Request) -> httpx.Response:
             _mo("fvBD", name="BD_APP", dn="uni/tn-PROD/BD-BD_APP", annotation="orchestrator:msc", unicastRoute="yes", arpFlood="yes",
                 unkMacUcastAct="flood", limitIpLearnToSubnets="no"),
         ])
+    if p.endswith("/class/fvCtx.json"):
+        return _apic_ok([_mo("fvCtx", name=v, dn=f"uni/tn-{t}/ctx-{v}", pcEnfPref="enforced")
+                         for t, v in (("PROD", "VRF_PROD"), ("DMZ", "VRF_DMZ"), ("common", "VRF_SHARED"))])
+    if p.endswith("/class/fvRsCtx.json"):
+        return _apic_ok([_mo("fvRsCtx", dn=f"uni/tn-PROD/BD-{b}/rsctx", tnFvCtxName="VRF_PROD",
+                             tDn="uni/tn-PROD/ctx-VRF_PROD") for b in ("BD_WEB", "BD_APP")])
+    if p.endswith("/class/fvSubnet.json"):  # BD_APP has none: that is the story of fault F1394
+        return _apic_ok([_mo("fvSubnet", dn="uni/tn-PROD/BD-BD_WEB/subnet-[10.10.10.1/24]", ip="10.10.10.1/24",
+                             scope="public")])
     if p.endswith("/class/vzBrCP.json"):
         return _apic_ok([
             {"vzBrCP": {"attributes": {"name": "C_WEB_TO_APP", "dn": "uni/tn-PROD/brc-C_WEB_TO_APP", "scope": "context"},
@@ -376,7 +385,15 @@ def large_fabric(site: str = "BIG", tenants: int = 25, epgs: int = 10_000, bds: 
         ep_mos.append(_mo("fvCEp", mac=f"00:50:56:{i >> 16 & 255:02X}:{i >> 8 & 255:02X}:{i & 255:02X}",
                           ip=f"10.{100 + i // 65536}.{i // 256 % 256}.{i % 256}", encap=f"vlan-{100 + i % 3000}",
                           dn=f"{epg}/cep-00:50:56:{i >> 16 & 255:02X}:{i >> 8 & 255:02X}:{i & 255:02X}"))
-    _LARGE[site] = dict(fabricNode=[_mo("fabricNode", **n) for n in nodes], fvAEPg=epg_mos, fvBD=bd_mos,
+    ctx_mos = [_mo("fvCtx", name=f"VRF_{t}_{j}", dn=f"uni/tn-{t}/ctx-VRF_{t}_{j}") for t in tn for j in range(3)]
+    rsctx, subnets = [], []
+    for i, bd in enumerate(bd_mos):
+        t, dn = tn[i % tenants], bd["fvBD"]["attributes"]["dn"]
+        v = f"VRF_{t}_{i // tenants % 3}"
+        rsctx.append(_mo("fvRsCtx", dn=f"{dn}/rsctx", tnFvCtxName=v, tDn=f"uni/tn-{t}/ctx-{v}"))
+        ip = f"10.{i // 256}.{i % 256}.1/24"
+        subnets.append(_mo("fvSubnet", dn=f"{dn}/subnet-[{ip}]", ip=ip, scope="public"))
+    _LARGE[site] = dict(fvCtx=ctx_mos, fvRsCtx=rsctx, fvSubnet=subnets, fabricNode=[_mo("fabricNode", **n) for n in nodes], fvAEPg=epg_mos, fvBD=bd_mos,
                         vzBrCP=c_mos, fvRsProv=prov, fvRsCons=cons, faultInst=f_mos, fvCEp=ep_mos,
                         fvTenant=[_mo("fvTenant", name=t, dn=f"uni/tn-{t}") for t in tn])
     return _LARGE[site]

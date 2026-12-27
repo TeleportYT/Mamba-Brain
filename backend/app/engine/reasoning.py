@@ -352,6 +352,13 @@ TOOLS: list[dict] = [{"type": "function", "function": {"name": n, "description":
     ("knowledge_gaps", "Questions you (The Watcher) could not answer well before, grouped and ranked by how often "
      "the team asked, with what was missing. Use for 'what don't you know?', 'what should we document?', or to "
      "check whether a question was already flagged as a gap.", _p("")),
+    ("network_map", "The team's map of the environment: which sites, networks, VRFs and subnets exist, what sits "
+     "inside what, and which of it a person confirmed, corrected or ruled out. Use for 'what networks/VRFs/sites do "
+     "we have?', 'is X a network or a VRF?', 'where does X belong?', and before you call a name a site, "
+     "network or VRF.",
+     _p("", name={**_S, "description": "name, alias, subnet or IP; empty = overview"},
+        kind={"type": "string", "enum": ["", "site", "network", "vrf", "subnet"]},
+        inside={**_S, "description": "only items under this site, network or VRF"})),
     ("aci_find_endpoint", "Where an IP or MAC is learned in the fabric (site, tenant, EPG, encap, leaf).",
      {**_p("", ip_or_mac=_S, site=_SITE), "required": ["ip_or_mac"]}),
     ("avi_virtual_services", "Live Avi virtual services: oper state, health score, VIP, down reasons and "
@@ -897,6 +904,13 @@ class Reasoner:
         return [self._add("live", "Knowledge gaps (questions not answered well)",
                           body or "no open knowledge gaps", system="mamba")]
 
+    async def add_network_map(self, name: str = "", kind: str = "", inside: str = "") -> list[Evidence]:
+        from app.engine import topology
+
+        body = await topology.describe(self.session, name, kind, inside)
+        shown = ", ".join(x for x in (name, kind, f"inside {inside}" if inside else "") if x)
+        return [self._add("doc", "Network map" + (f" ({shown})" if shown else ""), body, path="network map")]
+
     async def add_change_review(self, change: str) -> list[Evidence]:
         from app.engine import change_review
 
@@ -1222,8 +1236,11 @@ class Reasoner:
                                               .where(Alert.state == AlertState.verified))).one()
             findings = (await self.session.exec(select(func.count()).select_from(Suggestion)
                                                 .where(Suggestion.status == SuggestionStatus.open))).one()
+            from app.engine import topology
+
             return (f"{alerts} verified critical/major alert(s) on the Critical Environment panel; "
-                    f"{findings} open audit finding(s). (Counts only: use the tools for details.)")
+                    f"{findings} open audit finding(s). (Counts only: use the tools for details.)"
+                    + await topology.prompt_line(self.session))
         except Exception as exc:  # never block an answer on this
             log.debug("situation summary failed: %s", exc)
             return "unknown (use the tools)."
@@ -1240,6 +1257,9 @@ class Reasoner:
                 return await self.add_seen_before(str(a.get("symptom", "")))
             case "draft_incident_review":
                 return await self.add_postmortem(int(a.get("incident_id") or 0))
+            case "network_map":
+                return await self.add_network_map(str(a.get("name", "")), str(a.get("kind", "")),
+                                                  str(a.get("inside", "")))
             case "knowledge_gaps":
                 return await self.add_gaps()
             case "review_change":

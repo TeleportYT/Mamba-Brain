@@ -11,6 +11,8 @@ keyword ranking treats them as ordinary words. The glossary fixes both:
 * on-prem, every name is added to the leakcheck denylist (app.leakcheck), so a report that leaves the site can't
   carry one.
 
+The team's network map (Networks page) adds the sites, networks and VRFs a person confirmed there.
+
 Files: every `glossary.yaml` / `glossary.yml` / `glossary.csv` in the import folder (MAMBA_IMPORT_DIR, any depth,
 so each team can keep its own), plus MAMBA_GLOSSARY_FILE if set. They hold REAL names: they live on-prem only.
 
@@ -144,6 +146,15 @@ def files() -> list[Path]:
     return out
 
 
+_team: list[Term] = []  # names the team confirmed on the network map (app/engine/topology.py)
+
+
+def set_team_terms(terms: list[Term]) -> None:
+    global _team, _cache
+    if terms != _team:
+        _team, _cache = terms, None
+
+
 def load(paths: list[Path] | None = None) -> Glossary:
     terms: list[Term] = []
     errors: list[str] = []
@@ -163,6 +174,8 @@ def load(paths: list[Path] | None = None) -> Glossary:
                 continue
             seen[t.name.lower()] = t
             terms.append(t)
+    # then the network map; a name the glossary files already explain keeps their meaning
+    terms += [t for t in (_team if paths is None else []) if t.name.lower() not in seen]
     return Glossary(terms, errors)
 
 
@@ -180,7 +193,7 @@ def get() -> Glossary:
     if _cache and _cache[1] == sig:
         _cache = (now, sig, _cache[2])
         return _cache[2]
-    g = load(fs)
+    g = load()
     for e in g.errors:
         log.warning("glossary: %s", e)
     _cache = (now, sig, g)
