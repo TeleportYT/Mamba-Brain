@@ -170,6 +170,7 @@ import, install, configure, credentials, verify, first login). The checks it run
 offline/preflight.sh                              # DNS/TCP/TLS to every system
 docker compose exec backend python -m app.selfcheck   # accounts really are read-only
 docker compose exec backend python -m app.contract    # each integration answers; counts only
+docker compose exec backend python -m app.syscheck    # all of it in one report that is safe to share (docs/SYSTEM-CHECK.md)
 ```
 
 Upgrades: `offline/install.sh` in upgrade mode, with `offline/backup.sh` / `restore.sh`.
