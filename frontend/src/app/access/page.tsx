@@ -2,11 +2,13 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check, ChevronRight, KeyRound, Plus, ShieldCheck, Trash2, Users, History } from "lucide-react";
+import { Check, ChevronRight, KeyRound, ShieldCheck, Trash2, Users, History } from "lucide-react";
 import {
   api, getToken, type AccessOverview, type AccessRule, type AccessToken, type BrainStatus, type Role, type User,
 } from "@/lib/api";
 import { AppHeader } from "@/components/AppHeader";
+import { errText } from "@/components/sources/common";
+import { AddPermission, KindIcon } from "@/components/access/AddPermission";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -24,18 +26,12 @@ function RolePill({ role, className }: { role: string; className?: string }) {
   return <span className={cn("inline-flex shrink-0 rounded-full border px-2 py-px text-[11.5px] font-medium", ROLE_STYLE[r], className)}>{ROLE_LABEL[r]}</span>;
 }
 
-/** The API answers errors as {"detail": "..."}: show just the sentence. */
-function errText(e: unknown) {
-  const m = e instanceof Error ? e.message : String(e);
-  try { const d = JSON.parse(m).detail; return typeof d === "string" ? d : m; } catch { return m; }
-}
-
 const ACTION_TEXT: Record<string, string> = {
   login: "signed in",
   "login.failed": "sign-in refused",
   "mcp_token.issued": "created a PC token",
-  "access.rule.added": "added a group rule",
-  "access.rule.removed": "removed a group rule",
+  "access.rule.added": "gave access to",
+  "access.rule.removed": "removed access from",
   "access.token.revoked": "revoked a PC token",
 };
 
@@ -155,42 +151,38 @@ function Levels({ data }: { data: AccessOverview }) {
 }
 
 function Rules({ data, admin, onChange }: { data: AccessOverview; admin: boolean; onChange: () => void }) {
-  const [group, setGroup] = useState("");
-  const [role, setRole] = useState<Role>("viewer");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!group.trim()) return;
-    setBusy(true); setErr(null);
-    try { await api.addAccessRule(group.trim(), role, note.trim()); setGroup(""); setNote(""); onChange(); }
-    catch (x) { setErr(errText(x)); }
-    finally { setBusy(false); }
-  };
   const remove = async (r: AccessRule) => {
     if (r.id == null) return;
-    try { await api.removeAccessRule(r.id); onChange(); } catch (x) { setErr(errText(x)); }
+    try { await api.removeAccessRule(r.id); setErr(null); onChange(); } catch (x) { setErr(errText(x)); }
   };
 
   return (
     <Card>
       <CardHeader className="flex-col items-start justify-center gap-0.5 py-3">
-        <CardTitle className="flex items-center gap-2"><Users size={15} className="text-muted" />AD group rules</CardTitle>
-        <p className="text-[12.5px] text-muted">Members of a group get its level, including nested groups. The highest level wins, and anyone in none of them can&apos;t sign in.</p>
+        <CardTitle className="flex items-center gap-2"><Users size={15} className="text-muted" />Who has access</CardTitle>
+        <p className="text-[12.5px] text-muted">AD groups (nested groups count) and single people. The highest level wins, and anyone not covered here can&apos;t sign in.</p>
       </CardHeader>
       <CardContent className="space-y-3">
         <div className="overflow-hidden rounded-md border border-edge">
           <table className="w-full text-[13px]">
             <thead className="bg-panel-2 text-left text-[11.5px] text-muted">
-              <tr><th className="px-3 py-2 font-medium">Group</th><th className="px-3 py-2 font-medium">Level</th><th className="px-3 py-2 font-medium">Set in</th><th className="w-10" /></tr>
+              <tr><th className="px-3 py-2 font-medium">Group or person</th><th className="px-3 py-2 font-medium">Level</th><th className="px-3 py-2 font-medium">Set in</th><th className="w-10" /></tr>
             </thead>
             <tbody>
               {data.rules.map((r) => (
-                <tr key={`${r.source}:${r.group}`} className="border-t border-edge align-top">
-                  <td className="px-3 py-2"><span className="wrap-break-word font-mono text-[12px]">{r.group}</span>
-                    {r.note && <p className="mt-0.5 text-[12px] text-muted">{r.note}</p>}</td>
+                <tr key={`${r.source}:${r.kind}:${r.group}`} className="border-t border-edge align-top">
+                  <td className="px-3 py-2">
+                    <div className="flex gap-2">
+                      <KindIcon kind={r.kind} />
+                      <div className="min-w-0">
+                        {r.label && <p className="wrap-break-word"><bdi>{r.label}</bdi></p>}
+                        <p className={cn("wrap-break-word font-mono text-[12px]", r.label && "text-muted")}><bdi>{r.group}</bdi></p>
+                        {r.note && <p className="mt-0.5 text-[12px] text-muted"><bdi>{r.note}</bdi></p>}
+                      </div>
+                    </div>
+                  </td>
                   <td className="px-3 py-2"><RolePill role={r.role} /></td>
                   <td className="px-3 py-2 text-[12.5px] text-muted">
                     {r.source === "config" ? "Install config (.env)" : <>This page, by {r.created_by}{r.created_at ? <> · <Ago iso={r.created_at} /></> : ""}</>}
@@ -202,29 +194,15 @@ function Rules({ data, admin, onChange }: { data: AccessOverview; admin: boolean
                   </td>
                 </tr>
               ))}
-              {data.rules.length === 0 && <tr><td colSpan={4} className="px-3 py-4 text-center text-muted">No group rules.</td></tr>}
+              {data.rules.length === 0 && <tr><td colSpan={4} className="px-3 py-4 text-center text-muted">No permissions yet.</td></tr>}
             </tbody>
           </table>
         </div>
+        {err && <p className="text-[12.5px] text-crit">{err}</p>}
         {admin ? (
-          <form onSubmit={add} className="space-y-2 rounded-md border border-edge bg-panel-2 p-3">
-            <p className="text-[12.5px] font-medium">Add a group rule</p>
-            <div className="flex flex-wrap gap-2">
-              <input value={group} onChange={(e) => setGroup(e.target.value)} placeholder="AD group name or full DN"
-                     className="h-9 min-w-56 flex-[2] rounded-md border border-edge bg-bg px-3 text-[13px] outline-none focus:border-accent" />
-              <select value={role} onChange={(e) => setRole(e.target.value as Role)}
-                      className="h-9 rounded-md border border-edge bg-bg px-2 text-[13px] outline-none focus:border-accent">
-                {data.levels.map((l) => <option key={l.role} value={l.role}>{l.label}</option>)}
-              </select>
-              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)"
-                     className="h-9 min-w-40 flex-1 rounded-md border border-edge bg-bg px-3 text-[13px] outline-none focus:border-accent" />
-              <Button type="submit" disabled={busy || !group.trim()}><Plus size={14} />Add</Button>
-            </div>
-            <p className="text-[12px] text-muted">Rules from the install config can only be changed in .env, so a change here can&apos;t lock admins out. Every change is recorded.</p>
-            {err && <p className="text-[12.5px] text-crit">{err}</p>}
-          </form>
+          <AddPermission data={data} onAdded={onChange} />
         ) : (
-          <p className="text-[12.5px] text-muted">Only admins can change group rules and see who signed in, PC tokens and access activity.</p>
+          <p className="text-[12.5px] text-muted">Only admins can change permissions and see who signed in, PC tokens and access activity.</p>
         )}
       </CardContent>
     </Card>
@@ -327,7 +305,7 @@ function Activity({ data }: { data: AccessOverview }) {
               <span className="w-20 shrink-0 text-[12px] text-muted" title={e.at}><Ago iso={e.at} /></span>
               <span className={cn("min-w-0 flex-1 wrap-break-word", e.action === "login.failed" && "text-crit")}>
                 <span className="font-medium">{e.actor}</span> {ACTION_TEXT[e.action] ?? e.action}
-                {e.detail.group && <> <span className="font-mono text-[12px]">{e.detail.group}</span></>}
+                {e.detail.group && <> {e.detail.kind === "user" ? "" : "group "}{e.detail.label ? <bdi>{e.detail.label}</bdi> : <span className="font-mono text-[12px]"><bdi>{e.detail.group}</bdi></span>}</>}
                 {e.detail.role && <> → {ROLE_LABEL[e.detail.role as Role] ?? e.detail.role}</>}
                 {e.action === "access.token.revoked" && e.target && <> of {e.target}</>}
                 {e.detail.reason && <span className="text-muted"> ({e.detail.reason})</span>}

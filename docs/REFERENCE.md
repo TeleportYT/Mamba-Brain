@@ -138,7 +138,7 @@ that signed `server.crt`.
 | Embeddings | `BAAI/bge-m3`, local, 1024-d |
 | LLM | your on-prem OpenAI-compatible AI API, default model `z-ai/glm-5.3-flash` |
 | Parsers | Docling for PDFs (layout, tables, headings; offline models), pypdfium2 fallback, python-docx, python-pptx, lxml Visio parser (shapes + connector graph), charset-normalizer (UTF-8/cp1255) |
-| Auth | AD via ldap3 (LDAPS bind, nested-group check for `Mamba-Admins` / `Mamba-Engineers`), JWT sessions |
+| Auth | AD via ldap3 (LDAPS bind, nested-group check for `Mamba-Admins` / `Mamba-Engineers`, plus groups and single users added on the Access page), JWT sessions |
 | Secrets | OpenBao, AppRole, read-only policy. No credentials in `.env` |
 | Edge | nginx TLS proxy |
 

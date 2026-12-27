@@ -68,7 +68,8 @@ def test_group_lists_dns_and_page_rules(monkeypatch):
     p = ad_ldap._ldap_authenticate_sync("alice", "Al1ce-Passw0rd!")
     assert p.role == "admin" and "CN=Mamba-Admins,CN=Users,DC=corp,DC=local" in p.groups
     # a rule added on the Access page lifts bob to admin
-    assert ad_ldap._ldap_authenticate_sync("bob", "B0b-Passw0rd!xx", [("Mamba-Engineers", "admin")]).role == "admin"
+    lift = [ad_ldap.Rule("Mamba-Engineers", "admin")]
+    assert ad_ldap._ldap_authenticate_sync("bob", "B0b-Passw0rd!xx", lift).role == "admin"
 
 
 def test_viewer_level(monkeypatch):
@@ -91,3 +92,54 @@ def test_refusal_logs_what_ad_returned(caplog):
     with caplog.at_level("WARNING", logger="mamba.auth"), pytest.raises(ad_ldap.AuthError):
         ad_ldap._ldap_authenticate_sync("carol", "Car0l-Passw0rd!")
     assert "צוות ממבה" in caplog.text and "Mamba-Admins" in caplog.text
+
+
+def _find(q, kind="all"):
+    from app.auth import directory
+    kinds = ["group", "user"] if kind == "all" else [kind]
+    return directory._search_sync(directory.clean_query(q), kinds, "alice", "Al1ce-Passw0rd!")["results"]
+
+
+def test_finder_finds_hebrew_groups_and_people():
+    g = _find("\u200fממבה", "group")
+    assert [(r["name"], r["place"]) for r in g] == [("צוות ממבה", "HQ / IT / Net / Teams")]
+    assert g[0]["object_id"] and not g[0]["unusable"]
+    for q in ("דנה", "כהן דנה", "DANA", "dana.cohen@corp", "CORP\\dana", "\u202bדנה\u202c כהן"):
+        assert [r["account"] for r in _find(q, "user")] == ["dana"], repr(q)
+    assert _find(g[0]["dn"])[0]["name"] == "צוות ממבה"  # a pasted DN
+    assert _find("NOC (HQ)")[0]["name"] == "NOC (HQ)"
+    assert _find("x)(cn=*") == []
+    assert _find("olduser")[0]["disabled"] is True
+    assert next(r for r in _find("Domain Users") if r["account"] == "Domain Users")["unusable"] is True
+    assert {r["kind"] for r in _find("mamba")} == {"group"}
+
+
+def test_finder_caps_the_answer(monkeypatch):
+    from app.auth import directory
+    monkeypatch.setattr(directory, "LIMIT", 2)
+    out = directory._search_sync("mamba", ["group"], "alice", "Al1ce-Passw0rd!")
+    assert out["more"] and len(out["results"]) == 2
+
+
+def test_finder_wrong_password():
+    from app.auth import directory
+    with pytest.raises(ad_ldap.AuthError, match="invalid credentials"):
+        directory._search_sync("mamba", ["group"], "alice", "wrong")
+
+
+def test_rules_picked_in_the_finder_let_people_in():
+    dana, team = _find("dana", "user")[0], _find("ממבה", "group")[0]
+    with pytest.raises(ad_ldap.AuthError, match="not a member"):
+        ad_ldap._ldap_authenticate_sync("dana", "Dan4-Passw0rd!")
+    by_id = ad_ldap.Rule(dana["account"], "engineer", "user", dana["object_id"], dana["name"])
+    p = ad_ldap._ldap_authenticate_sync("dana", "Dan4-Passw0rd!", [by_id])
+    assert (p.role, p.display_name, p.groups) == ("engineer", "דנה כהן", ("Personal permission (dana)",))
+    assert ad_ldap._ldap_authenticate_sync("CORP\\dana", "Dan4-Passw0rd!",
+                                           [ad_ldap.Rule("dana", "viewer", "user")]).role == "viewer"
+    # the group rule still matches by id when its stored DN is out of date (the group was moved)
+    moved = ad_ldap.Rule("CN=old,DC=corp", "viewer", "group", team["object_id"], team["name"])
+    p = ad_ldap._ldap_authenticate_sync("carol", "Car0l-Passw0rd!", [moved])
+    assert (p.role, p.groups, p.display_name) == ("viewer", ("צוות ממבה",), "carol")  # carol has no display name
+    other = ad_ldap.Rule("dana", "admin", "user", _find("bob", "user")[0]["object_id"])
+    with pytest.raises(ad_ldap.AuthError, match="not a member"):  # same name, but picked for another account
+        ad_ldap._ldap_authenticate_sync("dana", "Dan4-Passw0rd!", [other])
