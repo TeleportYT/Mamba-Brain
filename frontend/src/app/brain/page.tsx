@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Activity, BookOpen, ChevronDown, ChevronRight, Database, Folder, Globe, Plug, FileText, Network, Radar, Scale, Search, Sparkles, ThumbsUp, Wrench, X,
+  Activity, BookOpen, ChevronDown, ChevronRight, Database, Folder, Globe, Plug, FileText, MessageSquare, Network, Radar, Scale, Search, Sparkles, ThumbsUp, Wrench, X,
 } from "lucide-react";
 import { api, getToken, subscribeLive, type BrainDoc, type BrainMap, type BrainStatus, type TraceEvent, type UsageMetrics, type IntegrationsStatus, type Integration, type McpServer, type Learned, type User } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,8 @@ import { KnowledgeAtlas } from "@/components/KnowledgeAtlas";
 import { bestGrouping, itemsAt, keyPath as atlasPath, matches, meaningClusters, splitCrowded, type GroupBy } from "@/lib/atlas";
 import { LearnedPanel } from "@/components/LearnedPanel";
 import { textDir } from "@/lib/bidi";
+import { mainChat, useChat } from "@/lib/chatStore";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Ago } from "@/components/ui/ago";
 
@@ -76,6 +78,7 @@ export default function BrainPage() {
   const matchList = useMemo(() => docs.filter((d) => matchIds.has(d.id)).slice(0, 300), [docs, matchIds]);
   const keyPath = useCallback((d: BrainDoc) => atlasPath(d, by, clusters), [by, clusters]);
   const openDoc = (d: BrainDoc) => { setPath(keyPath(d)); setSelected(d.id); setQuery(""); };
+  const { busy: chatBusy } = useChat();
   const selectedDoc = docs.find((d) => d.id === selected) ?? null;
   // a folder that vanished after a refresh (or a grouping switch): back to the top rather than an empty map
   useEffect(() => { if (path.length && map && items.length === 0) setPath([]); }, [items.length, path.length, map]);
@@ -215,7 +218,8 @@ export default function BrainPage() {
               <KnowledgeAtlas items={items} matchIds={matchIds} searching={searching} selected={selected} levelKey={`${by}:${path.join("/")}`}
                               onOpen={(label) => { setPath([...path, label]); setSelected(null); }} onSelect={setSelected}
                               className="absolute inset-0" />
-              {selectedDoc && <DocCard d={selectedDoc} path={keyPath(selectedDoc)} onClose={() => setSelected(null)} />}
+              {selectedDoc && <DocCard d={selectedDoc} path={keyPath(selectedDoc)} busy={chatBusy} onClose={() => setSelected(null)}
+                onAsk={() => { void mainChat.ask(askAbout(selectedDoc)); router.push("/"); }} />}
             </div>
             <p className="shrink-0 border-t border-edge px-4 py-2.5 text-[12.5px] leading-relaxed text-muted">
               {items.some((i) => i.kind === "group")
@@ -495,7 +499,10 @@ function Kpi({ label, value, title }: { label: string; value: number | string; t
 }
 
 /** The document picked on the map: what it is and where it came from. */
-function DocCard({ d, path, onClose }: { d: BrainDoc; path: string[]; onClose: () => void }) {
+const askAbout = (d: BrainDoc) => (textDir(d.title) === "rtl"
+  ? `מה למדת מהקובץ "${d.title}"?` : `What did you learn from the file "${d.title}"?`);
+
+function DocCard({ d, path, busy, onAsk, onClose }: { d: BrainDoc; path: string[]; busy: boolean; onAsk: () => void; onClose: () => void }) {
   return (
     <div className="absolute inset-x-3 bottom-3 z-10 flex items-start gap-3 rounded-md border border-edge-2 bg-panel-2/95 px-3.5 py-2.5 shadow-lg shadow-black/30 sm:inset-x-auto sm:start-3 sm:max-w-[min(520px,calc(100%-1.5rem))]">
       <FileText size={16} className="mt-0.5 shrink-0 text-muted" />
@@ -508,6 +515,10 @@ function DocCard({ d, path, onClose }: { d: BrainDoc; path: string[]; onClose: (
           {d.doc_type.toUpperCase()} · {d.chunks} passage{d.chunks === 1 ? "" : "s"}{d.language ? ` · ${d.language}` : ""}{d.indexed_at ? <> · learned <Ago iso={d.indexed_at} /></> : ""}
         </div>
         {d.error && <p className="mt-1 wrap-break-word font-mono text-[11px] text-crit">{d.error}</p>}
+        <Button variant="outline" size="sm" className="mt-2" disabled={busy} onClick={onAsk}
+                title={busy ? "The Watcher is still answering your last question" : "Opens the chat with this question"}>
+          <MessageSquare size={12} />Ask about this file
+        </Button>
       </div>
       <button type="button" onClick={onClose} className="text-muted hover:text-text" aria-label="Close"><X size={15} /></button>
     </div>
