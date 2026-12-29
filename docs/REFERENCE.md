@@ -429,7 +429,7 @@ arrive, on this server, and stored in the database. Nothing is added to the know
 |---|---|
 | Text: logs, configs, `show tech`, CSV, JSON | the sections (one per command), the time range and the lines that read like errors; it can then search the whole file and cites `[A1:1204]`, which opens the file at that line |
 | Packet capture (`.pcap`, `.pcapng`) | conversations and what went wrong in them: no answer to a SYN, refused, resets, retransmissions, zero window, ICMP unreachable and MTU, ping loss, duplicate IPs, DNS failures. ERSPAN, GRE and VXLAN are opened. Only headers and DNS names are read, not the payload |
-| Screenshot | its text through Docling's OCR (`INSTALL_ML=true`), and a description when the AI API serves a model that sees pictures |
+| Screenshot | its text (Latin letters and digits; the OCR models do not read Hebrew) through Docling's OCR (`INSTALL_ML=true`), and a description when the AI API serves a model that sees pictures |
 | PDF, Word, PowerPoint, Visio, Excel | the text, as for the knowledge base |
 | `.zip`, `.gz`, `.tar`, `.tgz` | the files inside, with limits on count and size |
 
