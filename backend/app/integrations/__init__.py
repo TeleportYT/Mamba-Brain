@@ -49,8 +49,8 @@ def _aci_title() -> str:
             if sites else "Cisco ACI")
 
 
-CORE_TOOLS = ["search_team_docs", "critical_alerts_panel", "correlated_incidents", "audit_findings",
-              "propose_learning", "proactive_insights", "follow_procedure",
+CORE_TOOLS = ["search_team_docs", "team_files", "read_team_file", "critical_alerts_panel",
+              "correlated_incidents", "audit_findings", "propose_learning", "proactive_insights", "follow_procedure",
               "seen_before", "draft_incident_review", "review_change", "knowledge_gaps",
               "network_map"]
 

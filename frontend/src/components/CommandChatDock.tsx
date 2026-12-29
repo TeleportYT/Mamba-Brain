@@ -149,7 +149,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           <textarea
             value={input} onChange={(e) => setInput(e.target.value)} dir={textDir(input) ?? "auto"} rows={1} onPaste={attach.onPaste}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
-            placeholder={mode === "ask" ? "Ask The Watcher. It checks live data before answering" : "Describe a read-only investigation for The Watcher…"}
+            placeholder={mode === "ask" ? "Ask The Watcher about the environment, or about anything it has read" : "Describe a read-only investigation for The Watcher…"}
             className="block max-h-32 min-h-11 w-full resize-none bg-transparent px-4 py-3 text-[14px] outline-none placeholder:text-muted/70"
           />
           <div className="flex items-center gap-2 px-3 pb-3">
