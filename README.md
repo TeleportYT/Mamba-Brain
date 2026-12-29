@@ -38,6 +38,8 @@ Everything runs in Docker Compose on one host inside the closed network: `proxy`
 | Feature | What it means for the team | Where |
 |---|---|---|
 | **Chat (Hebrew/English)** | Ask anything. The model picks read-only tools itself, reads live state, then answers with a verdict and numbered citations (`[S1]` doc, `[L1]` live, `[C1]` challenge). | `engine/reasoning.py` |
+| **Investigations** | Save a chat as an investigation: its questions, answers, files, pinned evidence, notes and conclusion stay together, everyone who can sign in can read it, and any engineer can carry on in it. Closing it can propose the conclusion as team knowledge ([docs/REFERENCE.md](docs/REFERENCE.md#investigations)). | `engine/cases.py`, `api/cases.py` |
+| **Attachments** | Drop, paste or pick files in the chat: logs, `show tech`, packet captures, screenshots, PDF/Office files and archives of those. The Watcher searches the whole file and cites the line or packet. Secrets are blanked before it reads ([docs/REFERENCE.md](docs/REFERENCE.md#attachments)). | `engine/attachments.py`, `ingestion/attach_parse.py`, `ingestion/pcap.py` |
 | **Critical panel** | ACI critical/major faults, Avi VS down/degraded, Grafana alerts. Verified on 2 polls, flapping suppressed, related alerts grouped into incidents. | `engine/critical_triage.py`, `correlate.py` |
 | **Suggestions (nightly audit)** | Drift, expiring certs, 1-member pools, permit-any or orphan contracts, BD settings vs standard, undocumented objects. | `engine/nightly_audit.py` |
 | **Proactive insights** | Notices without being asked: recurring alerts, rising trends, capacity running out, changes outside change windows. | `engine/insights.py` |
@@ -232,12 +234,12 @@ backend/app/
   integrations/ registry, YAML REST integrations, templates, external MCP servers
   skills.py     SKILL.md instruction packs (use_skill)
   engine/       reasoning (The Watcher), triage, correlation, audit, insights, procedures, learning, digest
-  ingestion/    SMB indexer and parsers
+  ingestion/    SMB indexer and parsers, packet captures and attached files
   mcp/          MCP server for teammates' PCs (The Watcher as a tool)
   sim/          HTTPS simulator (synthetic data only)
   jobs.py, worker.py   scheduled jobs
   selfcheck.py, contract.py, evals.py, metrics.py, llmprobe.py
-frontend/src/   Next.js UI (main page, Brain page, drawers)
+frontend/src/   Next.js UI (main page, Investigations, Brain page, drawers)
 offline/        bundle build, install, preflight, backup/restore
 ci/             e2e gate, Samba AD test
 ```

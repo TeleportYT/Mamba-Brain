@@ -11,7 +11,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.access import router as access_router
+from app.api.attachments import router as attachments_router
 from app.api.brain_map import router as brain_map_router
+from app.api.cases import router as cases_router
 from app.api.change_review import router as change_review_router
 from app.api.claude_import import router as claude_import_router
 from app.api.feedback import router as feedback_router
@@ -89,4 +91,6 @@ app.include_router(system_router)
 app.include_router(claude_import_router)
 app.include_router(tac_router)
 app.include_router(topology_router)
+app.include_router(attachments_router)
+app.include_router(cases_router)
 app.mount("/mcp", McpAuth(mcp_app))

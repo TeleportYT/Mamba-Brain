@@ -37,6 +37,7 @@ dependencies = [
 ml = [
   "sentence-transformers>=3.3",
   "docling>=2.150,<3",  # layout-aware PDF/Office parsing; its models ship in the bundle (models/docling)
+  "onnxruntime>=1.20",  # runs the RapidOCR models (screenshots, scanned PDFs); docling does not install it itself
   "huggingface-hub>=0.26",  # only used by offline/build-bundle.sh on the connected PC
 ]
 dev = [

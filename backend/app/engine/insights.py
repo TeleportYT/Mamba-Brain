@@ -353,6 +353,11 @@ async def run(session: AsyncSession, apic: ApicFabric | None = None, avi: AviCli
     await session.exec(delete(MetricSample).where(MetricSample.at < keep))  # type: ignore[arg-type]
     await session.exec(delete(AlertEvent).where(AlertEvent.at < keep))  # type: ignore[arg-type]
     await session.commit()
+    from app.engine import attachments
+
+    if gone := await attachments.purge(session):
+        r.step("Removed old attached files", f"older than {s.attachment_keep_days} days, in no saved investigation",
+               count=gone)
     horizon = now - timedelta(days=max(s.insight_trend_days, 14) + 1)
     samples = (await session.exec(select(MetricSample).where(MetricSample.at >= horizon))).all()
     events = (await session.exec(select(AlertEvent).where(

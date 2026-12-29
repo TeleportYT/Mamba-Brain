@@ -1,13 +1,16 @@
 "use client";
 import { useEffect, useState } from "react";
-import { FileText, Loader2, Radio, ShieldAlert } from "lucide-react";
+import { FileSearch, FileText, Loader2, Pin, Radio, ShieldAlert } from "lucide-react";
 import { api, type Citation, type Passage } from "@/lib/api";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { FileViewer } from "@/components/chat/FileViewer";
 
 const KIND = {
   doc: { label: "Team document", icon: FileText, cls: "text-info" },
   live: { label: "Live read-only state", icon: Radio, cls: "text-accent" },
   challenge: { label: "Automatic pre-flight check", icon: ShieldAlert, cls: "text-major" },
+  file: { label: "Attached file, as The Watcher read it", icon: FileSearch, cls: "text-ok" },
 } as const;
 
 function where(meta: Record<string, unknown>): string {
@@ -19,7 +22,11 @@ function where(meta: Record<string, unknown>): string {
 
 /** What an [S#] / [L#] / [C#] citation points at. For a document, the exact passage the answer used,
  *  highlighted between its neighbours, with the file it came from. */
-export function EvidenceViewer({ citation, onClose }: { citation: Citation | null; onClose: () => void }) {
+export function EvidenceViewer({ citation, onClose, onPin }: {
+  citation: Citation | null; onClose: () => void; onPin?: (c: Citation) => void;
+}) {
+  const [inFile, setInFile] = useState(false);
+  useEffect(() => setInFile(!!citation?.source?.cited), [citation]);
   const [passage, setPassage] = useState<Passage | null>(null);
   const [err, setErr] = useState("");
   const chunkId = citation?.kind === "doc" ? Number(citation.source?.chunk_id ?? 0) : 0;
@@ -34,6 +41,9 @@ export function EvidenceViewer({ citation, onClose }: { citation: Citation | nul
   }, [chunkId]);
 
   if (!citation) return null;
+  const fileId = citation.kind === "file" ? Number(citation.source?.attachment_id ?? 0) : 0;
+  // a citation of a line opens the file at that line
+  if (inFile && fileId) return <FileViewer id={fileId} line={Number(citation.source?.line) || undefined} onClose={onClose} />;
   const k = KIND[citation.kind];
   const Icon = k.icon;
   return (
@@ -42,6 +52,12 @@ export function EvidenceViewer({ citation, onClose }: { citation: Citation | nul
         <p className={`mb-3 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider ${k.cls}`}>
           <Icon size={13} />{k.label}
         </p>
+        {(fileId > 0 || onPin) && (
+          <div className="mb-3 flex gap-2">
+            {fileId > 0 && <Button size="sm" variant="outline" onClick={() => setInFile(true)}><FileText size={12} />Open the file</Button>}
+            {onPin && <Button size="sm" variant="outline" onClick={() => onPin(citation)}><Pin size={12} />Pin to the investigation</Button>}
+          </div>
+        )}
         {citation.kind !== "doc" && (
           <pre dir="auto" className="whitespace-pre-wrap rounded-md border border-edge bg-bg p-3 font-mono text-[12px] leading-relaxed text-text">
             {citation.body}

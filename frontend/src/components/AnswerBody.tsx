@@ -15,11 +15,13 @@ const KIND_STYLE: Record<Citation["kind"], string> = {
   doc: "border-info/40 text-info hover:bg-info/10",
   live: "border-accent/40 text-accent hover:bg-accent/10",
   challenge: "border-major/40 text-major hover:bg-major/10",
+  file: "border-ok/40 text-ok hover:bg-ok/10",
 };
 
-/** [S1] / [L2] / [C3] -> markdown links the renderer turns into buttons (skips refs that are already links). */
+/** [S1] / [L2] / [C3] / [A4] -> markdown links the renderer turns into buttons (skips refs that are already links).
+ *  A file is also cited with its line or lines: [A4:1204], [A4:1204-1210]. */
 export function linkCitations(md: string): string {
-  return md.replace(/\[([SLC]\d+)\](?!\()/g, "[$1](#cite-$1)");
+  return md.replace(/\[([SLCA]\d+(?::\d+(?:-\d+)?)?)\](?!\()/g, "[$1](#cite-$1)");
 }
 
 export function CiteChip({ c, onOpen, long = false }: { c: Citation; onOpen: (c: Citation) => void; long?: boolean }) {
@@ -27,7 +29,7 @@ export function CiteChip({ c, onOpen, long = false }: { c: Citation; onOpen: (c:
     <button type="button" onClick={() => onOpen(c)} title={c.title}
             className={cn("rounded border px-1 py-px align-baseline font-mono text-[10px] leading-none transition-colors",
               KIND_STYLE[c.kind])}>
-      {long ? <>[{c.ref}] <bdi>{c.title}</bdi></> : c.ref}
+      {long ? <>[{c.ref}] <bdi>{c.title}</bdi></> : c.ref + (c.source?.cited ? `:${c.source.cited}` : "")}
     </button>
   );
 }
@@ -59,8 +61,9 @@ export function AnswerBody({ content, citations, onOpen }: {
           ),
           a: ({ href, children }) => {
             const ref = href?.startsWith("#cite-") ? href.slice(6) : null;
-            const c = ref ? byRef.get(ref) : undefined;
-            if (ref && c) return <CiteChip c={c} onOpen={onOpen} />;
+            const [base, at] = (ref ?? "").split(":");
+            const c = byRef.get(base);
+            if (c) return <CiteChip c={at && c.kind === "file" ? { ...c, source: { ...c.source, line: Number(at.split("-")[0]), cited: at } } : c} onOpen={onOpen} />;
             if (ref) return <span className="font-mono text-[10px] text-muted">[{ref}]</span>;
             return <a href={href} target="_blank" rel="noreferrer" className="underline">{children}</a>;
           },

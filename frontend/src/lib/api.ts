@@ -239,12 +239,32 @@ export interface Learned {
   items: LearnedItem[]; by_kind: Record<string, number>; pending: number; never_used: number;
   stale?: number; stale_days?: number; by_confidence?: Record<string, number>;
 }
-export interface Citation { ref: string; kind: "doc" | "live" | "challenge"; title: string; body: string; source: Record<string, unknown> }
+export interface Citation { ref: string; kind: "doc" | "live" | "challenge" | "file"; title: string; body: string; source: Record<string, unknown> }
 export interface PassageChunk { id: number; ordinal: number; text: string; meta: Record<string, unknown> }
 export interface Passage {
   document: { id: number; title: string; path: string; doc_type: string; language: string; mtime: string | null;
               indexed_at: string; chunk_count: number } | null;
   chunk: PassageChunk; before: PassageChunk[]; after: PassageChunk[];
+}
+export interface AttachedFile {
+  id: number; conversation_id: string; turn_id: number | null; name: string; kind: "text" | "capture" | "image" | "document";
+  size_bytes: number; lines: number; secrets: number; overview: string; warning: string; created_by: string; created_at: string;
+}
+export interface FilePage { file: AttachedFile; rows: { n: number; text: string }[]; matches: number | null }
+export interface CaseRow {
+  id: number; conversation_id: string; title: string; summary: string; status: "open" | "closed"; owner: string;
+  created_by: string; created_at: string; updated_at: string; closed_by: string; closed_at: string | null;
+  questions: number; files: number;
+}
+export interface Case extends Omit<CaseRow, "questions" | "files"> { conclusion: string; proposal_id: number | null; proposal_status?: string }
+export interface CaseTurn { id: number; role: "user" | "assistant"; username: string; content: string; citations: Citation[]; created_at: string }
+export interface CaseItem {
+  id: number; kind: "note" | "evidence"; text: string; title: string; ref: string; turn_id: number | null;
+  cite: { kind?: Citation["kind"]; source?: Record<string, unknown> }; seen_at: string | null; created_by: string; created_at: string;
+}
+export interface CaseDetail { case: Case; turns: CaseTurn[]; files: AttachedFile[]; items: CaseItem[]; people: string[] }
+export interface CasePatch {
+  title?: string; summary?: string; owner?: string; conclusion?: string; conclusion_was?: string; status?: "open" | "closed"; teach?: boolean;
 }
 export interface TraceEvent { type: "trace"; step: string; detail: string; t: number }
 export interface LiveEvent { kind: string; at: string; data: Record<string, unknown> }
@@ -430,11 +450,40 @@ export const api = {
     req<{ correction_staged: boolean }>(`/api/chat/turns/${turnId}/feedback`, {
       method: "POST", body: JSON.stringify({ rating, reason, correction, comment }),
     }),
+  cases: (p: { status?: "open" | "closed" | "all"; mine?: boolean; q?: string } = {}) =>
+    req<{ cases: CaseRow[]; counts: { open: number; closed: number } }>(`/api/cases?${new URLSearchParams(
+      { status: p.status ?? "open", mine: String(!!p.mine), q: p.q ?? "" })}`),
+  case: (id: number) => req<CaseDetail>(`/api/cases/${id}`),
+  createCase: (body: { conversation_id?: string; title?: string; summary?: string }) =>
+    req<Case>("/api/cases", { method: "POST", body: JSON.stringify(body) }),
+  updateCase: (id: number, body: CasePatch) => req<Case>(`/api/cases/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeCase: (id: number) => req<{ ok: boolean }>(`/api/cases/${id}`, { method: "DELETE" }),
+  draftConclusion: (id: number) => req<{ text: string }>(`/api/cases/${id}/draft-conclusion`, { method: "POST" }),
+  addCaseItem: (id: number, body: { text?: string; turn_id?: number; ref?: string }) =>
+    req<CaseItem>(`/api/cases/${id}/items`, { method: "POST", body: JSON.stringify(body) }),
+  removeCaseItem: (id: number, item: number) => req<{ ok: boolean }>(`/api/cases/${id}/items/${item}`, { method: "DELETE" }),
+  attachment: (id: number, p: { find?: string; from_line?: number } = {}) =>
+    req<FilePage>(`/api/attachments/${id}?find=${encodeURIComponent(p.find ?? "")}&from_line=${p.from_line ?? 1}`),
+  removeAttachment: (id: number) => req<{ ok: boolean }>(`/api/attachments/${id}`, { method: "DELETE" }),
   passage: (chunkId: number, around = 1) => req<Passage>(`/api/kb/chunks/${chunkId}?around=${around}`),
   tasks: () => req<TaskRow[]>("/api/tasks"),
   createTask: (title: string, detail = "", assignee = "mamba") =>
     req(`/api/tasks`, { method: "POST", body: JSON.stringify({ title, detail, assignee }) }),
 };
+
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  const token = getToken();
+  const res = await fetch(`${API_URL}${path}`, { ...init, credentials: "include", headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new ApiError(res.status, (await res.text()) || res.statusText);
+  return res;
+}
+
+/** The file goes as the raw body; the answer comes once it has been read, so a problem shows straight away. */
+export async function uploadAttachment(file: File, conversationId: string | null): Promise<AttachedFile> {
+  const p = new URLSearchParams({ name: file.name || "file", conversation_id: conversationId ?? "" });
+  return (await send(`/api/attachments?${p}`, { method: "POST", body: file })).json();
+}
+export async function attachmentBlob(id: number): Promise<Blob> { return (await send(`/api/attachments/${id}/raw`)).blob(); }
 
 /** Live feed (Redis pub/sub -> SSE). EventSource can't send headers, so the token rides in the query. */
 export function subscribeLive(onEvent: (e: LiveEvent) => void): () => void {
@@ -457,13 +506,13 @@ export type ChatEvent =
 export type FeedbackReason = "wrong_fact" | "incomplete" | "outdated" | "not_useful" | "slow" | "other";
 
 /** POST /api/chat and parse the SSE stream incrementally. */
-export async function streamChat(message: string, conversationId: string | null, onEvent: (e: ChatEvent) => void,
+export async function streamChat(message: string, conversationId: string | null, attachments: number[], onEvent: (e: ChatEvent) => void,
                                  signal?: AbortSignal) {
   const token = getToken();
   const res = await fetch(`${API_URL}/api/chat`, {
     method: "POST", credentials: "include", signal,
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify({ message, conversation_id: conversationId }),
+    body: JSON.stringify({ message, conversation_id: conversationId, attachments }),
   });
   if (!res.ok || !res.body) throw new ApiError(res.status, await res.text());
   const reader = res.body.getReader();
