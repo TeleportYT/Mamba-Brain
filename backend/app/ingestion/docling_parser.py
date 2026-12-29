@@ -33,6 +33,7 @@ SECTION_CHARS = 2500  # start a new section past this, even without a heading
 
 _lock = threading.Lock()
 _converter: Any = None
+_ocr: Any = None
 
 
 def status() -> tuple[bool, str]:
@@ -91,6 +92,27 @@ def parse(data: bytes, filename: str) -> ParsedDoc:
     name = re.split(r"[\\/]", filename)[-1] or "document"
     result = converter().convert(DocumentStream(name=name, stream=io.BytesIO(data)), raises_on_error=True)
     return to_parsed(result.document, filename)
+
+
+def ocr(png: bytes) -> str:
+    """The text in a picture (a screenshot dropped into the chat), in reading order. Uses the RapidOCR models that
+    ship with Docling's, whatever MAMBA_DOCLING_OCR says: that setting is about scanned PDFs in the knowledge base."""
+    global _ocr
+    from docling.datamodel.base_models import DocumentStream, InputFormat
+    from docling.datamodel.pipeline_options import PdfPipelineOptions, RapidOcrOptions
+    from docling.document_converter import DocumentConverter, ImageFormatOption
+
+    with _lock:
+        if _ocr is None:
+            os.environ.setdefault("HF_HUB_OFFLINE", "1")
+            opts = PdfPipelineOptions(artifacts_path=get_settings().docling_models)
+            opts.do_ocr, opts.do_table_structure = True, True
+            opts.ocr_options = RapidOcrOptions(force_full_page_ocr=True)
+            opts.enable_remote_services = False
+            opts.allow_external_plugins = False
+            _ocr = DocumentConverter(format_options={InputFormat.IMAGE: ImageFormatOption(pipeline_options=opts)})
+        result = _ocr.convert(DocumentStream(name="picture.png", stream=io.BytesIO(png)), raises_on_error=True)
+    return to_parsed(result.document, "picture.png").full_text
 
 
 def to_parsed(doc, filename: str) -> ParsedDoc:

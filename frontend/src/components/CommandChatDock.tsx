@@ -1,13 +1,15 @@
 "use client";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useCanEdit } from "@/lib/role";
-import { ChevronDown, ChevronUp, ClipboardList, Loader2, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
-import { api, type Alert, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
-import { addNote, askWatcher, newConversation, stopWatcher, useChat } from "@/lib/chatStore";
+import Link from "next/link";
+import { ChevronDown, ChevronUp, ClipboardList, FolderOpen, FolderPlus, MessageSquare, RotateCcw, Send, Square } from "lucide-react";
+import { api, type Alert, type AttachedFile, type Citation, type Suggestion, type TraceEvent } from "@/lib/api";
+import { mainChat, useChat } from "@/lib/chatStore";
+import { toast, toastError } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
-import { AnswerFeedback } from "@/components/AnswerFeedback";
-import { AnswerBody, CiteChip } from "@/components/AnswerBody";
-import { BidiMarkdown } from "@/components/BidiMarkdown";
+import { FileViewer } from "@/components/chat/FileViewer";
+import { useAttach } from "@/components/chat/files";
+import { Messages } from "@/components/chat/Messages";
 import { textDir } from "@/lib/bidi";
 import { EvidenceViewer } from "@/components/EvidenceViewer";
 import { cn } from "@/lib/utils";
@@ -38,12 +40,15 @@ function livePrompts(alerts: Alert[], sugs: Suggestion[], slot: number | null): 
 
 export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEvent) => void; onThinking: (b: boolean) => void; onOpenChange?: (open: boolean) => void; alerts?: Alert[]; suggestions?: Suggestion[] }>(
   function CommandChatDock({ onThinking, onOpenChange, alerts = [], suggestions = [] }, ref) {
-    const { msgs, busy } = useChat();
+    const { msgs, busy, conv, caseId } = useChat();
     const [input, setInput] = useState("");
     const [mode, setMode] = useState<"ask" | "task">("ask");
     const canEdit = useCanEdit();
     const [open, setOpen] = useState(true);
     const [opened, setOpened] = useState<Citation | null>(null);
+    const [file, setFile] = useState<AttachedFile | null>(null);
+    const [saving, setSaving] = useState(false);
+    const attach = useAttach(mainChat, mode === "ask");
     const scroller = useRef<HTMLDivElement>(null);
 
     const showing = open && msgs.length > 0;
@@ -55,18 +60,29 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
 
     function ask(q: string) {
       setOpen(true);
-      void askWatcher(q);
+      void mainChat.ask(q);
     }
 
     async function assign(q: string) {
       await api.createTask(q.split("\n")[0].slice(0, 120), q, "mamba");
-      addNote(`📋 Task assigned to The Watcher: ${q}`, "Queued as a **read-only investigation**. The report will appear under **Tasks** (top bar) when done.");
+      mainChat.note(`📋 Task assigned to The Watcher: ${q}`, "Queued as a **read-only investigation**. The report will appear under **Tasks** (top bar) when done.");
+    }
+
+    async function saveCase() {
+      if (!conv) return;
+      setSaving(true);
+      try {
+        const c = await api.createCase({ conversation_id: conv });
+        mainChat.setCase(c.id);
+        toast(`Saved as investigation #${c.id}. The whole team can open it now.`);
+      } catch (e) { toastError("Could not save")(e); } finally { setSaving(false); }
     }
 
     useImperativeHandle(ref, () => ({ ask: (q: string) => { setMode("ask"); ask(q); } }));
 
     function submit(e: React.FormEvent) {
       e.preventDefault();
+      if (!input.trim() || (mode === "ask" && (busy || attach.reading))) return;  // keep what was typed
       const q = input; setInput("");
       if (mode === "ask") ask(q); else void assign(q);
     }
@@ -83,14 +99,25 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
     const examples = livePrompts(alerts, suggestions, slot);
 
     return (
-      <div className={cn("shrink-0 overflow-hidden rounded-lg border border-edge-2 bg-panel", showing && "flex min-h-[300px] flex-1 flex-col")}>
+      <div {...attach.zone} className={cn("relative shrink-0 overflow-hidden rounded-lg border border-edge-2 bg-panel", showing && "flex min-h-[300px] flex-1 flex-col")}>
+        {attach.overlay}
         {msgs.length > 0 && (
           <div className="flex items-center gap-2 border-b border-edge px-4 py-2">
             <span className="text-[13px] font-semibold">Conversation</span>
             <span className="text-[12px] text-muted">{Math.ceil(msgs.length / 2)} question{msgs.length > 2 ? "s" : ""}</span>
             <div className="ms-auto flex items-center gap-0.5">
+              {caseId ? (
+                <Button asChild variant="ghost" size="sm" title="Open it with its evidence, notes and conclusion">
+                  <Link href={`/investigations?id=${caseId}`}><FolderOpen size={12} />Investigation #{caseId}</Link>
+                </Button>
+              ) : canEdit && conv && msgs.some((m) => m.turnId) && (
+                <Button variant="ghost" size="sm" disabled={busy || saving} onClick={saveCase}
+                        title="Keep this conversation as an investigation the whole team can read and continue">
+                  <FolderPlus size={12} />Save as investigation
+                </Button>
+              )}
               <Button variant="ghost" size="sm" disabled={busy} title="Start a new conversation"
-                      onClick={newConversation}><RotateCcw size={12} />New</Button>
+                      onClick={() => mainChat.reset()}><RotateCcw size={12} />New</Button>
               <Button variant="ghost" size="icon" className="h-7 w-7" title={open ? "Collapse" : "Expand"} onClick={() => setOpen(!open)}>
                 {open ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
               </Button>
@@ -99,30 +126,7 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
         )}
         {showing && (
           <div ref={scroller} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
-            {msgs.map((m, i) => (
-              <div key={i} className={cn("flex", m.role === "user" ? "justify-end" : "justify-start")}>
-                <div className={cn("max-w-[min(88%,900px)] rounded-md px-3.5 py-2.5 text-[13.5px] leading-relaxed",
-                  m.role === "user" ? "bg-panel-2 text-text" : "border border-edge")} dir={textDir(m.content) ?? "auto"}>
-                  {m.role === "assistant" && m.pending && (m.trace?.length ?? 0) > 0 && (
-                    <p className="mb-1 flex items-center gap-1.5 font-mono text-[10.5px] text-accent">
-                      <Loader2 size={10} className="animate-spin" />{m.trace![m.trace!.length - 1].detail}
-                    </p>
-                  )}
-                  {m.role === "assistant" && m.content
-                    ? <AnswerBody content={m.content} citations={m.citations ?? []} onOpen={setOpened} />
-                    : <div className="prose-mamba"><BidiMarkdown>{m.content || (m.pending ? "…" : "")}</BidiMarkdown></div>}
-                  {m.error && (
-                    <p className="mt-2 rounded border border-crit/40 bg-crit/10 px-2 py-1 font-mono text-[11px] text-crit">{m.error}</p>
-                  )}
-                  {m.citations && m.citations.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1 border-t border-edge pt-2">
-                      {m.citations.map((c) => <CiteChip key={c.ref} c={c} onOpen={setOpened} long />)}
-                    </div>
-                  )}
-                  {m.role === "assistant" && !m.pending && m.turnId && <AnswerFeedback turnId={m.turnId} />}
-                </div>
-              </div>
-            ))}
+            <Messages msgs={msgs} onCite={(c) => setOpened(c)} onFile={setFile} />
           </div>
         )}
         {msgs.length === 0 && (
@@ -139,9 +143,11 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
           </div>
         )}
         <EvidenceViewer citation={opened} onClose={() => setOpened(null)} />
+        {file && <FileViewer id={file.id} onClose={() => setFile(null)} />}
         <form onSubmit={submit}>
+          {mode === "ask" && attach.chips(setFile)}
           <textarea
-            value={input} onChange={(e) => setInput(e.target.value)} dir={textDir(input) ?? "auto"} rows={1}
+            value={input} onChange={(e) => setInput(e.target.value)} dir={textDir(input) ?? "auto"} rows={1} onPaste={attach.onPaste}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
             placeholder={mode === "ask" ? "Ask The Watcher. It checks live data before answering" : "Describe a read-only investigation for The Watcher…"}
             className="block max-h-32 min-h-11 w-full resize-none bg-transparent px-4 py-3 text-[14px] outline-none placeholder:text-muted/70"
@@ -155,11 +161,12 @@ export const CommandChatDock = forwardRef<ChatDockHandle, { onTrace: (t: TraceEv
                     className={cn("flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] transition-colors", mode === "task" ? "border-edge-2 bg-panel-2 text-text" : "border-transparent text-muted hover:text-text")}>
               <ClipboardList size={13} />Assign task
             </button>}
+            {mode === "ask" && attach.button}
             <span className="ms-2 hidden text-[12px] text-muted 2xl:inline">עברית / English · read-only</span>
             {busy ? (
-              <Button type="button" variant="danger" className="ms-auto" onClick={stopWatcher}><Square size={12} />Stop</Button>
+              <Button type="button" variant="danger" className="ms-auto" onClick={() => mainChat.stop()}><Square size={12} />Stop</Button>
             ) : (
-              <Button type="submit" className="ms-auto" disabled={!input.trim()}><Send size={13} />{mode === "ask" ? "Send" : "Assign"}</Button>
+              <Button type="submit" className="ms-auto" disabled={!input.trim() || (mode === "ask" && attach.reading)}><Send size={13} />{mode === "ask" ? "Send" : "Assign"}</Button>
             )}
           </div>
         </form>

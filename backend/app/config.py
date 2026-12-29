@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Optional second model for short background jobs (premise extraction, summaries). On a LiteLLM
     # proxy both are just its model aliases, e.g. MAMBA_LLM_MODEL=glm, MAMBA_LLM_FAST_MODEL=qwen.
     llm_fast_model: str = ""
+    # Reading screenshots attached to a chat. "auto": use a model that proves it can see (it must read a test
+    # picture first): llm_vision_model if set, else the main and fast models. "off": text recognition (OCR) only.
+    llm_vision: str = "auto"
+    llm_vision_model: str = ""
     # Longest silence allowed while waiting for the next streamed chunk (queues on shared
     # endpoints and long reasoning can delay the first token). Connect timeout is 10s.
     llm_timeout_s: float = 180.0
@@ -166,6 +170,11 @@ class Settings(BaseSettings):
     # approves a report for export must not be the one who made it.
     tac_sanitize_file: str = ""
     tac_four_eyes: bool = False
+    # Files attached to a chat. The ones in a saved investigation are kept; the rest go after attachment_keep_days.
+    # proxy/nginx.conf allows uploads up to 200 MB.
+    attachment_max_mb: int = 50
+    attachment_max_files: int = 20  # per conversation
+    attachment_keep_days: int = 30
     # Knowledge sources (Sources page). The .env share and import folder above are copied in once; after that
     # the page is the source of truth. New material from a source with approval on waits in the review queue.
     sources_review_default: bool = True  # approval on for the sources copied from .env on first start

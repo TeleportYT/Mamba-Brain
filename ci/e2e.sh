@@ -72,6 +72,13 @@ print(f"chat OK: {len(titles)} citations, {sum(e.get('type') == 'token' for e in
 PY
 
 echo "==> UI and MCP reachable"
+# an attached file bigger than the proxy's default body limit arrives, is read and can be searched
+python3 -c 'print("\n".join(f"line {i} ok" for i in range(300000)) + "\nEthernet1/12 is down")' > "$OUT/big.log"
+AID=$("${C[@]}" -H "authorization: Bearer $TOKEN" --data-binary @"$OUT/big.log" \
+  "https://localhost:$HTTPS_PORT/api/attachments?name=big.log" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+"${C[@]}" -H "authorization: Bearer $TOKEN" "https://localhost:$HTTPS_PORT/api/attachments/$AID?find=is%20down" \
+  | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["matches"] == 1 and r["rows"][0]["n"] == 300001, r["matches"]'
+rm "$OUT/big.log"
 "${C[@]}" -o /dev/null "https://localhost:$HTTPS_PORT/"
 "${C[@]}" -o /dev/null -X POST -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -H 'accept: application/json, text/event-stream' \

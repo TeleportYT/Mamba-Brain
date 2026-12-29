@@ -8,6 +8,7 @@ import {
 import { api, setToken, type BrainStatus, type SystemHealth, type User } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { setRole } from "@/lib/role";
+import { chatBelongsTo } from "@/lib/chatStore";
 
 export type DrawerKey = "kb" | "memory" | "watchers" | "connect" | "tasks" | "changes";
 
@@ -26,16 +27,16 @@ const NAV: { key: DrawerKey; icon: typeof BookOpen; label: string }[] = [
  * On a page without the drawers, a drawer button goes to Mission Control and opens it there.
  */
 export function AppHeader({ page, user, status, onOpen }: {
-  page: "control" | "brain" | "access" | "sites" | "sources" | "health" | "tac" | "networks";
+  page: "control" | "brain" | "access" | "sites" | "sources" | "health" | "tac" | "networks" | "cases";
   user: User | null;
   status: BrainStatus | null;
   onOpen?: (d: DrawerKey) => void;
 }) {
   const router = useRouter();
   const [clock, setClock] = useState("");
-  useEffect(() => { if (user) setRole(user.role); }, [user]);
+  useEffect(() => { if (user) { setRole(user.role); chatBelongsTo(user.username); } }, [user]);
   // warm both pages so switching between them doesn't stall on a cold compile/fetch
-  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); router.prefetch("/sources"); router.prefetch("/health"); router.prefetch("/tac"); router.prefetch("/networks"); }, [router]);
+  useEffect(() => { router.prefetch("/"); router.prefetch("/brain"); router.prefetch("/access"); router.prefetch("/sites"); router.prefetch("/sources"); router.prefetch("/health"); router.prefetch("/tac"); router.prefetch("/networks"); router.prefetch("/investigations"); }, [router]);
   useEffect(() => {
     const tick = () => setClock(new Date().toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" }));
     tick();
@@ -80,6 +81,7 @@ export function AppHeader({ page, user, status, onOpen }: {
       {/* pages: where you are */}
       <nav className="flex h-full shrink-0 items-stretch gap-1" aria-label="Pages">
         <PageTab label="Mission Control" active={page === "control"} onClick={() => router.push("/")} />
+        <PageTab label="Investigations" active={page === "cases"} onClick={() => router.push("/investigations")} />
         <PageTab label="Brain" active={page === "brain"} onClick={() => router.push("/brain")} />
         <PageTab label="Networks" active={page === "networks"} onClick={() => router.push("/networks")} />
         <PageTab label="Sources" active={page === "sources"} count={status?.pending_review || undefined} onClick={() => router.push("/sources")} />
@@ -207,9 +209,9 @@ function NavItem({ icon: Icon, label, count, active = false, wide = false, onCli
             className={cn("relative flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] text-text/75 transition-colors hover:bg-panel-2 hover:text-text",
               active && "bg-panel-2 text-text")}>
       <Icon size={15} className="text-muted" />
-      <span className={cn("hidden", wide ? "min-[1560px]:inline" : "min-[1600px]:inline")}>{label}</span>
+      <span className={cn("hidden", wide ? "min-[1800px]:inline" : "min-[1840px]:inline")}>{label}</span>
       {count ? (
-        <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black min-[1600px]:static">{count}</span>
+        <span className="absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-major px-1 text-center font-mono text-[9px] leading-4 text-black min-[1840px]:static">{count}</span>
       ) : null}
     </button>
   );

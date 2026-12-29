@@ -6,7 +6,7 @@ import enum
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import JSON, Column, Text, UniqueConstraint
+from sqlalchemy import JSON, Column, LargeBinary, Text, UniqueConstraint
 from sqlalchemy.types import TypeDecorator
 from sqlmodel import Field, SQLModel
 
@@ -650,3 +650,65 @@ class TopoReading(SQLModel, table=True):
     chunk_id: int = Field(primary_key=True)
     claims: list[Any] = Field(default_factory=list, sa_column=Column(JSON))
     at: datetime = Field(default_factory=utcnow)
+
+
+class Case(SQLModel, table=True):
+    """A saved investigation: one conversation with The Watcher that the team can see and continue, with the
+    evidence somebody pinned, notes, files and the conclusion. A chat stays private to its author until it is
+    saved as an investigation (see app/api/cases.py)."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: str = Field(index=True, unique=True)  # ChatTurn.conversation_id / Attachment.conversation_id
+    title: str = ""
+    summary: str = Field(default="", sa_column=Column(Text))  # the problem, in the team's words
+    status: str = Field(default="open", index=True)  # open | closed
+    owner: str = Field(default="", index=True)
+    conclusion: str = Field(default="", sa_column=Column(Text))
+    proposal_id: int | None = None  # the conclusion staged as team knowledge
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow, index=True)
+    closed_by: str = ""
+    closed_at: datetime | None = None
+
+
+class CaseItem(SQLModel, table=True):
+    """A note, or a piece of evidence pinned from an answer. Pinned evidence is a copy: live state moves on, the
+    investigation keeps what was seen."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    case_id: int = Field(index=True)
+    kind: str = "note"  # note | evidence
+    text: str = Field(default="", sa_column=Column(Text))  # the note, or the evidence body
+    title: str = ""  # evidence title
+    ref: str = ""  # its number in the answer (L2)
+    turn_id: int | None = None  # the answer it came from
+    cite: dict[str, Any] = Field(default_factory=dict, sa_column=Column(JSON))  # {kind, source}
+    seen_at: datetime | None = None  # when the answer read it
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Attachment(SQLModel, table=True):
+    """A file somebody gave The Watcher in a conversation (log, show tech, capture, screenshot, document). The bytes
+    and the readable text live in AttachmentData, so listing files never loads them."""
+
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: str = Field(index=True)
+    turn_id: int | None = None  # the question it was sent with
+    name: str = ""
+    kind: str = "text"  # text | capture | image | document
+    size_bytes: int = 0
+    sha256: str = ""
+    lines: int = 0
+    secrets: int = 0  # values blanked before The Watcher sees the text
+    overview: str = Field(default="", sa_column=Column(Text))
+    warning: str = ""  # e.g. cut short, or a picture nothing here can read
+    created_by: str = ""
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
+class AttachmentData(SQLModel, table=True):
+    attachment_id: int = Field(primary_key=True)
+    data: bytes = Field(sa_column=Column(LargeBinary))  # as uploaded (a picture: re-encoded PNG)
+    text: str = Field(default="", sa_column=Column(Text))  # what The Watcher reads, secrets blanked

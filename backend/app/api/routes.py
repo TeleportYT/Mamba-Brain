@@ -36,6 +36,7 @@ from app.models import (
     Alert,
     AlertSource,
     AlertState,
+    Attachment,
     AuditLog,
     AuditRun,
     ChatTurn,
@@ -437,24 +438,47 @@ async def brain_status(_: Principal = Depends(current_user), session: AsyncSessi
 class ChatIn(BaseModel):
     message: str
     conversation_id: str | None = None
+    attachments: list[int] = []  # files added with this question (POST /api/attachments)
 
 
 @router.post("/chat")
 async def chat(body: ChatIn, user: Principal = Depends(current_user)):
+    from app.engine import cases
+
     conv = body.conversation_id or uuid.uuid4().hex
+    async with session_scope() as s:
+        if why := await cases.refusal(s, conv, user):
+            raise HTTPException(403, why)
 
     async def gen():
         async with session_scope() as s:
             hist = (await s.exec(select(ChatTurn).where(ChatTurn.conversation_id == conv)
                                  .order_by(ChatTurn.id))).all()  # type: ignore[arg-type]
-            s.add(ChatTurn(conversation_id=conv, username=user.username, role="user", content=body.message))
+            asked = ChatTurn(conversation_id=conv, username=user.username, role="user", content=body.message)
+            s.add(asked)
+            await s.flush()
+            for f in (await s.exec(select(Attachment).where(
+                    Attachment.id.in_(body.attachments), Attachment.conversation_id == conv,  # type: ignore[union-attr]
+                    Attachment.turn_id.is_(None)))).all():  # type: ignore[union-attr]
+                f.turn_id = asked.id
+                s.add(f)
+            case = await cases.case_of(s, conv)
+            case_id = case.id if case else None
+            if case:
+                case.updated_at = utcnow()
+                s.add(case)
             await s.commit()
+            if case_id:
+                await get_bus().publish("case.updated", {"id": case_id, "by": user.username, "asking": True})
+            several = len({h.username for h in hist} | {user.username}) > 1
             r = Reasoner(s)
             r.asked_by, r.conversation_id = user.username, conv
             answer, citations, error, started = [], [], "", time.monotonic()
             yield {"event": "meta", "data": json.dumps({"conversation_id": conv})}
             try:
-                async for ev in r.run(body.message, [{"role": h.role, "content": h.content} for h in hist]):
+                async for ev in r.run(body.message, [
+                        {"role": h.role, "content": f"{h.username}: {h.content}" if several and h.role == "user"
+                         else h.content} for h in hist]):
                     if ev["type"] == "token":
                         answer.append(ev["text"])
                     elif ev["type"] == "citations":
@@ -481,6 +505,8 @@ async def chat(body: ChatIn, user: Principal = Depends(current_user)):
             if await gaps.observe(s, body.message, turn.content, user.username, turn.id, error):
                 await get_bus().publish("knowledge.gap", {"turn_id": turn.id})
             # after "done": the id the UI rates the answer by (POST /api/chat/turns/{id}/feedback)
+            if case_id:
+                await get_bus().publish("case.updated", {"id": case_id, "by": user.username})
             yield {"event": "saved", "data": json.dumps({"type": "saved", "turn_id": turn.id})}
 
     return EventSourceResponse(gen())

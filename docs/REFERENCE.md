@@ -415,10 +415,47 @@ docker compose exec backend python -m app.metrics --days 30     # or --json
 
 Answers to network, design and change questions lead with a **verdict** (Confirmed, Partly, Contradicted or
 Unverifiable, shown as a coloured badge), then short evidence bullets, pushback and risks, and at most three
-next read-only checks. Small talk and simple lookups stay plain. Every `[S#]`, `[L#]` and `[C#]` in the
+next read-only checks. Small talk and simple lookups stay plain. Every `[S#]`, `[L#]`, `[C#]` and `[A#]` in the
 text is clickable: a live reading or a pre-flight check opens its raw data, and a document citation opens
 **the exact passage** the answer used, highlighted between its neighbours, with the file path, heading, page
 and when it was indexed (`GET /api/kb/chunks/{id}?around=1`).
+
+## Attachments
+
+Files go into the chat with the Attach button, by drag and drop, or by pasting a screenshot. They are read when they
+arrive, on this server, and stored in the database. Nothing is added to the knowledge base.
+
+| File | What The Watcher gets |
+|---|---|
+| Text: logs, configs, `show tech`, CSV, JSON | the sections (one per command), the time range and the lines that read like errors; it can then search the whole file and cites `[A1:1204]`, which opens the file at that line |
+| Packet capture (`.pcap`, `.pcapng`) | conversations and what went wrong in them: no answer to a SYN, refused, resets, retransmissions, zero window, ICMP unreachable and MTU, ping loss, duplicate IPs, DNS failures. ERSPAN, GRE and VXLAN are opened. Only headers and DNS names are read, not the payload |
+| Screenshot | its text through Docling's OCR (`INSTALL_ML=true`), and a description when the AI API serves a model that sees pictures |
+| PDF, Word, PowerPoint, Visio, Excel | the text, as for the knowledge base |
+| `.zip`, `.gz`, `.tar`, `.tgz` | the files inside, with limits on count and size |
+
+* **Secrets:** passwords, keys and communities are blanked in the text The Watcher and teammates read. The original
+  keeps them, so only the person who attached it and engineers can download it. Text inside a picture is not blanked
+  in the picture itself.
+* **Pictures:** before a model is trusted with a picture it must read a random number out of a test picture, because
+  some APIs drop the picture silently and the model invents what it shows. Set `MAMBA_LLM_VISION_MODEL` when the model
+  that sees pictures is not the main one. With neither OCR nor such a model, the chat says it can't read the picture.
+* **Limits:** `MAMBA_ATTACHMENT_MAX_MB` (50) per file, `MAMBA_ATTACHMENT_MAX_FILES` (20) per conversation. A bigger
+  limit than 200 MB also needs `client_max_body_size` in `proxy/nginx.conf`.
+* **Kept for:** `MAMBA_ATTACHMENT_KEEP_DAYS` (30). Files of a saved investigation are kept as long as it exists. They
+  are part of the database backup, so they add to its size.
+
+## Investigations
+
+A chat is private to the person who asked until they choose **Save as investigation**. From then on everyone who can
+sign in can read it. Engineers can ask in it, attach files, pin a source from an answer, write notes, change the owner
+and write the conclusion; viewers only read. Changes by a colleague appear without a reload, and a conclusion that a
+colleague changed in the meantime is not overwritten.
+
+The Watcher is given the title, what is known so far, the notes, the pinned evidence and the files with each question, so
+whoever picks it up does not have to repeat them. It can write a first draft of the conclusion. Closing needs a
+conclusion, and can also propose it as team knowledge: like any learning, that waits for an admin. Removing an
+investigation makes its chat private again; once colleagues have worked in it, only an admin can. Every step is in the
+audit log.
 
 ## Runbook-guided investigations
 

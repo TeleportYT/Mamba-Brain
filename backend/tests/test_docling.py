@@ -112,3 +112,20 @@ async def test_real_docling_keeps_the_table(docling_setting):
     assert any("dc1-leaf-102" in s.text and "10.10.1.102" in s.text and "|" in s.text for s in tables), d.full_text
     status, detail, data = await selfcheck.check_docling()
     assert status == selfcheck.PASS, (detail, data)
+
+
+@pytest.mark.skipif(not os.environ.get("MAMBA_DOCLING_MODELS"), reason="needs Docling and its models (CI docling job)")
+def test_real_ocr_reads_a_screenshot(docling_setting):
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    docling_setting("on", models=os.environ["MAMBA_DOCLING_MODELS"])
+    im = Image.new("RGB", (1100, 260), "white")
+    d = ImageDraw.Draw(im)
+    d.text((40, 40), "Ethernet1/12 is down (link-flap)", fill="black", font=ImageFont.load_default(size=40))
+    d.text((40, 140), "10.20.30.41 CRC errors 4182", fill="black", font=ImageFont.load_default(size=40))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    text = docling_parser.ocr(out.getvalue())
+    assert "4182" in text and "10.20.30.41" in text and "down" in text, text
